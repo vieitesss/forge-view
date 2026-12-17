@@ -704,12 +704,13 @@ const onTheDiff = async (options: { columns?: number; rows?: number } = {}): Pro
 
 test("the Diff writes its file list and its hunk view as data, row by row", async () => {
   const tui = await onTheDiff({ columns: 240, rows: 50 });
+  await tui.press("4");
   const comment = await write(tui, "the mark sits on the sign");
   // The Diff's own two panes are the Diff's to write, in the order it draws them.
   expect(panesOf(comment)).toEqual(["top", "head", "over", "hist", "tree", "patch", "remark", "foot"]);
   // The file list: its box, its title, and one row per file as drawn — the path, the counts beside it.
   const tree = paneOf(comment, "tree");
-  expect(tree).toMatchObject({ bd: "s", t: "Files", cur: 0 });
+  expect(tree).toMatchObject({ bd: "s", t: "4 Files", cur: 1 });
   const treeRows = tree["rows"] as (string | number)[][];
   expect(treeRows).toContainEqual(["src/claims.ts", "+2 −1"]);
   expect(treeRows).toContainEqual(["pnpm-lock.yaml", "+0 −0"]);
@@ -743,7 +744,6 @@ test("the Diff and the Note composer over it are written inside the term and sho
       if (note) {
         // The patch takes the keys, its cursor goes to a code row `c` writes a Note on, and the box is
         // open over the Diff when the Debug comment is written.
-        await tui.press("tab");
         await tui.press("j");
         await tui.press("j");
         await tui.press("c");
@@ -771,7 +771,6 @@ test("the Diff and the Note composer over it are written inside the term and sho
 
 test("`ctrl-o` writes a comment while a Note is typed, and the Note comes back as it was", async () => {
   const tui = await onTheDiff({ columns: 120, rows: 30 });
-  await tui.press("tab");
   await tui.press("j");
   await tui.press("j");
   const typing = await tui.press("c");

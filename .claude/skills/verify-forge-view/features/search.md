@@ -9,7 +9,7 @@ Search is a picker, opened from any screen, that finds Items by number, title or
 - `search.number`: `repo#123` or a GitHub URL offers that exact Item, even one GitHub does not have.
 - `search.repo`: a repository name offers the repository under `Tracked Repositories`, with its open PR and issue counts.
 - `search.untracked`: a reference to an untracked repository says `owner/name is not a Tracked Repository, so Search has no Items from it.` and offers `Track owner/name` with `enter`. See [tracking](./tracking.md).
-- `search.go`: `enter` opens the selected hit; `tab` moves between the query and the results; `↓`/`↑` (or `ctrl-n`/`ctrl-p`) move the selection.
+- `search.go`: `enter` opens the selected hit; `tab` / `shift+tab` moves between the query and the results; `↓`/`↑` (or `ctrl-n`/`ctrl-p`) move the selection.
 
 ## How to get to it (user POV)
 

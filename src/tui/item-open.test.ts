@@ -132,7 +132,7 @@ test("enter on an Item in Home opens its page: the trail names Home and the Item
   // The Item page's own header, and its own footer, over Home's.
   expect(text).toContain("acme/busy#7");
   expect(text).toContain("Fix the thing");
-  expect(text).toContain("1/2/3 tabs");
+  expect(text).toContain("1/2/3/4 tabs");
 });
 
 test("a lone `l` on an Item in Home opens the same page", async () => {

@@ -9,7 +9,7 @@ Home is the first screen: every In-flight PR (an open PR the owner authored) and
 - `home.inflight`: the owner's open PRs, under their repository's header, each row `#N title`, then the author and the age.
 - `home.pinned`: a repository's Pinned Issues sit under a `Pinned` heading below its PRs; `p` on the focused row unpins it.
 - `home.settle`: the corner ages what the screen shows (`fetched … ago`) and says `loading…` while the poller is still fetching; a repository nothing has fetched yet is drawn with a `loading` row.
-- `home.preview`: the Preview of the focused Item, which stands beside the list at 100 columns or wider, and `tab` moves the keys between the two; below 100 columns it is not drawn and the list takes the screen. It counts the repository's `open PRs`, `In-flight PRs`, `open Issues` and `Pinned Issue(s)`.
+- `home.preview`: the Preview of the focused Item, which stands beside the list at 100 columns or wider, and `tab` / `shift+tab` moves the keys between the two; below 100 columns it is not drawn and the list takes the screen. It counts the repository's `open PRs`, `In-flight PRs`, `open Issues` and `Pinned Issue(s)`.
 - `home.keys`: `enter` opens the Item, `L` its Links, `r` its repository, `p` unpins, `o`/`y` open or copy its link, `R` reloads, `/` searches, `?` helps, `q` quits.
 
 ## How to get to it (user POV)

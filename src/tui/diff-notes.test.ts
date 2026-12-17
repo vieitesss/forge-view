@@ -645,7 +645,8 @@ test("n walks the boxes from the tree too, and leaves the tree on the file the b
     location: { path: "src/other.ts", side: "new", firstLine: 3, lastLine: 3, lines: ["extra line"] },
   });
 
-  // The tree has the keys when the Diff draws it, and `n` reaches the box from there.
+  // `4` gives the tree the keys, and `n` reaches the box from there.
+  page.press("4");
   page.press("n");
   expect(page.screen().join("\n")).toContain("On the other file");
 
@@ -1264,16 +1265,24 @@ test("d off a box still pages the Diff", () => {
   expect(at(page.screen(), "line 40 #")).toBe(-1);
 });
 
-test("the delete question dies with a key the page answers itself", () => {
+test("the delete question blocks leaving the patch: a number, chord or Shift+Tab stays on the Diff", () => {
   const page = show();
   page.note();
   page.press("n", "d");
   expect(at(page.screen(), "Delete the Note? y/n")).toBeGreaterThan(0);
 
-  // The tabs are the page's, not the Diff's: leaving the question behind with them, `y` is the page's
-  // copy link again when the Diff comes back.
-  page.press("1", "3");
+  // A key the page answers itself does not take the question's place: it cancels the delete and
+  // leaves the keys on the Diff.
+  page.press("1");
   expect(at(page.screen(), "Delete the Note? y/n")).toBe(-1);
-  page.press("y");
+  expect(at(page.screen(), "3 Diff")).toBeGreaterThan(-1);
   expect(page.store.notesOn(SUBJECT)).toHaveLength(1);
+
+  // The same for the chords, numbers and Shift+Tab.
+  for (const keys of [["2"], ["4"], ["g", "f"], ["shift+tab"]]) {
+    page.press("d", ...keys);
+    expect(at(page.screen(), "Delete the Note? y/n")).toBe(-1);
+    expect(at(page.screen(), "3 Diff")).toBeGreaterThan(-1);
+    expect(page.store.notesOn(SUBJECT)).toHaveLength(1);
+  }
 });

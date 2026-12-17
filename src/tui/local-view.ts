@@ -34,8 +34,10 @@ import {
   diffAnswer,
   diffTop,
   drawDiff,
+  focusPatch,
   forgetDiff,
   placeBoxes,
+  showTree,
   treeColumnsFor,
   type DiffRemembered,
   type DiffView,
@@ -54,7 +56,7 @@ import {
 import { markdownLines, type Lay } from "./markdown.ts";
 import { noteActions } from "./note-actions.ts";
 import { EVERYWHERE, everywhere, type HelpEntry, type HelpSection, type Intent, type PaneIntent, type Screen, type ScreenDeps } from "./screen.ts";
-import { historyBesideColumns, isWide, pageRect } from "./wide-page.ts";
+import { historyBesideColumns, isWide, nextPane, pageRect, type WidePane } from "./wide-page.ts";
 
 /** What the Local branch page says while the branch's snapshot or its files are being read. */
 const LOADING = "loading…";
@@ -483,12 +485,17 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
 
   const pageKeys = (wide: boolean, history = false): HelpSection => {
     const entries: HelpEntry[] = [
-      ["2 3", "History / Diff"],
-      ["gh gd", "History / Diff"],
+      ["2 3 4", "History / Diff / Files"],
+      ["gh gd gf", "History / Diff / Files"],
       ["a", "show All changes in the Diff"],
     ];
     if (wide) {
-      entries.splice(2, 0, ["tab", "switch between the Diff and the History"], ["H", "show or hide the History pane (remembered)"]);
+      entries.splice(
+        2,
+        0,
+        ["tab / shift+tab", "walk the Files, Diff and History"],
+        ["H", "show or hide the History pane (remembered)"],
+      );
       if (history) entries.splice(4, 0, ["< > =", "resize the History pane / reset its share (remembered)"]);
     }
     return { name: "Local branch page", entries };
@@ -635,6 +642,12 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       return answerDiff(branch !== null && files !== null ? diffFor(branch, files) : diffView, input, frame);
     }
 
+    // A pending Note delete holds the patch: the page's tabs and chords cancel the question through the
+    // Diff instead of leaving it behind.
+    if (tab === "diff" && diffView !== null && diffView.deleting !== null) {
+      return answerDiff(branch !== null && files !== null ? diffFor(branch, files) : diffView, input, frame);
+    }
+
     if (input.name === "mouse") {
       if (isWide(columns) && historyShown && historyMouse(input)) return true;
       if (diffView === null) return false;
@@ -661,6 +674,16 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       forgetDiff(diffView);
       return true;
     };
+    /** Opens or selects the Diff tab and gives the keys to `pane`: the Files tree or the patch. */
+    const openDiffPane = (pane: "files" | "patch"): true => {
+      tabTo("diff");
+      const view = branch !== null && files !== null ? diffFor(branch, files) : diffView;
+      if (pane === "files") {
+        if (view !== null) showTree(view);
+        else store.putSetting(DIFF_TREE_SETTING, "shown");
+      } else if (view !== null) focusPatch(view);
+      return true;
+    };
 
     const answer = chord.feed(input);
     if (answer === "held") {
@@ -674,12 +697,15 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     }
     if (answer === "second") {
       if (plain && input.text === "h") return tabTo("history");
-      if (plain && input.text === "d") return tabTo("diff");
+      if (plain && input.text === "d") return openDiffPane("patch");
+      if (plain && input.text === "f") return openDiffPane("files");
       if (plain && input.text === "o") return true;
     }
 
+    if (plain && input.text === "1") return true;
     if (plain && input.text === "2") return tabTo("history");
-    if (plain && input.text === "3") return tabTo("diff");
+    if (plain && input.text === "3") return openDiffPane("patch");
+    if (plain && input.text === "4") return openDiffPane("files");
     if (plain && alone && input.text === "H" && isWide(columns)) {
       setHistoryShown(!historyShown);
       return true;
@@ -701,12 +727,21 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     if (plain && alone && !deleting && historyWidthKey(input.text)) return true;
 
     if (input.name === "tab" && isWide(columns)) {
-      if (tab === "history") {
-        if (diffView !== null) diffView.focus = diffView.treeShown ? "tree" : "diff";
-        return tabTo("diff");
+      const from: WidePane = tab === "history" ? "history" : diffView?.focus === "tree" ? "files" : "diff";
+      const drawn: WidePane[] = [
+        ...(diffView !== null && diffView.treeShown ? (["files"] as const) : []),
+        "diff",
+        ...(historyShown ? (["history"] as const) : []),
+      ];
+      const next = nextPane(drawn, from, input.shift);
+      if (next === from) return true;
+      if (next === "history") return tabTo("history");
+      if (tab !== "diff") tabTo("diff");
+      if (diffView !== null) {
+        if (next === "files") showTree(diffView);
+        else focusPatch(diffView);
       }
-      const toHistory = historyShown && (diffView === null || !diffView.treeShown || diffView.focus === "diff");
-      if (toHistory && !deleting) return tabTo("history");
+      return true;
     }
 
     if (tab === "diff") {

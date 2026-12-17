@@ -9,6 +9,24 @@ export const WIDE_COLUMNS = 150;
 /** Whether a page draws its panes side by side: at `WIDE_COLUMNS` or more. */
 export const isWide = (columns: number): boolean => columns >= WIDE_COLUMNS;
 
+/** The panes Tab walks, in the order it visits them forward. */
+export type WidePane = "files" | "diff" | "history";
+
+/** The pane Tab (or Shift+Tab, `backwards`) reaches from `from` among the `drawn` panes, wrapping at
+ * the ends and skipping the panes not drawn. */
+export const nextPane = (drawn: readonly WidePane[], from: WidePane, backwards: boolean): WidePane => {
+  const step = backwards ? -1 : 1;
+  const at = drawn.indexOf(from);
+  if (at === -1) return (backwards ? drawn.at(-1) : drawn[0]) ?? from;
+  for (let i = 1; i <= drawn.length; i += 1) {
+    const index = (at + step * i + drawn.length) % drawn.length;
+    if (index === at && drawn.length === 1) return from;
+    const pane = drawn[index];
+    if (pane !== undefined && pane !== from) return pane;
+  }
+  return from;
+};
+
 /** The page's own rect: the body's rows, one column of margin in from each side of the frame, or
  * the frame's own rows when no body is named. The draw takes its columns and where they start from
  * here, and the keys measure the split in this same rect, so the divider a press takes hold of is

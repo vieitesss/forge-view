@@ -263,6 +263,20 @@ export interface DiffOptions {
   notes?: NoteActions | null;
 }
 
+/** Shows the tree, remembering the choice, and gives it the keys. */
+export function showTree(view: DiffView): void {
+  if (!view.treeShown) {
+    view.treeShown = true;
+    view.remember(DIFF_TREE_SETTING, "shown");
+  }
+  view.focus = "tree";
+}
+
+/** Gives the keys to the patch; the tree stays as it is. */
+export function focusPatch(view: DiffView): void {
+  view.focus = "diff";
+}
+
 /** A view of a scope's changed files: the tree open at the top, the first file's patch under it. */
 export function createDiffView(scope: DiffScope, files: readonly ChangedFile[], options: DiffOptions = {}): DiffView {
   const folded = new Set<string>();
@@ -701,10 +715,11 @@ const treeRowOf = (node: TreeNode, notes: number, folded: boolean): PaneRow =>
 function drawTree(frame: Frame, rect: Rect, view: DiffView, log?: PaneSink, pageFocused = true): void {
   const { styles } = frame;
   const focused = pageFocused && view.focus === "tree";
-  const inner = drawPane(frame, rect, { title: "Files", focused });
+  const title = titleLine({ number: "4", words: "Files" });
+  const inner = drawPane(frame, rect, { title, hint: "4", focused });
   // The tree is a pane of its own, its name on the box's top border and the counts under it: the rows
   // a Debug comment reads are the tree's own, so the counts row is the box's, not a row of its own.
-  log?.open("tree", rect, { bd: "s", t: "Files" });
+  log?.open("tree", rect, { bd: "s", t: title });
   if (inner.columns <= 0 || inner.rows <= 0) return;
   const { focusBg, markBg, tone: tones } = palette();
   const band = styles.style({ bg: focusBg });
@@ -2099,7 +2114,7 @@ export const DIFF_SECTIONS: readonly HelpSection[] = [
     name: "Diff",
     entries: [
       ["a", "show all of the pull request's changes"],
-      ["tab", "focus tree / diff, or the History beside the Diff"],
+      ["tab / shift+tab", "focus tree / diff, or walk the Files, Diff and History beside it"],
       ["] / [", "next / previous file"],
       ["} / {", "next / previous hunk"],
       ["n / N", "next / previous Note or GitHub Comment, inline or outdated, opening the file that holds it"],

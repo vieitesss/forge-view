@@ -208,7 +208,7 @@ test("the Local branch page draws the whole screen", async () => {
   expect(shown.split("\n").map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home › acme/widgets › feature
      ─ 2 History · 5 ──────────────────────────────────────────────────────────────────────────────────────────────────────
-     ┏ Files ━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ 3 All changes ─────────────────────────────────────────────────────────────────┐
+     ┏ 4 Files ━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ 3 All changes ─────────────────────────────────────────────────────────────────┐
      ┃                            +6 −0┃ │▾ README.md                                                                +2 −0│
      ┃▾ assets/                        ┃ │@@ -1 +1,3 @@                                                                   │
      ┃    logo.bin                +0 −0┃ │   1    1  hello                                                                │
@@ -237,6 +237,102 @@ test("the Local branch page draws the whole screen", async () => {
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     j k scroll · space fold · n N box · ] [ file · } { hunk · s split · o y link · R reload · / search · ? help · q back"
   `);
+});
+
+/** Whether a pane titled `title` draws the heavy border that says it holds the keys. */
+const holdsKeys = (shown: string, title: string): boolean => shown.split("\n").some((line) => line.includes(`┏ ${title}`));
+
+test("the Files tree is pane 4, and 4 or gf focuses it, revealing a hidden tree", async () => {
+  const tui = show();
+  const shown = await tui.waitFor("4 Files");
+  expect(shown).toContain("4 Files");
+
+  tui.app.press("2");
+  expect(holdsKeys(await tui.text(), "2 History")).toBe(true);
+  tui.app.press("4");
+  const files = await tui.text();
+  expect(holdsKeys(files, "4 Files")).toBe(true);
+  expect(holdsKeys(files, "3 All changes")).toBe(false);
+
+  // `F` hides it; `4` shows it again, focused and remembered.
+  tui.app.press("F");
+  expect(await tui.text()).not.toContain("4 Files");
+  expect(tui.store.setting(DIFF_TREE_SETTING)).toBe("hidden");
+  tui.app.press("4");
+  expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
+  expect(tui.store.setting(DIFF_TREE_SETTING)).toBe("shown");
+
+  // `gf` does the same from the History.
+  tui.app.press("F");
+  expect(tui.store.setting(DIFF_TREE_SETTING)).toBe("hidden");
+  tui.app.press("2");
+  tui.app.press("g");
+  tui.app.press("f");
+  expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
+  expect(tui.store.setting(DIFF_TREE_SETTING)).toBe("shown");
+
+  // The Local page has no Overview: 1 and go leave the panes as they are.
+  tui.app.press("1");
+  expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
+  tui.app.press("g");
+  tui.app.press("o");
+  expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
+});
+
+test("3 and gd focus the patch, and Tab and Shift+Tab cycle the Files, Diff and History", async () => {
+  const tui = show();
+  await tui.waitFor("4 Files");
+
+  tui.app.press("3");
+  expect(holdsKeys(await tui.text(), "3 All changes")).toBe(true);
+  tui.app.press("g");
+  tui.app.press("d");
+  expect(holdsKeys(await tui.text(), "3 All changes")).toBe(true);
+  tui.app.press("4");
+
+  tui.app.press("tab");
+  expect(holdsKeys(await tui.text(), "3 All changes")).toBe(true);
+  tui.app.press("tab");
+  expect(holdsKeys(await tui.text(), "2 History")).toBe(true);
+  tui.app.press("tab");
+  expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
+
+  tui.app.press("shift+tab");
+  expect(holdsKeys(await tui.text(), "2 History")).toBe(true);
+  tui.app.press("shift+tab");
+  expect(holdsKeys(await tui.text(), "3 All changes")).toBe(true);
+  tui.app.press("shift+tab");
+  expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
+
+  // A hidden tree is skipped in both directions; with the History hidden too, Tab walks Files and Diff.
+  tui.app.press("3");
+  tui.app.press("F");
+  tui.app.press("tab");
+  expect(holdsKeys(await tui.text(), "2 History")).toBe(true);
+  tui.app.press("shift+tab");
+  expect(holdsKeys(await tui.text(), "3 All changes")).toBe(true);
+  tui.app.press("H");
+  expect(await tui.text()).not.toContain("2 History");
+  tui.app.press("tab");
+  expect(await tui.text()).not.toContain("2 History");
+  tui.app.press("shift+tab");
+  expect(await tui.text()).not.toContain("2 History");
+});
+
+test("below 150 columns Tab and Shift+Tab walk the Diff and its Files tree", async () => {
+  const tui = show({ columns: 120, rows: 30 });
+  await tui.waitFor("4 Files");
+
+  tui.app.press("3");
+  expect(holdsKeys(await tui.text(), "3 All changes")).toBe(true);
+  tui.app.press("tab");
+  expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
+  tui.app.press("tab");
+  expect(holdsKeys(await tui.text(), "3 All changes")).toBe(true);
+  tui.app.press("shift+tab");
+  expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
+  tui.app.press("shift+tab");
+  expect(holdsKeys(await tui.text(), "3 All changes")).toBe(true);
 });
 
 test("the Local branch page opens narrow with its breadcrumb, tabs and only one pane at a time", async () => {

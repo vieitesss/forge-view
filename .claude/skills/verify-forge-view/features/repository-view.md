@@ -5,7 +5,7 @@ The Repository view lists one Tracked Repository's pull requests and issues, spl
 ## Sub-features
 
 - `repo.tabs`: `1 PRs` and `2 Issues`, each tab labelled with its count and the state it shows (`1 PRs · open · 10`).
-- `repo.preview`: the Preview stands beside the list at 100 columns or wider, and `tab` moves the keys between the two; below 100 columns it is not drawn and the list takes the screen.
+- `repo.preview`: the Preview stands beside the list at 100 columns or wider, and `tab` / `shift+tab` moves the keys between the two; below 100 columns it is not drawn and the list takes the screen.
 - `repo.state`: `c` toggles open and closed within the tab (`2 Issues · closed · 4`).
 - `repo.open-item`: `enter` or `l` opens the focused Item.
 - `repo.pin`: `p` pins or unpins the focused Issue; the row gains a pin mark.
