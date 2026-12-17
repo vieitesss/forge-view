@@ -57,12 +57,16 @@ export const historyBesideColumns = (columns: number, tree: (diffColumns: number
  * title line while hidden, or shown as its own pane. */
 export type LeftPaneState = "absent" | "folded" | "shown";
 
-/** What the page gives the left column: the width its panes take while it is not the rail, and
- * whether History and Files exist and show. */
+/** What the page gives the left column: the width its panes take while it is not the rail,
+ * whether History and Files exist and show, and the pane that has the keys. */
 export interface LeftColumnSpec {
   width: number;
   history: LeftPaneState;
   files: LeftPaneState;
+  /** The pane with the keys; on a page too short for both left panes to open, Files opens over
+   * History only while it has the keys, and History opens when it or the right (`diff`) pane has
+   * them. */
+  focus: WidePane;
 }
 
 /** Where the left column puts its two panes, its rail, and the right pane beside them. */
@@ -86,13 +90,20 @@ export interface LeftColumn {
  * Lays out the left column's panes inside `area`: History on top and Files below, an even split of
  * the height when both show. A hidden pane folds to its one title row in its own place and the
  * other takes the rest; when every pane that exists is hidden the column becomes the one-cell rail
- * plus one blank column, with no edge to drag. The left width is kept inside `area` leaving the
- * blank column beside it, and every rect stays inside `area` even at narrow or short sizes.
+ * plus one blank column, with no edge to drag. On fewer than six rows both shown panes cannot each
+ * hold a border, a line and a border, so only the one with the keys opens (History when the right
+ * pane has them) and the other folds to its title row in its own place, with no rail unless the
+ * owner hid both. The left width is kept inside `area` leaving the blank column beside it, and
+ * every rect stays inside `area` even at narrow or short sizes.
  */
 export const leftColumn = (area: Rect, spec: LeftColumnSpec): LeftColumn => {
   const columns = Math.max(0, area.columns);
   const rows = Math.max(0, area.rows);
-  const { history, files } = spec;
+  let { history, files } = spec;
+  if (history === "shown" && files === "shown" && rows < 6) {
+    if (spec.focus === "files") history = "folded";
+    else files = "folded";
+  }
   if (history === "absent" && files === "absent") {
     return { history: null, files: null, rail: null, right: { x: area.x, y: area.y, columns, rows }, edge: null };
   }
