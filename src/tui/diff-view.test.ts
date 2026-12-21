@@ -2022,7 +2022,7 @@ test("a tab draws as a dim arrow and three spaces in four cells", async () => {
   screen.draw();
   const keyword = screen.app.find("return \"x\"")!;
   const arrow = screen.app.cell(keyword.x - 4, keyword.y);
-  expect(arrow.text).toBe("→");
+  expect(arrow.text).toBe("⇥");
   expect(arrow.dim).toBe(true);
   expect(arrow.fg).toBe("default");
   expect(arrow.bg).toBe(LIGHT.addBg);
@@ -2039,8 +2039,8 @@ test("a tab draws as a dim arrow and three spaces in four cells", async () => {
 test("a tab takes four cells wherever it sits, not the next tab stop", () => {
   const files: ChangedFile[] = [{ path: "main.go", additions: 1, deletions: 0, patch: "@@ -0,0 +1,1 @@\n+a\tb\tc" }];
   const screen = show({ files, first: "main.go", remembered: { tree: "hidden", view: "stacked" } });
-  const row = at(screen.diff(), "a→");
-  expect(screen.diff()[row]!.slice(11).trimEnd()).toBe("a→   b→   c");
+  const row = at(screen.diff(), "a⇥");
+  expect(screen.diff()[row]!.slice(11).trimEnd()).toBe("a⇥   b⇥   c");
 });
 
 test("a tab draws as a dim arrow in both of Split's cells, on each side's band", () => {
@@ -2059,10 +2059,10 @@ test("a tab draws as a dim arrow in both of Split's cells, on each side's band",
   expect(added.y).toBe(gone.y);
   const oldArrow = screen.app.cell(gone.x - 4, gone.y);
   const newArrow = screen.app.cell(added.x - 4, added.y);
-  expect(oldArrow.text).toBe("→");
+  expect(oldArrow.text).toBe("⇥");
   expect(oldArrow.dim).toBe(true);
   expect(oldArrow.bg).toBe(LIGHT.delBg);
-  expect(newArrow.text).toBe("→");
+  expect(newArrow.text).toBe("⇥");
   expect(newArrow.dim).toBe(true);
   expect(newArrow.bg).toBe(LIGHT.addBg);
 });
@@ -2075,7 +2075,7 @@ test("a tab-indented line keeps its tokens with wrap on", async () => {
 
   const keyword = screen.app.find("return \"x\"")!;
   // The tab keeps its four cells, and the row still starts at the keyword's own column.
-  expect(screen.app.cell(keyword.x - 4, keyword.y).text).toBe("→");
+  expect(screen.app.cell(keyword.x - 4, keyword.y).text).toBe("⇥");
   expect(screen.app.cell(keyword.x - 4, keyword.y).dim).toBe(true);
   expect(screen.app.cell(keyword.x, keyword.y).fg).toBe(KEYWORD);
   // The string two cells later is the string's colour, not the keyword's and not the line's ink.
@@ -2100,7 +2100,7 @@ test("a wrapped row may break after a tab's cells, and tokens keep their colours
 
   const keyword = screen.app.find("const label")!;
   const arrow = screen.app.cell(keyword.x - 4, keyword.y);
-  expect(arrow.text).toBe("→");
+  expect(arrow.text).toBe("⇥");
   expect(arrow.dim).toBe(true);
   expect(screen.app.cell(keyword.x, keyword.y).fg).toBe(KEYWORD);
   // The row under it starts inside the string, and takes the string's colour rather than the
@@ -2123,13 +2123,13 @@ test("a sideways scroll cuts inside a tab's cells and counts it as four", () => 
   const screen = show({ columns: 30, rows: 8, files: SCROLLED_TAB, first: "src/tabscroll.ts", remembered: { tree: "hidden", view: "stacked" } });
   const first = at(screen.diff(), "abcdef");
   const code = (): string => screen.diff()[first]!.slice(11);
-  expect(code()).toBe("abcdef→   ghijkl»");
+  expect(code()).toBe("abcdef⇥   ghijkl»");
 
   // The tab starts at column 6 and takes cells 6 to 9: column 8 shows only its two spaces, no arrow.
   screen.press("l");
   expect(screen.view.left).toBe(8);
   expect(code()).toBe("«  ghijklmnopqrs»");
-  expect(code()).not.toContain("→");
+  expect(code()).not.toContain("⇥");
 
   // The tab's four cells are part of the line's scroll range: its end is at column 40, so 24 is the
   // furthest left the 17 code columns scroll, not the 21 a one-cell tab would give.

@@ -10,7 +10,7 @@ import { clusterAt, clusterEnd, clusterWidth, widthOf, type Line } from "tui";
 export const TAB_WIDTH = 4;
 
 /** What a tab's first cell shows. */
-export const TAB_MARK = "→";
+export const TAB_MARK = "⇥";
 
 /** The source characters of one wrapped row, and where they start in their line. */
 export interface Stretch {
