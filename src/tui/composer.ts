@@ -156,9 +156,9 @@ function pathWithin(path: string, columns: number): string {
 }
 
 /**
- * `text` with each tab a space, as `wrap` reads it: a wrapped row is measured and drawn with spaces,
- * so a token's tab is looked for and drawn as the space it became. A tab is one character and one
- * cell either way, so an index into the expanded text is an index into the line's own characters.
+ * `text` with each tab a space, as `wrap` reads it: the composer measures and draws a tab as the one
+ * cell the space it became takes. A tab is one character and one cell either way, so an index into
+ * the expanded text is an index into the body's own characters.
  */
 export const spacesForTabs = (text: string): string => (text.includes("\t") ? text.replaceAll("\t", " ") : text);
 

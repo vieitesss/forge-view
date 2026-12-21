@@ -1,7 +1,8 @@
-// The cuts on a cell edge both panes take: the Item page's code and the Diff's code lines scroll
+// The cuts on a cell edge the panes take: the Item page's code and the Diff's code lines scroll
 // sideways, and a cell that lands inside a character — a CJK character takes two cells, an emoji two
-// code units — is dropped whole rather than drawn as half of itself. Where a wrap broke a line is
-// read here too, so the lines the Diff draws and the Note composer's body step through them alike.
+// code units — is dropped whole rather than drawn as half of itself. The Diff reads a tab as four
+// cells and breaks its rows around them; every other pane cuts and measures a tab as the one cell
+// `widthOf` counts.
 
 import { clusterAt, clusterEnd, clusterWidth, type Line } from "tui";
 
