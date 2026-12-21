@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Line } from "tui";
 
-import { cellsWidth, cutCells, cutLeft, cutText, tailOf } from "./cells.ts";
+import { cellsWidth, cutCells, cutLeft, cutText, tailOf, wrapCells } from "./cells.ts";
 
 describe("cutCells", () => {
   test("takes the cells it is asked for from where it is told, one cell a character", () => {
@@ -54,6 +54,91 @@ describe("cutCells", () => {
     // A cut starting inside the tab skips its leading cells and shows the rest of it.
     expect(cutCells("\tabc", 2, 5)).toEqual({ text: "\tabc", at: 0, skip: 2, width: 5, more: false });
     expect(cutCells("\tabc", 4, 8)).toEqual({ text: "abc", at: 1, skip: 0, width: 3, more: false });
+  });
+
+  test("cuts a tab beside a wide character on either edge", () => {
+    // The wide character does not fit in the cell the tab leaves at the pane's edge.
+    expect(cutCells("\t日", 0, 5)).toEqual({ text: "\t", at: 0, skip: 0, width: 4, more: true });
+    expect(cutCells("\t日", 0, 6)).toEqual({ text: "\t日", at: 0, skip: 0, width: 6, more: false });
+    // The edge falls inside the tab, and the tab's remaining cells leave room for the wide one or not.
+    expect(cutCells("\t日", 2, 4)).toEqual({ text: "\t日", at: 0, skip: 2, width: 4, more: false });
+    expect(cutCells("日\ta", 4, 3)).toEqual({ text: "\ta", at: 1, skip: 2, width: 3, more: false });
+    expect(cutCells("a\t日b", 2, 3)).toEqual({ text: "\t", at: 1, skip: 1, width: 3, more: true });
+  });
+});
+
+describe("wrapCells", () => {
+  test("wraps at spaces, dropping the break's space and trimming a row's end", () => {
+    expect(wrapCells("one two", 5)).toEqual([
+      { text: "one", at: 0 },
+      { text: "two", at: 4 },
+    ]);
+    expect(wrapCells("ab  cd", 5)).toEqual([
+      { text: "ab", at: 0 },
+      { text: "cd", at: 4 },
+    ]);
+    // A word longer than the row breaks between its characters, and a row keeps the space a break
+    // did not drop.
+    expect(wrapCells("abcdef", 3)).toEqual([
+      { text: "abc", at: 0 },
+      { text: "def", at: 3 },
+    ]);
+    expect(wrapCells("a  b", 2)).toEqual([
+      { text: "a ", at: 0 },
+      { text: "b", at: 3 },
+    ]);
+  });
+
+  test("keeps each line of the body and where its rows start in it", () => {
+    expect(wrapCells("ab\ncd", 5)).toEqual([
+      { text: "ab", at: 0 },
+      { text: "cd", at: 3 },
+    ]);
+    expect(wrapCells("a\n\nb", 5)).toEqual([
+      { text: "a", at: 0 },
+      { text: "", at: 2 },
+      { text: "b", at: 3 },
+    ]);
+    expect(wrapCells("", 5)).toEqual([]);
+  });
+
+  test("takes a tab as four cells, keeps it in its row, and may break after it", () => {
+    expect(wrapCells("\tab", 4)).toEqual([
+      { text: "\t", at: 0 },
+      { text: "ab", at: 1 },
+    ]);
+    expect(wrapCells("a\tb", 4)).toEqual([
+      { text: "a", at: 0 },
+      { text: "\t", at: 1 },
+      { text: "b", at: 2 },
+    ]);
+  });
+
+  test("wraps and cuts a tab beside a wide character at every width from 1 to 8", () => {
+    const wrapped = [
+      [["a", 0], ["\t", 1], ["日", 2], ["b", 3]],
+      [["a", 0], ["\t", 1], ["日", 2], ["b", 3]],
+      [["a", 0], ["\t", 1], ["日b", 2]],
+      [["a", 0], ["\t", 1], ["日b", 2]],
+      [["a\t", 0], ["日b", 2]],
+      [["a\t", 0], ["日b", 2]],
+      [["a\t", 0], ["日b", 2]],
+      [["a\t日b", 0]],
+    ];
+    const cut = [
+      { text: "a", at: 0, skip: 0, width: 1, more: true },
+      { text: "a\t", at: 0, skip: 0, width: 2, more: true },
+      { text: "a\t", at: 0, skip: 0, width: 3, more: true },
+      { text: "a\t", at: 0, skip: 0, width: 4, more: true },
+      { text: "a\t", at: 0, skip: 0, width: 5, more: true },
+      { text: "a\t", at: 0, skip: 0, width: 5, more: true },
+      { text: "a\t日", at: 0, skip: 0, width: 7, more: true },
+      { text: "a\t日b", at: 0, skip: 0, width: 8, more: false },
+    ];
+    for (let columns = 1; columns <= 8; columns++) {
+      expect(wrapCells("a\t日b", columns).map((row) => [row.text, row.at]), `${columns} columns`).toEqual(wrapped[columns - 1]!);
+      expect(cutCells("a\t日b", 0, columns), `${columns} columns`).toEqual(cut[columns - 1]!);
+    }
   });
 });
 
