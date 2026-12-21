@@ -9,7 +9,7 @@
 // line's characters take the colours its language gives them once `src/highlight.ts` has them; until
 // then — and where the tokens do not reach — the line keeps the ink its side of the patch gives it.
 
-import { clusterAt, clusterEnd, clusterWidth, paint, split, text, truncate, widthOf, type Color, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
+import { paint, split, text, truncate, widthOf, type Color, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
 
 import type { Clock } from "../clock.ts";
 import { inkFor, type Ink } from "../diff-ink.ts";
@@ -17,7 +17,7 @@ import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
 import { BASE_ANCHOR, WORKING_TREE_ANCHOR, linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnswer, type NoteDraft, type NoteSide, type NoteWrite } from "../notes.ts";
-import { cutCells, cutText, cellsWidth, TAB_MARK, TAB_WIDTH, tailOf, wrapCells, type Cut, type Stretch } from "./cells.ts";
+import { cutCells, cutText, cellsWidth, TAB_MARK, TAB_WIDTH, tailOf, unitAt, wrapCells, type Cut, type Stretch } from "./cells.ts";
 import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, splitPanes, type Notice, type TabbedTitle, type TabTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
@@ -1230,13 +1230,10 @@ function drawInked(frame: Frame, x: number, y: number, slice: Cut | Stretch, tok
   let remaining = width;
   let first = true;
   while (offset < value.length && remaining > 0) {
-    const isTab = value[offset] === "\t";
-    const packed = isTab ? null : clusterAt(value, offset);
-    const charEnd = isTab || packed === null ? offset + 1 : clusterEnd(packed);
-    const charWidth = isTab ? TAB_WIDTH : packed === null ? 1 : clusterWidth(packed);
+    const unit = unitAt(value, offset);
     const token = tokenOf(at < 0 ? -1 : at + offset);
     const style = token === null ? tone(base) : tone({ ...base, fg: tokenInk(token) });
-    if (isTab) {
+    if (unit.tab) {
       const head = first ? skip : 0;
       let show = Math.min(TAB_WIDTH - head, remaining);
       if (show <= 0) break;
@@ -1252,12 +1249,12 @@ function drawInked(frame: Frame, x: number, y: number, slice: Cut | Stretch, tok
         remaining -= show;
       }
     } else {
-      if (charWidth > remaining) break;
-      text(frame, x, y, value.slice(offset, charEnd), style, clip);
-      x += charWidth;
-      remaining -= charWidth;
+      if (unit.width > remaining) break;
+      text(frame, x, y, value.slice(offset, unit.end), style, clip);
+      x += unit.width;
+      remaining -= unit.width;
     }
-    offset = charEnd;
+    offset = unit.end;
     first = false;
   }
 }

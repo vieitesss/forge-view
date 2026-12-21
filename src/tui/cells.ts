@@ -19,7 +19,9 @@ export interface Stretch {
   at: number;
 }
 
-interface Unit {
+/** One character or tab of a line as the cell rules read it: where it starts and ends, how many
+ * cells it takes, and whether it is a space or the Diff's four-cell tab. */
+export interface Unit {
   at: number;
   end: number;
   width: number;
@@ -29,7 +31,8 @@ interface Unit {
 
 const isTab = (text: string, at: number): boolean => text[at] === "\t";
 
-function unitAt(text: string, at: number, tabs = true): Unit {
+/** The unit at `at` in `text`, a tab taking four cells unless `tabs` is off, as non-Diff cuts read it. */
+export function unitAt(text: string, at: number, tabs = true): Unit {
   if (tabs && isTab(text, at)) return { at, end: at + 1, width: TAB_WIDTH, space: false, tab: true };
   if (text[at] === " ") return { at, end: at + 1, width: 1, space: true, tab: false };
   const packed = clusterAt(text, at);
