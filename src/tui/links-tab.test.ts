@@ -214,7 +214,7 @@ test("h, escape, L and q close the Links list and send the page nowhere", () => 
 });
 
 // `?` is the app's key on every screen and over every box: the list leaves it alone, so the help the
-// app draws over the page is what it reaches (item-view.test.ts and home.test.ts prove the frame).
+// app draws over the page is what it reaches (item-view-links.test.ts and home.test.ts prove the frame).
 test("`?` is not the list's key: it closes nothing", () => {
   const page = linked();
   page.app.press("L");

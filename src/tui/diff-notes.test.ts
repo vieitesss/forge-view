@@ -128,7 +128,7 @@ interface Page {
 }
 
 /**
- * The Item page on its Diff tab, over Home as `show` in `item-view.test.ts` builds it: an in-memory
+ * The Item page on its Diff tab, over Home as `show` in `item-view-testing.ts` builds it: an in-memory
  * store on a fake clock, a poller that never reaches GitHub, and keys driven through the app.
  */
 const show = (
