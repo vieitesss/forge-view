@@ -36,6 +36,13 @@ export function stretchStarts(text: string, stretches: readonly string[]): numbe
   return starts;
 }
 
+/** The source characters of one wrapped row, and where they start in their line. */
+export interface Stretch {
+  text: string;
+  /** Where `text` starts in the line it was taken from, in characters: where its tokens start too. */
+  at: number;
+}
+
 interface Unit {
   at: number;
   end: number;
@@ -62,6 +69,80 @@ export function cellsWidth(text: string): number {
     at = unit.end;
   }
   return cells;
+}
+
+/**
+ * `text` as the rows it wraps into at `columns` cells, with a tab taking its four cells and a row
+ * allowed to break after one. Each row keeps the line's own characters (tabs included) and the
+ * character it starts at, so the Diff can draw its tokens in their own colours. A space the break
+ * drops is left off both rows, and trailing spaces are trimmed, as `wrap` does.
+ */
+export function wrapCells(text: string, columns: number): Stretch[] {
+  if (text === "") return [];
+  const room = Math.max(1, columns);
+  const out: Stretch[] = [];
+  let base = 0;
+  for (const paragraph of text.split("\n")) {
+    const units: Unit[] = [];
+    for (let at = 0; at < paragraph.length; ) {
+      const unit = unitAt(paragraph, at);
+      units.push(unit);
+      at = unit.end;
+    }
+    let lineStart = 0;
+    let breakAt = -1;
+    let breakUsed = 0;
+    let used = 0;
+    const push = (from: number, to: number, trim: boolean): void => {
+      const at = from < units.length ? units[from]!.at : paragraph.length;
+      if (from >= to) {
+        out.push({ text: "", at: base + at });
+        return;
+      }
+      const end = units[to - 1]!.end;
+      const text = paragraph.slice(at, end);
+      out.push({ text: trim ? text.replace(/ +$/u, "") : text, at: base + at });
+    };
+    for (let i = 0; i < units.length; i++) {
+      const unit = units[i]!;
+      if (unit.space) {
+        if (used + unit.width > room) {
+          push(lineStart, i, false);
+          lineStart = i + 1;
+          used = 0;
+          breakAt = -1;
+          breakUsed = 0;
+          continue;
+        }
+        used += unit.width;
+        breakAt = i + 1;
+        breakUsed = used;
+        continue;
+      }
+      if (used + unit.width > room && breakAt >= 0) {
+        push(lineStart, breakAt, true);
+        lineStart = breakAt;
+        used -= breakUsed;
+        breakAt = -1;
+        breakUsed = 0;
+      }
+      if (used + unit.width > room && used > 0) {
+        push(lineStart, i, false);
+        lineStart = i;
+        used = 0;
+        breakAt = -1;
+        breakUsed = 0;
+      }
+      used += unit.width;
+      if (unit.tab) {
+        breakAt = i + 1;
+        breakUsed = used;
+      }
+    }
+    push(lineStart, units.length, true);
+    base += paragraph.length + 1;
+  }
+  return out;
 }
 
 /** A code line cut for the pane: the cells that fit, where they start in the line, and whether any

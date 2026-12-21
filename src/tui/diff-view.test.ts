@@ -2006,8 +2006,7 @@ test("a sideways-scrolled line takes its tokens from where it now starts", async
   expect(screen.app.cell(line.indexOf("«") + 1, y).fg).toBe("#0a3069");
 });
 
-/** One tab-indented Go line: `wrap` turns the tab into a space, and a row whose stretch is looked
- * for in the line's own text would never find it. */
+/** One tab-indented Go line: its tab keeps its four cells, and its tokens keep their colours. */
 const TABBED: ChangedFile[] = [
   {
     path: "main.go",
@@ -2075,10 +2074,38 @@ test("a tab-indented line keeps its tokens with wrap on", async () => {
   expect(screen.view.wrap).toBe(true);
 
   const keyword = screen.app.find("return \"x\"")!;
-  // The tab became a space, and the row still starts at the keyword's own column of the line.
+  // The tab keeps its four cells, and the row still starts at the keyword's own column.
+  expect(screen.app.cell(keyword.x - 4, keyword.y).text).toBe("→");
+  expect(screen.app.cell(keyword.x - 4, keyword.y).dim).toBe(true);
   expect(screen.app.cell(keyword.x, keyword.y).fg).toBe(KEYWORD);
   // The string two cells later is the string's colour, not the keyword's and not the line's ink.
   expect(screen.app.cell(keyword.x + 7, keyword.y).fg).toBe("#0a3069");
+});
+
+/** One tab-indented TypeScript line long enough to wrap, like WRAPPED but with a tab at its head. */
+const TAB_WRAPPED: ChangedFile[] = [
+  {
+    path: "src/tab.ts",
+    additions: 1,
+    deletions: 0,
+    patch: ["@@ -0,0 +1,1 @@", `+\tconst label = "${"word ".repeat(20).trim()}";`].join("\n"),
+  },
+];
+
+test("a wrapped row may break after a tab's cells, and tokens keep their colours on both rows", async () => {
+  const screen = show({ columns: 30, rows: 8, files: TAB_WRAPPED, first: "src/tab.ts", remembered: { tree: "hidden", view: "stacked" } });
+  await highlighted();
+  screen.press("w");
+  expect(screen.view.wrap).toBe(true);
+
+  const keyword = screen.app.find("const label")!;
+  const arrow = screen.app.cell(keyword.x - 4, keyword.y);
+  expect(arrow.text).toBe("→");
+  expect(arrow.dim).toBe(true);
+  expect(screen.app.cell(keyword.x, keyword.y).fg).toBe(KEYWORD);
+  // The row under it starts inside the string, and takes the string's colour rather than the
+  // keyword's or the line's own ink.
+  expect(screen.app.cell(keyword.x - 4, keyword.y + 1).fg).toBe("#0a3069");
 });
 
 /** One tab in the middle of a long line: scrolling to column 8 lands inside its four cells. */

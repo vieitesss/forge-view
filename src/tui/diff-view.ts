@@ -9,7 +9,7 @@
 // line's characters take the colours its language gives them once `src/highlight.ts` has them; until
 // then — and where the tokens do not reach — the line keeps the ink its side of the patch gives it.
 
-import { clusterAt, clusterEnd, clusterWidth, paint, split, text, truncate, widthOf, wrap, type Color, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
+import { clusterAt, clusterEnd, clusterWidth, paint, split, text, truncate, widthOf, type Color, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
 
 import type { Clock } from "../clock.ts";
 import { inkFor, type Ink } from "../diff-ink.ts";
@@ -17,7 +17,7 @@ import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
 import { BASE_ANCHOR, WORKING_TREE_ANCHOR, linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnswer, type NoteDraft, type NoteSide, type NoteWrite } from "../notes.ts";
-import { cutCells, cellsWidth, TAB_MARK, TAB_WIDTH, stretchStarts, tailOf } from "./cells.ts";
+import { cutCells, cellsWidth, TAB_MARK, TAB_WIDTH, tailOf, wrapCells, type Stretch } from "./cells.ts";
 import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, splitPanes, type Notice, type TabbedTitle, type TabTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
@@ -1113,7 +1113,7 @@ function quotedCode(inner: Rect, numberColumns: number): Code {
 /** The wraps a draw keeps between frames: the code widths they were measured at, and each code
  * line's rows at those widths. A code line never changes, so the row is the key, and the breaks go
  * when a draw measures the code at other widths. */
-let kept: { widths: string; rows: WeakMap<Row, Map<number, string[]>> } = { widths: "", rows: new WeakMap() };
+let kept: { widths: string; rows: WeakMap<Row, Map<number, Stretch[]>> } = { widths: "", rows: new WeakMap() };
 
 /** How many lines this module has measured for wrapping, one per line and width it broke: a draw
  * that breaks what the frame before it already broke shows here. */
@@ -1142,12 +1142,13 @@ function keepWraps(codes: readonly Code[]): void {
 /**
  * `row`'s text as the rows it takes when it wraps at `columns`: each broken at the last space
  * inside the columns, or at the exact column when there is none, as the owner asked, the space it
- * broke at dropped. A line that fits is one row, and so is one with nothing on it: the diff draws a
- * row for every line it shows. `wrap` measures the terminal's own cells, so a wide character takes
- * two and breaks at its own edge. A frame asks for these same rows twice over, once for the line's
- * height and once for what it draws, so one measurement serves both.
+ * broke at dropped, a tab taking its four cells and a row allowed to break after one. A line that
+ * fits is one row, and so is one with nothing on it: the diff draws a row for every line it shows.
+ * Each row keeps the characters it was cut from and the character it starts at, so its tokens are
+ * found in their own colours. A frame asks for these same rows twice over, once for the line's height
+ * and once for what it draws, so one measurement serves both.
  */
-function wrappedRows(row: Row, columns: number): string[] {
+function wrappedRows(row: Row, columns: number): Stretch[] {
   let widths = kept.rows.get(row);
   if (!widths) {
     widths = new Map();
@@ -1156,8 +1157,8 @@ function wrappedRows(row: Row, columns: number): string[] {
   let rows = widths.get(columns);
   if (!rows) {
     breaks++;
-    rows = wrap(row.text, columns);
-    if (!rows.length) rows = [""];
+    rows = wrapCells(row.text, columns);
+    if (!rows.length) rows = [{ text: "", at: 0 }];
     widths.set(columns, rows);
   }
   return rows;
@@ -1295,7 +1296,7 @@ function drawQuote(frame: Frame, inner: Rect, row: Row, view: DiffView, y: numbe
   }
   wrappedRows(row, code.columns).forEach((stretch, at) => {
     if (at > 0) text(frame, code.x - 1, y + at, CONTINUED, tone(muted), inner);
-    text(frame, code.x, y + at, stretch, tone(muted), inner);
+    drawInked(frame, code.x, y + at, { at: stretch.at, text: stretch.text, skip: 0, width: cellsWidth(stretch.text) }, null, tone, muted, muted, inner);
   });
 }
 
@@ -1322,9 +1323,7 @@ function drawCode(frame: Frame, inner: Rect, line: PatchLine, view: DiffView, in
   const halves = line.kind === "pair" ? split(inner, "columns", [-50, -50], 1) : [inner];
   const sides = line.kind === "row" ? [line.row] : line.kind === "pair" ? [line.left, line.right] : [];
   // Each side wraps on its own width, so the line is as tall as its tallest side.
-  const pieces = sides.map((row, slot) => (row ? (view.wrap ? wrappedRows(row, codes[slot]?.columns ?? 0) : [row.text]) : []));
-  // Where each wrapped stretch starts in its line's own text: where its tokens start too.
-  const starts = sides.map((row, slot) => (row && view.wrap ? stretchStarts(row.text, pieces[slot] ?? []) : []));
+  const pieces = sides.map((row, slot) => (row ? (view.wrap ? wrappedRows(row, codes[slot]?.columns ?? 0) : [{ text: row.text, at: 0 }]) : []));
   const tall = Math.max(1, ...pieces.map((stretches) => stretches.length));
 
   for (let k = 0; k < tall; k++) {
@@ -1376,7 +1375,7 @@ function drawCode(frame: Frame, inner: Rect, line: PatchLine, view: DiffView, in
         // plain band rather than a replacement for it.
         text(frame, markX, at, NOTE_MARK, tone({ fg: markInk, bg: base.bg }), clip);
       }
-      if (view.wrap) drawInked(frame, code.x, at, { at: starts[slot]?.[k] ?? -1, text: stretch, skip: 0, width: cellsWidth(stretch) }, tokens, tone, base, muted, clip);
+      if (view.wrap) drawInked(frame, code.x, at, { at: stretch.at, text: stretch.text, skip: 0, width: cellsWidth(stretch.text) }, tokens, tone, base, muted, clip);
       else drawCut(frame, code, row, tokens, view.left, at, base, tone, muted, clip);
     });
   }
