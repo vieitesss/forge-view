@@ -9,7 +9,7 @@
 // line's characters take the colours its language gives them once `src/highlight.ts` has them; until
 // then — and where the tokens do not reach — the line keeps the ink its side of the patch gives it.
 
-import { paint, split, text, truncate, widthOf, wrap, type Color, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
+import { clusterAt, clusterEnd, clusterWidth, paint, split, text, truncate, widthOf, wrap, type Color, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
 
 import type { Clock } from "../clock.ts";
 import { inkFor, type Ink } from "../diff-ink.ts";
@@ -17,7 +17,7 @@ import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
 import { BASE_ANCHOR, WORKING_TREE_ANCHOR, linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnswer, type NoteDraft, type NoteSide, type NoteWrite } from "../notes.ts";
-import { cutCells, spacesForTabs, stretchStarts, tailOf } from "./cells.ts";
+import { cutCells, cellsWidth, TAB_MARK, TAB_WIDTH, stretchStarts, tailOf } from "./cells.ts";
 import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, splitPanes, type Notice, type TabbedTitle, type TabTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
@@ -1177,9 +1177,9 @@ function wrappedHeight(line: PatchLine, codes: readonly Code[]): number {
  * note. */
 function codeWidth(line: Line): number {
   if (line.kind === "file" || line.kind === "box") return 0;
-  if (line.kind === "quote") return widthOf(line.row.text);
-  if (line.kind === "row") return line.row.kind === "hunk" || line.row.kind === "note" ? 0 : widthOf(line.row.text);
-  return Math.max(widthOf(line.left?.text ?? ""), widthOf(line.right?.text ?? ""));
+  if (line.kind === "quote") return cellsWidth(line.row.text);
+  if (line.kind === "row") return line.row.kind === "hunk" || line.row.kind === "note" ? 0 : cellsWidth(line.row.text);
+  return Math.max(cellsWidth(line.left?.text ?? ""), cellsWidth(line.right?.text ?? ""));
 }
 /**
  * The furthest the code can scroll: where the longest line on screen ends, less the columns there are
@@ -1199,37 +1199,72 @@ function leftLimit(lines: readonly Line[], heightOf: (index: number) => number, 
  * colour per scheme, and the palette says which the page it draws on is. */
 const tokenInk = (token: Token): Color => (palette().scheme === "dark" ? token.dark : token.light) as Color;
 
+/** A slice of a code line drawn from the pane's code column: where its characters start in the line,
+ * the cells skipped at the head of a tab the left edge fell inside, and the cells it shows. */
+type InkSlice = { at: number; text: string; skip: number; width: number };
+
 /**
- * `value` — the stretch of the line that starts at character `at` — drawn from `x` on with the colour
- * each of `tokens` gives the characters it covers, over the `base` style the line would be drawn with
- * otherwise. A stretch the tokens cannot be mapped to keeps the line's ink whole, so a wrap that cast
- * a tab to a space still draws every character it was given.
+ * `slice` of a code line drawn from `x` on, each tab as a dim `→` and three spaces, and each other
+ * character with the colour `tokens` gives the characters it covers, over the `base` style the line
+ * would be drawn with otherwise. Tokens cover the text they were made from: anything uncovered keeps
+ * the line's ink.
  */
-function drawInked(frame: Frame, x: number, y: number, at: number, value: string, tokens: readonly Token[] | null, tone: (input: StyleInput) => number, base: StyleInput, clip: Rect): void {
-  if (tokens === null || at < 0 || value === "") {
-    text(frame, x, y, value, tone(base), clip);
-    return;
+function drawInked(frame: Frame, x: number, y: number, slice: InkSlice, tokens: readonly Token[] | null, tone: (input: StyleInput) => number, base: StyleInput, muted: StyleInput, clip: Rect): void {
+  const { at, text: value, skip, width } = slice;
+  if (value === "" || width <= 0) return;
+  const arrow = tone({ ...base, ...muted, fg: muted.fg ?? "default" });
+  let tokenAt = 0;
+  let tokenStart = 0;
+  let tokenEnd = tokens?.[0]?.text.length ?? 0;
+  const tokenOf = (source: number): Token | null => {
+    if (tokens === null || at < 0) return null;
+    while (tokenAt < tokens.length && tokenEnd <= source) {
+      tokenStart = tokenEnd;
+      tokenAt++;
+      tokenEnd = tokenStart + (tokens[tokenAt]?.text.length ?? 0);
+    }
+    const token = tokens[tokenAt];
+    return token !== undefined && tokenStart <= source && source < tokenEnd ? token : null;
+  };
+  let offset = 0;
+  let remaining = width;
+  let first = true;
+  while (offset < value.length && remaining > 0) {
+    const isTab = value[offset] === "\t";
+    const packed = isTab ? null : clusterAt(value, offset);
+    const charEnd = isTab || packed === null ? offset + 1 : clusterEnd(packed);
+    const charWidth = isTab ? TAB_WIDTH : packed === null ? 1 : clusterWidth(packed);
+    const token = tokenOf(at < 0 ? -1 : at + offset);
+    const style = token === null ? tone(base) : tone({ ...base, fg: tokenInk(token) });
+    if (isTab) {
+      const head = first ? skip : 0;
+      let show = Math.min(TAB_WIDTH - head, remaining);
+      if (show <= 0) break;
+      if (head === 0) {
+        text(frame, x, y, TAB_MARK, arrow, clip);
+        x++;
+        show--;
+        remaining--;
+      }
+      if (show > 0) {
+        text(frame, x, y, " ".repeat(show), style, clip);
+        x += show;
+        remaining -= show;
+      }
+    } else {
+      if (charWidth > remaining) break;
+      text(frame, x, y, value.slice(offset, charEnd), style, clip);
+      x += charWidth;
+      remaining -= charWidth;
+    }
+    offset = charEnd;
+    first = false;
   }
-  const end = at + value.length;
-  let from = 0;
-  let drawn = 0;
-  let cells = 0;
-  for (const token of tokens) {
-    const start = from;
-    from += token.text.length;
-    if (from <= at || start >= end) continue;
-    const piece = spacesForTabs(token.text.slice(Math.max(0, at - start), Math.min(token.text.length, end - start)));
-    text(frame, x + cells, y, piece, tone({ ...base, fg: tokenInk(token) }), clip);
-    drawn += piece.length;
-    cells += widthOf(piece);
-  }
-  // Tokens cover the text they were made from: anything left over keeps the line's ink.
-  if (drawn < value.length) text(frame, x + cells, y, value.slice(drawn), tone(base), clip);
 }
 
 /** A code line cut to show from column `left` on, with the sketch's marks saying more of it is off to
  * the left and to the right, each token in the colour its language gave it. */
-function drawCut(frame: Frame, code: Code, row: Row, tokens: readonly Token[] | null, left: number, y: number, base: StyleInput, tone: (input: StyleInput) => number, clip: Rect): void {
+function drawCut(frame: Frame, code: Code, row: Row, tokens: readonly Token[] | null, left: number, y: number, base: StyleInput, tone: (input: StyleInput) => number, muted: StyleInput, clip: Rect): void {
   if (code.columns <= 0) return;
   const head = left > 0 ? MORE_LEFT : "";
   const room = code.columns - head.length;
@@ -1241,7 +1276,7 @@ function drawCut(frame: Frame, code: Code, row: Row, tokens: readonly Token[] | 
   // The last column says the line goes on, so the text stops short of it.
   const body = whole.more ? cutCells(row.text, left, room - 1) : whole;
   if (head) text(frame, code.x, y, head, tone(base), clip);
-  drawInked(frame, code.x + head.length, y, body.from, body.text, tokens, tone, base, clip);
+  drawInked(frame, code.x + head.length, y, { at: body.from, text: body.text, skip: body.skip, width: body.width }, tokens, tone, base, muted, clip);
   if (whole.more) text(frame, code.x + code.columns - 1, y, MORE_RIGHT, tone(base), clip);
 }
 
@@ -1255,7 +1290,7 @@ function drawQuote(frame: Frame, inner: Rect, row: Row, view: DiffView, y: numbe
   const figures = `${String(row.old ?? "").padStart(numberColumns)} ${String(row.new ?? "").padStart(numberColumns)} `;
   text(frame, inner.x, y, figures, tone(muted), inner);
   if (!view.wrap) {
-    drawCut(frame, code, row, null, view.left, y, muted, tone, inner);
+    drawCut(frame, code, row, null, view.left, y, muted, tone, muted, inner);
     return;
   }
   wrappedRows(row, code.columns).forEach((stretch, at) => {
@@ -1341,8 +1376,8 @@ function drawCode(frame: Frame, inner: Rect, line: PatchLine, view: DiffView, in
         // plain band rather than a replacement for it.
         text(frame, markX, at, NOTE_MARK, tone({ fg: markInk, bg: base.bg }), clip);
       }
-      if (view.wrap) drawInked(frame, code.x, at, starts[slot]?.[k] ?? -1, stretch, tokens, tone, base, clip);
-      else drawCut(frame, code, row, tokens, view.left, at, base, tone, clip);
+      if (view.wrap) drawInked(frame, code.x, at, { at: starts[slot]?.[k] ?? -1, text: stretch, skip: 0, width: cellsWidth(stretch) }, tokens, tone, base, muted, clip);
+      else drawCut(frame, code, row, tokens, view.left, at, base, tone, muted, clip);
     });
   }
 }

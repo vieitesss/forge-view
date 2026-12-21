@@ -2017,6 +2017,57 @@ const TABBED: ChangedFile[] = [
   },
 ];
 
+test("a tab draws as a dim arrow and three spaces in four cells", async () => {
+  const screen = show({ files: TABBED, remembered: { tree: "hidden", view: "stacked" } });
+  await highlighted();
+  screen.draw();
+  const keyword = screen.app.find("return \"x\"")!;
+  const arrow = screen.app.cell(keyword.x - 4, keyword.y);
+  expect(arrow.text).toBe("→");
+  expect(arrow.dim).toBe(true);
+  expect(arrow.fg).toBe("default");
+  expect(arrow.bg).toBe(LIGHT.addBg);
+  for (let cell = 3; cell >= 1; cell--) {
+    const space = screen.app.cell(keyword.x - cell, keyword.y);
+    expect(space.text).toBe(" ");
+    expect(space.bg).toBe(LIGHT.addBg);
+  }
+  expect(screen.app.cell(keyword.x, keyword.y).fg).toBe(KEYWORD);
+  expect(screen.app.cell(keyword.x, keyword.y).dim).toBe(false);
+  expect(screen.app.cell(keyword.x + 7, keyword.y).fg).toBe("#0a3069");
+});
+
+test("a tab takes four cells wherever it sits, not the next tab stop", () => {
+  const files: ChangedFile[] = [{ path: "main.go", additions: 1, deletions: 0, patch: "@@ -0,0 +1,1 @@\n+a\tb\tc" }];
+  const screen = show({ files, first: "main.go", remembered: { tree: "hidden", view: "stacked" } });
+  const row = at(screen.diff(), "a→");
+  expect(screen.diff()[row]!.slice(11).trimEnd()).toBe("a→   b→   c");
+});
+
+test("a tab draws as a dim arrow in both of Split's cells, on each side's band", () => {
+  const files: ChangedFile[] = [
+    {
+      path: "main.go",
+      additions: 1,
+      deletions: 1,
+      patch: ['@@ -1,1 +1,1 @@', '-\treturn "x"', '+\treturn "y"'].join("\n"),
+    },
+  ];
+  const screen = show({ columns: 160, area: 120, files, first: "main.go", remembered: { tree: "hidden", view: "split" } });
+  expect(screen.view.showsSplit).toBe(true);
+  const gone = screen.app.find("return \"x\"")!;
+  const added = screen.app.find("return \"y\"")!;
+  expect(added.y).toBe(gone.y);
+  const oldArrow = screen.app.cell(gone.x - 4, gone.y);
+  const newArrow = screen.app.cell(added.x - 4, added.y);
+  expect(oldArrow.text).toBe("→");
+  expect(oldArrow.dim).toBe(true);
+  expect(oldArrow.bg).toBe(LIGHT.delBg);
+  expect(newArrow.text).toBe("→");
+  expect(newArrow.dim).toBe(true);
+  expect(newArrow.bg).toBe(LIGHT.addBg);
+});
+
 test("a tab-indented line keeps its tokens with wrap on", async () => {
   const screen = show({ files: TABBED });
   await highlighted();
@@ -2028,6 +2079,36 @@ test("a tab-indented line keeps its tokens with wrap on", async () => {
   expect(screen.app.cell(keyword.x, keyword.y).fg).toBe(KEYWORD);
   // The string two cells later is the string's colour, not the keyword's and not the line's ink.
   expect(screen.app.cell(keyword.x + 7, keyword.y).fg).toBe("#0a3069");
+});
+
+/** One tab in the middle of a long line: scrolling to column 8 lands inside its four cells. */
+const SCROLLED_TAB: ChangedFile[] = [
+  {
+    path: "src/tabscroll.ts",
+    additions: 1,
+    deletions: 0,
+    patch: ["@@ -0,0 +1,1 @@", "+abcdef\tghijklmnopqrstuvwxyz0123456789"].join("\n"),
+  },
+];
+
+test("a sideways scroll cuts inside a tab's cells and counts it as four", () => {
+  // 30 columns of pane, less a border each side, less the gutter and its marker: 17 of code.
+  const screen = show({ columns: 30, rows: 8, files: SCROLLED_TAB, first: "src/tabscroll.ts", remembered: { tree: "hidden", view: "stacked" } });
+  const first = at(screen.diff(), "abcdef");
+  const code = (): string => screen.diff()[first]!.slice(11);
+  expect(code()).toBe("abcdef→   ghijkl»");
+
+  // The tab starts at column 6 and takes cells 6 to 9: column 8 shows only its two spaces, no arrow.
+  screen.press("l");
+  expect(screen.view.left).toBe(8);
+  expect(code()).toBe("«  ghijklmnopqrs»");
+  expect(code()).not.toContain("→");
+
+  // The tab's four cells are part of the line's scroll range: its end is at column 40, so 24 is the
+  // furthest left the 17 code columns scroll, not the 21 a one-cell tab would give.
+  screen.press("l", "l", "l");
+  expect(screen.view.left).toBe(24);
+  expect(code()).toBe("«uvwxyz0123456789");
 });
 
 test("an added and a removed line take their band and gutter tint under the tokens", async () => {
