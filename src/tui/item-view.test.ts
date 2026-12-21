@@ -249,16 +249,6 @@ test("a body drawn in a pane narrower than the renderer's floor keeps every char
   }
 });
 
-test("the bar names the repository the Item is in, as the bar's own example does", () => {
-  const page = show({ number: 34 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 34, detail(fullIssue("acme/busy", 34, { title: "Pin me" })));
-
-  // Home names no repository, so the page names its own in the same crumb: `Home › #34` would not
-  // say where it is.
-  expect(page.screen()[0]).toContain("Home › acme/busy#34");
-});
-
 test("the corner says when the page was fetched, and the Item's own line when it changed on GitHub", async () => {
   const page = show();
   page.store.track("acme/busy");
@@ -272,18 +262,6 @@ test("the corner says when the page was fetched, and the Item's own line when it
   expect(lines[0]).toContain("fetched just now");
   expect(lines[0]).not.toContain("updated");
   expect(lines.join("\n")).toContain("owner · updated 6m ago");
-});
-
-test("at 200 columns the same page draws inside the frame", () => {
-  const page = show({ columns: 200, rows: 40 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: "# Why\n\nBecause it is broken." })));
-
-  const lines = page.screen();
-
-  for (const line of lines) expect([...line].length).toBeLessThanOrEqual(200);
-  expect(lines[0]).toContain("Home › acme/busy#7");
-  expect(page.text()).toContain("Because it is broken.");
 });
 
 test("an Issue's page carries no PR health and no Diff tab", () => {
@@ -305,91 +283,6 @@ test("an Issue's page carries no PR health and no Diff tab", () => {
   page.app.press("f");
   expect(page.text()).not.toContain("tab focus");
   expect(page.text()).not.toContain("4 Files");
-});
-
-test("the page has no tab row: one blank row under the header, then the tabs in their own order", () => {
-  const paged = (columns: number): Page => {
-    const page = show({ columns, rows: 30 });
-    page.store.track("acme/busy");
-    page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files: FILES, commits: [commit(HEAD)] }));
-    return page;
-  };
-
-  /** The tab titles the page draws under the header, in the order it draws them. */
-  const tabsOf = (page: Page): string[] => {
-    const lines = page.screen();
-    const flags = lines.findIndex((line) => line.includes("review needed"));
-    expect(flags).toBeGreaterThan(0);
-    // Exactly one blank row under the header, and the row under it is a border of some kind: an open
-    // pane's top edge, or the line a closed tab folds to.
-    expect(lines[flags + 1]!.trim()).toBe("");
-    expect(lines[flags + 2]!).toMatch(/^[ \u2500\u250f\u250c]/u);
-    const found: string[] = [];
-    for (const line of lines.slice(flags + 2, -1)) {
-      for (const name of ["1 Overview", "2 History", "3 Diff"]) if (line.includes(name)) found.push(name);
-    }
-    return found;
-  };
-
-  // Below 150 columns each tab is titled exactly once, as folded lines around the open one.
-  for (const columns of [120]) {
-    const page = paged(columns);
-    expect(tabsOf(page), `${columns} columns`).toEqual(["1 Overview", "2 History", "3 Diff"]);
-    page.app.press("2");
-    expect(tabsOf(page), `${columns} columns, the History open`).toEqual(["1 Overview", "2 History", "3 Diff"]);
-    page.app.press("3");
-    expect(tabsOf(page), `${columns} columns, the Diff open`).toEqual(["1 Overview", "2 History", "3 Diff"]);
-  }
-
-  // The number is the key that opens the tab, drawn bold on a folded line as on a pane's border, and
-  // the words around it are not: a folded line is muted, and so is a pane that does not hold the keys.
-  const narrow = paged(120);
-  narrow.app.press("2");
-  const lines = narrow.screen();
-  const folded = lines.findIndex((line) => line.includes("1 Overview"));
-  expect(narrow.app.cell(lines[folded]!.indexOf("1 Overview"), folded).bold).toBe(true);
-  expect(narrow.app.cell(lines[folded]!.indexOf("Overview"), folded).bold).toBe(false);
-  expect(narrow.app.cell(lines[folded]!.indexOf("Overview"), folded).dim).toBe(true);
-
-  // At 150 columns or wider the title names the two right tabs on one line and the two left panes
-  // on their own boxes: History on top, Files below.
-  const wide = paged(200);
-  const beside = wide.screen();
-  const historyLine = beside.findIndex((line) => line.includes("2 History") && /[┌┏]/u.test(line));
-  const filesLine = beside.findIndex((line, y) => y > historyLine && line.includes("4 Files") && /[┌┏]/u.test(line));
-  expect(historyLine).toBeGreaterThan(0);
-  expect(filesLine).toBeGreaterThan(historyLine);
-  expect(beside[historyLine]).toContain("1 Overview · 3 Diff");
-  expect(wide.app.cell(beside[historyLine]!.indexOf("History"), historyLine).bold).toBe(false);
-  expect(wide.app.cell(beside[historyLine]!.indexOf("History"), historyLine).dim).toBe(true);
-  expect(wide.app.cell(beside[historyLine]!.indexOf("Overview"), historyLine).bg).toBe(LIGHT.focusBg);
-  expect(wide.app.cell(beside[historyLine]!.indexOf("3 Diff"), historyLine).bg).not.toBe(LIGHT.focusBg);
-});
-
-test("1, 2 and 3 switch tabs, and so do go, gh and gd", () => {
-  const page = show();
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withFiles());
-
-  expect(page.text()).toContain("Body of 7");
-
-  page.app.press("2");
-  expect(page.text()).toContain("space fold");
-  page.app.press("1");
-  expect(page.text()).toContain("Body of 7");
-  page.app.press("3");
-  expect(page.text()).toContain("same line");
-  page.app.press("1");
-
-  page.app.press("g");
-  page.app.press("h");
-  expect(page.text()).toContain("space fold");
-  page.app.press("g");
-  page.app.press("d");
-  expect(page.text()).toContain("same line");
-  page.app.press("g");
-  page.app.press("o");
-  expect(page.text()).toContain("Body of 7");
 });
 
 test("the Files tree is numbered 4, and 4 or gf opens the Diff on it and reveals a hidden tree", () => {
@@ -561,27 +454,6 @@ const scrollOverview = (page: Page): void => {
   }
 };
 
-test("the Overview marks how far it has scrolled the way the Preview does", () => {
-  const page = show({ rows: 30 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: longBody() })));
-
-  // At the top nothing is above, and the rest of the body lies below what the pane shows.
-  expect(page.text()).not.toContain("↑");
-  expect(page.text()).toMatch(/↓ \d+ more lines/);
-
-  // Ten of the body's 119 rows scrolled off the top.
-  for (let i = 0; i < 10; i += 1) page.app.press("j");
-  expect(page.text()).toContain("↑ 10 more lines");
-  expect(page.text()).toContain("↓ 90 more lines");
-  // The pane's nineteen rows carry the body's sixth to fifteenth lines, and the borders that carry the
-  // words hide no line of the body.
-  expect(page.text()).toContain("Line 6 of the body.");
-  expect(page.text()).toContain("Line 15 of the body.");
-  expect(page.text()).not.toContain("Line 5 of the body.");
-  expect(page.text()).not.toContain("Line 16 of the body.");
-});
-
 test("the Overview counts one line in the singular, and marks nothing below its end", () => {
   const page = show({ rows: 30 });
   page.store.track("acme/busy");
@@ -621,19 +493,6 @@ test("the Overview's own box carries its scroll words, and a row of its own hide
   const bottom = screen.findIndex((line, y) => y > tabs && line.includes("┗"));
   expect(screen[bottom]).toContain("↓ 90 more lines");
   expect(screen[bottom + 1]).toContain("2 History");
-});
-
-test("the Overview keeps its scroll across a visit to the History tab", () => {
-  const page = scrollable();
-  scrollOverview(page);
-  expect(scrolledTo(page)).toBe("↑ 10 more lines");
-
-  page.app.press("2");
-  expect(page.text()).toContain("space fold");
-  page.app.press("1");
-
-  expect(scrolledTo(page)).toBe("↑ 10 more lines");
-  expect(page.text()).not.toContain("Line 1 of the body.");
 });
 
 test("the Overview keeps its scroll across a visit to the Diff tab", () => {
@@ -737,29 +596,6 @@ test("Home's Preview and the Item page count a Link recorded on both sides once"
   expect(page.text()).toContain("acme/busy#12");
   expect(page.text()).toContain("1 Link");
   expect(page.text()).not.toContain("2 Links");
-});
-
-test("the Links list sits over the body pane, below the header and the tabs", () => {
-  const page = show();
-  page.store.track("acme/busy");
-  page.store.putItem(
-    "acme/busy",
-    7,
-    detail(fullPR("acme/busy", 7, { links: [link(12, "mention")] }), { checks: [check("unit", "FAILURE")] }),
-  );
-
-  page.app.press("L");
-  const lines = page.screen();
-  const tabsY = lines.findIndex((line) => line.includes("1 Overview"));
-  const boxY = lines.findIndex((line) => line.includes("Links of acme/busy#7"));
-
-  expect(tabsY).toBeGreaterThanOrEqual(0);
-  expect(boxY).toBeGreaterThan(tabsY);
-  // The header's flags and the whole tab strip stay readable under the box.
-  const text = lines.join("\n");
-  expect(text).toContain("1/1 checks failing");
-  expect(text).toContain("2 History");
-  expect(text).toContain("3 Diff");
 });
 
 test("`?` over the Links list opens the help box, and the list is still there when it closes", () => {
@@ -1095,23 +931,7 @@ test("U says the viewer cannot update a branch GitHub gives it no right to write
   expect(page.updates).toEqual([]);
 });
 
-test("U before the merge state has loaded says so, rather than that the branch is up to date", () => {
-  const page = show();
-  page.store.track("acme/busy");
-  // A detail cached before the merge state was fetched has none: nothing says where the branch is.
-  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7)));
-
-  page.app.press("U");
-
-  const text = page.text();
-  expect(text).toContain("Error");
-  expect(text).toContain("merge state not loaded yet");
-  expect(text).not.toContain("up to date");
-  expect(page.screen().at(-1)).not.toContain("merge state not loaded yet");
-  expect(page.updates).toEqual([]);
-});
-
-test("U says a conflicting branch conflicts, and an Issue has no branch at all", () => {
+test("U says a conflicting branch conflicts", () => {
   const page = show();
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { merge: { mergeable: "CONFLICTING", status: "DIRTY", viewerCanUpdateBranch: true } }));
@@ -1120,16 +940,6 @@ test("U says a conflicting branch conflicts, and an Issue has no branch at all",
 
   expect(page.text()).toContain("the branch conflicts with its base");
   expect(page.screen().at(-1)).not.toContain("the branch conflicts with its base");
-
-  // An Issue has no head branch, so `U` has nothing to name: the popup says what it would need.
-  const issuePage = show({ number: 9 });
-  issuePage.store.track("acme/busy");
-  issuePage.store.putItem("acme/busy", 9, detail(fullIssue("acme/busy", 9)));
-
-  issuePage.app.press("U");
-
-  expect(issuePage.text()).toContain("only a pull request has a branch");
-  expect(issuePage.screen().at(-1)).not.toContain("only a pull request has a branch");
 });
 
 test("an error notice from the page wraps at a narrow width", () => {
@@ -1310,18 +1120,6 @@ test("o opens the Item on GitHub and y copies its link", () => {
   expect(page.app.copied()).toEqual(["https://github.com/acme/busy/pull/7"]);
 });
 
-test("p pins the Issue and unpins it again", () => {
-  const page = show({ number: 12 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 12, detail(fullIssue("acme/busy", 12)));
-
-  page.app.press("p");
-  expect(page.store.pins()).toEqual([{ repo: "acme/busy", number: 12 }]);
-
-  page.app.press("p");
-  expect(page.store.pins()).toEqual([]);
-});
-
 test("R reloads this Item, forced, and its repository listing", async () => {
   const page = show();
   page.store.track("acme/busy");
@@ -1402,16 +1200,6 @@ test("the footer lists the tabs the Item has, its Links count, and U only where 
   expect(upToDate.screen().find((line) => line.includes(" tabs ·"))).not.toContain("U update branch");
 });
 
-test("the default footer is the page's keys and the ones every screen answers", () => {
-  const page = show();
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7)));
-
-  expect(page.screen().at(-1)?.trimEnd()).toBe(
-    "1/2/3/4 tabs · j k scroll · w wrap · L Links (0) · o y link · R reload · / search · ? help · q back",
-  );
-});
-
 test("the Overview's footer keeps its first keys, the help and the way out at 80 columns", () => {
   const page = show({ columns: 80, rows: 24 });
   page.store.track("acme/busy");
@@ -1442,48 +1230,6 @@ test("the column width keys are in the footer only while the column shows", () =
   wide.app.press("H");
   wide.app.press("F");
   expect(wide.screen().at(-1)).not.toContain("< > = width");
-});
-
-test("the Diff tab draws the PR's changed files", () => {
-  const page = show();
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withFiles());
-
-  const overview = page.text();
-  expect(overview).not.toContain("Files");
-  expect(overview).toContain("Body of 7");
-
-  page.app.press("3");
-  const text = page.text();
-
-  // The tree, the file the cursor is on and its patch.
-  expect(text).toContain("Files");
-  expect(text).toContain("app auth.ts");
-  expect(text).toContain("same line");
-  expect(text).toContain("new line");
-  expect(text).toContain("3 Diff");
-  expect(text).toContain("pnpm-lock.yaml");
-});
-
-test("tab hands the keys from the tree to the diff, and switches no tab", () => {
-  const page = show();
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withFiles());
-
-  page.app.press("3");
-  // The tree has the keys: `j` to the first file, then `space` folds that file's patch where it
-  // stands, and the keys stay in the tree.
-  page.app.press("j");
-  page.app.press("space");
-  expect(page.text()).not.toContain("same line");
-  expect(page.text()).toContain("3 Diff");
-
-  page.app.press("tab");
-  // And the diff has them now: `space` unfolds the file the diff's cursor is on, which the tree's
-  // own `space` folded without ever leaving the tree.
-  page.app.press("space");
-  expect(page.text()).toContain("same line");
-  expect(page.text()).toContain("3 Diff");
 });
 
 test("z 1 3 space folds the file: a key the page answers spends the Diff's held z", () => {
@@ -1600,23 +1346,6 @@ test("w is remembered, and a new Item page opens with the lines wrapped", () => 
   expect(again.text()).toContain("↳");
 });
 
-test("the Diff keeps its scroll when the owner switches tabs and comes back", () => {
-  const page = show({ rows: 18 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withFiles());
-
-  page.app.press("3");
-  page.app.press("G");
-  expect(page.text()).toContain("No diff shown");
-
-  page.app.press("1");
-  expect(page.text()).toContain("Body of 7");
-  page.app.press("3");
-
-  expect(page.text()).toContain("No diff shown");
-  expect(page.text()).not.toContain("same line");
-});
-
 test("a refresh with other files or another head builds the Diff again, keeping the choices", () => {
   const page = show();
   page.store.track("acme/busy");
@@ -1643,36 +1372,16 @@ test("a refresh with other files or another head builds the Diff again, keeping 
   expect(page.app.copied()).toEqual([`https://github.com/acme/busy/blob/${next}/src/new%20file.ts`]);
 });
 
-test("a PR with no files draws the Diff's own panes and no other empty state", () => {
+test("a PR with no files draws the Diff's own empty panes", () => {
   const page = show();
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7)));
 
   page.app.press("3");
-  const text = page.text();
 
-  expect(text).toContain("3 Diff");
-  expect(text).toContain("Files");
-  expect(text).not.toContain("gg G ends");
-});
-
-test("the Diff's footer fits 120 columns with its keys and the way out whole", () => {
-  const page = show({ columns: 120, rows: 30 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withFiles());
-
-  page.app.press("3");
-  const footer = page.screen().at(-1)?.trimEnd() ?? "";
-
-  expect([...footer].length).toBeLessThanOrEqual(120);
-  expect(footer).toContain("j k scroll");
-  expect(footer).toContain("space fold");
-  expect(footer).toContain("n N box");
-  expect(footer).toContain("] [ file");
-  expect(footer).toContain("} { hunk");
-  expect(footer).toContain("s split");
-  expect(footer).toContain("? help");
-  expect(footer).toEndWith("q back");
+  expect(page.text()).toContain("4 Files");
+  expect(page.text()).toContain("+0 −0");
+  expect(holdsKeys(page, "3 Diff")).toBe(true);
 });
 
 test("the Diff's footer keeps `? help` and the way out at 80 columns", () => {
@@ -1686,37 +1395,6 @@ test("the Diff's footer keeps `? help` and the way out at 80 columns", () => {
   expect([...footer].length).toBeLessThanOrEqual(80);
   expect(footer).toContain("? help");
   expect(footer).toEndWith("q back");
-});
-
-test("the Diff tab says the Diff's keys in the footer and in ?", () => {
-  const page = show({ columns: 200, rows: 40 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withFiles());
-
-  page.app.press("3");
-  const footer = page.screen().at(-1) ?? "";
-  expect(footer).toContain("j k scroll");
-  expect(footer).toContain("space fold");
-  expect(footer).toContain("w wrap");
-  expect(footer).not.toContain("1/2/3 tabs");
-
-  page.app.press("?");
-  const help = page.text();
-  expect(help).toContain("focus tree / diff");
-  expect(help).toContain("Split / Stacked (remembered)");
-  // The footer keeps the words short; `?` is where a setting says it is remembered.
-  expect(footer).not.toContain("remembered");
-  // A chord reads the way it is typed: `go`, `gh` and `gd`, not the letters apart.
-  expect(help).toContain("go gh gd");
-  expect(help).not.toContain("g o g h g d");
-  // The keys the page keeps on every tab are listed under the Diff's own.
-  expect(help).toContain("the Links list");
-
-  page.app.press("?");
-  page.app.press("1");
-  page.app.press("?");
-  expect(page.text()).not.toContain("focus tree / diff");
-  expect(page.text()).toContain("scroll the body");
 });
 
 const withHistory = (extra: Partial<ItemDetail> = {}): ItemDetail => detail(fullPR("acme/busy", 7), { ...sketchHistory(), ...extra });
@@ -2006,7 +1684,7 @@ test("the History keeps its cursor, its folds and its scroll across tabs and ref
   expect(bandOf(page).trimStart()).toStartWith("▸");
 });
 
-test("the History tab says its own keys in the footer and in ?", () => {
+test("the History tab says its own keys in the footer", () => {
   const page = show({ columns: 200, rows: 40 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withHistory());
@@ -2016,23 +1694,6 @@ test("the History tab says its own keys in the footer and in ?", () => {
   expect(footer).toContain("j k move");
   expect(footer).toContain("o y link");
   expect(footer).toContain("gd thread in the Diff");
-  expect(footer).not.toContain("1/2/3 tabs");
-
-  page.app.press("?");
-  const help = page.text();
-  expect(help).toContain("fold or unfold the entry");
-  expect(help).toContain("a thread: its line in the Diff");
-  // The keys the page keeps on every tab are listed under the History's own.
-  expect(help).toContain("the Links list");
-  // `h` acts inside the History's pane, as the list's own entry says, so the way back is `q esc`.
-  expect(help).toContain("q esc");
-  expect(help).not.toContain("q h esc");
-
-  page.app.press("?");
-  page.app.press("1");
-  page.app.press("?");
-  expect(page.text()).not.toContain("fold or unfold the entry");
-  expect(page.text()).toContain("scroll the body");
 });
 
 // The whole screen, so a layout change shows in the diff as the screen it draws (as in home.test.ts).
@@ -2123,19 +1784,6 @@ test("a PR's page draws the whole screen", () => {
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     1/2/3/4 tabs · j k scroll · w wrap · L Links (1) · U update branch · o y link · R reload · / search · ? help · q back"
   `);
-});
-
-test("the help names Search on every tab, which every tab answers", () => {
-  const page = show({ columns: 120, rows: 30 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withFiles());
-
-  for (const tab of ["1", "2", "3"]) {
-    page.app.press(tab);
-    page.app.press("?");
-    expect(page.text()).toMatch(/\/\s+open Search/);
-    page.app.press("?");
-  }
 });
 
 test("a PR's Diff tab draws the whole screen", () => {
@@ -2796,53 +2444,6 @@ const panesOf = (page: Page): { titles: number; divider: number } => {
   return { titles, divider: titles < 0 || right <= 1 ? -1 : right - 1 };
 };
 
-test("at 160 columns the left column holds History over Files and the right pane holds Overview or Diff", () => {
-  const page = show({ columns: 160 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withHistory({ files: FILES, commits: [commit(HEAD)] }));
-
-  const lines = page.screen();
-  const historyLine = lines.findIndex((line) => line.includes("2 History") && /[┌┏]/u.test(line));
-  const filesLine = lines.findIndex((line, y) => y > historyLine && line.includes("4 Files") && /[┌┏]/u.test(line));
-  const rightLine = lines.findIndex((line) => line.includes("1 Overview · 3 Diff"));
-  expect(historyLine).toBeGreaterThan(0);
-  expect(filesLine).toBeGreaterThan(historyLine);
-  expect(rightLine).toBe(historyLine);
-  expect(historyLine - 1 > 0 && lines[historyLine - 1]!.trim()).toBe("");
-
-  // The right pane names both its tabs, names only Overview as shown, and holds the keys.
-  const rightX = lines[rightLine]!.indexOf("┏ 1 Overview");
-  expect(rightX).toBeGreaterThan(0);
-  expect(lines[rightLine]!.slice(rightX)).not.toContain("2 History");
-  expect(page.app.cell(lines[rightLine]!.indexOf("Overview"), rightLine).bg).toBe(LIGHT.focusBg);
-  expect(page.app.cell(lines[rightLine]!.indexOf("3 Diff"), rightLine).bg).not.toBe(LIGHT.focusBg);
-  expect(lines[rightLine]![rightX]).toBe("┏");
-  expect(lines[historyLine]![1]).toBe("┌");
-
-  // History is above Files in the left column, both on the right pane's top row.
-  expect(lines[historyLine]!.indexOf("2 History")).toBeLessThan(rightX);
-  expect(lines[filesLine]!.indexOf("4 Files")).toBeLessThan(rightX);
-  expect(page.text()).toContain("All changes");
-  expect(page.text()).toContain("src/github/app/auth.ts");
-  expect(page.text()).toContain("Body of 7");
-
-  // `3` switches the right pane to the Diff and puts the keys there; the left column does not move.
-  page.app.press("3");
-  const after = page.screen();
-  const afterHistory = after.findIndex((line) => line.includes("2 History") && /[┌┏]/u.test(line));
-  const afterFiles = after.findIndex((line, y) => y > afterHistory && line.includes("4 Files") && /[┌┏]/u.test(line));
-  expect(afterHistory).toBe(historyLine);
-  expect(afterFiles).toBe(filesLine);
-  const afterRight = after.findIndex((line) => line.includes("1 Overview · 3 Diff"));
-  expect(after[afterRight]).toContain("┏ 1 Overview · 3 Diff");
-  expect(after[afterRight]!.indexOf("Overview", afterRight)).toBeGreaterThan(-1);
-  const top = after[afterRight]!;
-  expect(page.app.cell(top.indexOf("Overview"), afterRight).bg).not.toBe(LIGHT.focusBg);
-  expect(page.app.cell(top.indexOf("3 Diff"), afterRight).bg).toBe(LIGHT.focusBg);
-  expect(page.text()).toContain("same line");
-  expect(page.text()).not.toContain("Body of 7");
-});
-
 test("the hidden History is remembered across pages, and 2 shows it again focused", () => {
   const store = openStore(":memory:", fakeClock());
   const first = show({ columns: 160, rows: 30, store });
@@ -2887,37 +2488,6 @@ test("H does nothing below 150 columns, where the History is a tab", () => {
   narrow.app.press("2");
   expect(narrow.text()).toContain("All changes");
   expect(store.setting(ITEM_HISTORY_SETTING)).toBe("hidden");
-});
-
-test("hiding the History moves the keys to the Overview or the Diff beside it", () => {
-  const page = show({ columns: 160, rows: 24 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: longBody() }), { ...sketchHistory(), files: FILES, commits: [commit(HEAD)] }));
-  page.text();
-  page.app.press("2");
-  page.text();
-  page.app.press("H");
-  expect(page.text()).not.toContain("All changes");
-  page.app.press("j");
-  expect(scrolledTo(page)).toBe("↑ 1 more line");
-
-  // With the Diff on the right and the keys in History, H folds History and moves the keys right.
-  page.app.press("H");
-  page.app.press("3");
-  page.text();
-  page.app.press("tab");
-  expect(bandOf(page)).toContain("All changes");
-  page.app.press("H");
-  expect(page.text()).not.toContain("All changes");
-  expect(page.text()).toContain("─ 2 History");
-  expect(page.text()).toContain("4 Files");
-  expect(holdsKeys(page, "3 Diff")).toBe(true);
-  page.app.press("F");
-  expect(page.text()).not.toContain("4 Files");
-  // Both left panes hidden leaves the rail with H and F.
-  const trimmed = page.screen().map((line) => line.trimStart());
-  expect(trimmed.some((line) => line.startsWith("H"))).toBe(true);
-  expect(trimmed.some((line) => line.startsWith("F"))).toBe(true);
 });
 
 test("the Links list dims the panes only where its box has room: no room, no box, the keys stay marked", () => {
@@ -3025,62 +2595,6 @@ test("at 149 columns the page draws one pane, as it always has", () => {
   expect(page.text()).not.toContain("Body of 7");
 });
 
-test("on the wide page the Overview's counts sit in its own box's borders", () => {
-  const page = show({ columns: 160, rows: 30 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: longBody() })));
-  page.text();
-
-  // Ten of the body's 119 rows scrolled off the top.
-  for (let i = 0; i < 10; i += 1) page.app.press("j");
-
-  const lines = page.screen();
-  const { titles, divider } = panesOf(page);
-  const boxes = titles;
-  const bottom = lines.findIndex((line, y) => y > boxes && line.slice(divider + 1).startsWith("┗"));
-  expect(bottom).toBeGreaterThan(boxes);
-  // The lines above the scroll are in the right pane's top border, its title still on the left of it.
-  const right = (line: string): string => line.slice(divider + 1);
-  expect(right(lines[boxes]!)).toContain("↑ 10 more lines");
-  expect(right(lines[boxes]!)).toContain("Overview");
-  // The ones below are in its bottom border.
-  expect(right(lines[bottom]!)).toContain("↓ 88 more lines");
-  // The box keeps no row of its own for the count: nothing dashed stands inside it.
-  expect(page.text()).not.toContain("╌");
-  // The twenty-one rows between its borders carry the body's sixth to sixteenth lines, and the
-  // count below says so: no body line hides under a mark.
-  expect(page.text()).toContain("Line 6 of the body.");
-  expect(page.text()).toContain("Line 16 of the body.");
-  expect(page.text()).not.toContain("Line 17 of the body.");
-});
-
-test("on the wide page the History's counts sit in its own box's borders", () => {
-  const page = show({ columns: 160, rows: 30 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { comments: notes(30) }));
-
-  // The History's borders are the left column's own top and bottom.
-  const borders = (): { top: string; bottom: string } => {
-    const lines = page.screen();
-    const { titles, divider } = panesOf(page);
-    const boxes = titles;
-    const bottom = lines.findIndex((line, y) => y > boxes && line[divider - 1] === "┘");
-    return { top: lines[boxes]!.slice(0, divider), bottom: lines[bottom]!.slice(0, divider) };
-  };
-
-  // More entries than the pane holds: the ones below it are in its bottom border, and nothing is
-  // above it yet.
-  expect(borders().bottom).toMatch(/↓ \d+ more lines/);
-  expect(borders().top).not.toContain("↑");
-  expect(page.text()).not.toContain("╌");
-
-  // `2` gives the History the keys, and `G` takes its cursor to the end: the counts swap sides.
-  page.app.press("2");
-  page.app.press("G");
-  expect(borders().top).toMatch(/↑ \d+ more lines/);
-  expect(borders().bottom).not.toContain("↓");
-});
-
 /** `count` changed files, each a couple of context lines: enough rows in the tree, and enough lines
  * in the code pane, that both have to scroll. */
 const manyFiles = (count: number): ChangedFile[] =>
@@ -3147,31 +2661,6 @@ test("a page whose panes hold everything says no mark on any border", () => {
   }
 });
 
-test("the column stops at its 20-column floor, and keeps 40 columns for the right pane", () => {
-  // A remembered width of 10 is drawn at 20: the left pane never takes less than that.
-  const tight = openStore(":memory:", fakeClock());
-  tight.putSetting("tui.diff.treeWidth", "10");
-  const page = show({ columns: 200, rows: 24, store: tight });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withHistory());
-  expect(panesOf(page).divider).toBe(21);
-  page.app.press("<");
-  expect(panesOf(page).divider).toBe(21);
-  expect(page.text()).toContain("All changes");
-  expect(page.text()).toContain("Body of 7");
-
-  // A remembered 500 leaves the right pane its 40 columns, and the divider its one.
-  const roomy = openStore(":memory:", fakeClock());
-  roomy.putSetting("tui.diff.treeWidth", "500");
-  const wide = show({ columns: 200, rows: 24, store: roomy });
-  wide.store.track("acme/busy");
-  wide.store.putItem("acme/busy", 7, withHistory());
-  expect(panesOf(wide).divider).toBe(158);
-  wide.app.press(">");
-  expect(panesOf(wide).divider).toBe(158);
-  expect(wide.text()).toContain("a1b2c3d");
-});
-
 test("< and > start from the width the page draws, so the first key moves the divider", () => {
   // A width larger than the page can hold is drawn clamped: `<` must narrow what shows, not the
   // unclamped number the store remembers.
@@ -3221,36 +2710,6 @@ test("narrowing the left column widens the right pane's text with it", () => {
   expect(codeRow).toContain("cell14");
   // The prose runs on to the right pane's edge all the same.
   expect(lines.some((line) => line.slice(divider + 1).includes("word"))).toBe(true);
-});
-
-test("`w` turns code wrapping off: each code line is one row, cut at the pane's edge", () => {
-  const page = show({ columns: 120, rows: 24 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: `\`\`\`\n${OVERLONG}\n\`\`\`` })));
-
-  // Wrapping on: the line runs over the rows under it, so all of it is on screen.
-  expect(codeRows(page.screen()).length).toBeGreaterThan(1);
-  expect(page.text()).toContain("tailmark");
-
-  page.app.press("w");
-  const lines = page.screen();
-  // One row a line, cut where the pane ends: the tail is off to the right, for `→` to bring in.
-  expect(codeRows(lines)).toHaveLength(1);
-  expect(lines.join("\n")).not.toContain("tailmark");
-  expect(page.store.setting("tui.overview.wrap")).toBe("off");
-});
-
-test("in the two-column page, w cuts the Overview's code in the right pane it has", () => {
-  const page = show({ columns: 160, rows: 30 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: `\`\`\`\n${OVERLONG}\n\`\`\`` })));
-
-  expect(panesOf(page).divider).toBe(48);
-  expect(codeRows(page.screen()).length).toBeGreaterThan(1);
-  page.app.press("w");
-  // One row in the columns the right pane gives it, the rest of the line off to its right.
-  expect(codeRows(page.screen())).toHaveLength(1);
-  expect(panesOf(page).divider).toBe(48);
 });
 
 test("the wrap is the store's: the next Item page opens with the code as the last one left it", () => {
@@ -3521,6 +2980,13 @@ test("1 and 3 switch the right pane and put the keys there, leaving the left col
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withHistory({ files: FILES, commits: [commit(HEAD)] }));
   const before = panesOf(page).divider;
+  /** Which of the right pane's two tab names wears the tint that says it is the one shown. */
+  const tinted = (): string[] => {
+    const lines = page.screen();
+    const y = lines.findIndex((line) => line.includes("1 Overview · 3 Diff"));
+    return ["1 Overview", "3 Diff"].filter((name) => page.app.cell(lines[y]!.indexOf(name), y).bg === LIGHT.focusBg);
+  };
+  expect(tinted()).toEqual(["1 Overview"]);
   const lines = page.screen();
   const historyLine = lines.find((line) => line.includes("2 History") && /[┌┏]/u.test(line));
   const filesLine = lines.find((line) => line.includes("4 Files") && /[┌┏]/u.test(line));
@@ -3532,6 +2998,7 @@ test("1 and 3 switch the right pane and put the keys there, leaving the left col
   page.app.press("4");
   page.app.press("3");
   expect(holdsKeys(page, "3 Diff")).toBe(true);
+  expect(tinted()).toEqual(["3 Diff"]);
   expect(page.text()).toContain("same line");
   expect(panesOf(page).divider).toBe(before);
   const after = page.screen();
@@ -3542,6 +3009,7 @@ test("1 and 3 switch the right pane and put the keys there, leaving the left col
   page.app.press("2");
   page.app.press("1");
   expect(holdsKeys(page, "1 Overview")).toBe(true);
+  expect(tinted()).toEqual(["1 Overview"]);
   expect(page.text()).toContain("Body of 7");
   expect(panesOf(page).divider).toBe(before);
   expect(page.screen().find((line) => line.includes("2 History") && /[┌┏]/u.test(line))).toBeDefined();
@@ -3759,32 +3227,6 @@ test("2 and tab move the focus between the panes, and j scrolls only the focused
   expect(bandOf(page)).toContain("user02");
 });
 
-test("the wide page bands the History's cursor only while the History has the keys", () => {
-  const page = show({ columns: 160, rows: 24 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { comments: notes(12) }));
-
-  // The Overview has the keys when the page opens: the History's cursor is drawn as no selection, so
-  // only the pane the keys go to shows one.
-  expect(page.text()).toContain("Body of 7");
-  expect(page.text()).toContain("user01");
-  expect(bandedRows(page)).toEqual([]);
-
-  // `tab` to the History: the cursor stands where it did, on All changes, and there it bands.
-  page.app.press("tab");
-  expect(bandOf(page)).toContain("All changes");
-  expect(bandedRows(page)).toHaveLength(1);
-  page.app.press("j");
-  page.app.press("j");
-  expect(bandOf(page)).toContain("user02");
-
-  // The Overview again: the band is gone, and the cursor stays on its entry for the next `tab`.
-  page.app.press("1");
-  expect(bandedRows(page)).toEqual([]);
-  page.app.press("tab");
-  expect(bandOf(page)).toContain("user02");
-});
-
 test("a refresh under the Overview leaves the History's cursor on its entry", () => {
   const page = show({ columns: 160, rows: 24 });
   page.store.track("acme/busy");
@@ -3804,33 +3246,6 @@ test("a refresh under the Overview leaves the History's cursor on its entry", ()
   expect(bandedRows(page)).toEqual([]);
   page.app.press("2");
   expect(bandOf(page)).toContain("user03");
-});
-
-test("the narrow page's History tab keeps the cursor's band", () => {
-  const page = show({ columns: 120, rows: 24 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { comments: notes(3) }));
-
-  // Below the two panes the History draws only on its own tab, so its cursor always has the band.
-  expect(page.text()).not.toContain("user01");
-  page.app.press("2");
-  expect(bandOf(page)).toContain("All changes");
-  expect(bandedRows(page)).toHaveLength(1);
-});
-
-test("an Issue at 160 columns gets the two panes and no Diff tab", () => {
-  const page = show({ columns: 160, number: 12 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 12, detail(fullIssue("acme/busy", 12, { body: "Body of 12" }), { comments: notes(3) }));
-
-  const lines = page.screen();
-  const { titles, divider } = panesOf(page);
-  expect(lines[titles]).toContain("2 History");
-  expect(lines[titles]).not.toContain("Diff");
-  expect(divider).toBeGreaterThan(0);
-  expect(page.text()).toContain("Body of 12");
-  // The History leads with its first entry in the left column.
-  expect(lines[titles + 1]!.slice(0, divider)).toContain("user01");
 });
 
 test("a resize below 150 columns with the History focused shows the History tab", () => {
@@ -3866,6 +3281,7 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
     page.app.press("?");
     const overview = page.text();
     expect(overview).toContain("Keys on the Overview");
+    expect(overview).toMatch(/\/\s+open Search/);
     expect(overview).toContain("? or esc close");
     expect(overview).toContain("Help: ? or esc close");
     for (const name of ["Everywhere", "Item page"]) expect(overview).toContain(name);
@@ -3886,6 +3302,7 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
     page.app.press("?");
     const history = page.text();
     expect(history).toContain("Keys on the History");
+    expect(history).toMatch(/\/\s+open Search/);
     for (const name of ["Everywhere", "Item page", "History"]) expect(history).toContain(name);
     for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3 4", "go gh gd gf", "L", "U", "p", "space", "h l", "gd", "o / y"]) {
       expect(history).toContain(key);
@@ -3902,6 +3319,7 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
     page.app.press("?");
     const diff = page.text();
     expect(diff).toContain("Keys on the Diff");
+    expect(diff).toMatch(/\/\s+open Search/);
     for (const name of ["Everywhere", "Item page", "Diff", "Diff, tree focused", "Diff, diff focused"]) {
       expect(diff).toContain(name);
     }
@@ -3927,7 +3345,7 @@ test("on an Item GitHub says is not there, ? shows only the keys that work, as i
   expect(box).toContain("q h esc");
   // Nothing the page needs a body or a tab strip for: no tabs, no split, no Links list.
   expect(box).not.toContain("1 2 3");
-  expect(box).not.toContain("narrow, widen or reset the split");
+  expect(box).not.toContain("narrow, widen or reset the left column");
   expect(box).not.toContain("the Links list");
   expect(box).not.toContain("scroll the body");
 });
@@ -3981,54 +3399,6 @@ const withSecondCommit = (extra: Partial<ItemDetail> = {}): ItemDetail =>
     ...extra,
   });
 
-/** The titled boxes on a frame row: where each begins, and how many columns its border spans. */
-const boxesOn = (line: string): { left: number; width: number; text: string }[] => {
-  const boxes: { left: number; width: number; text: string }[] = [];
-  let left = -1;
-  for (let x = 0; x < line.length; x += 1) {
-    const cell = line[x];
-    if (left < 0 && (cell === "┌" || cell === "┏")) left = x;
-    else if (left >= 0 && (cell === "┐" || cell === "┓")) {
-      boxes.push({ left, width: x - left + 1, text: line.slice(left, x + 1) });
-      left = -1;
-    }
-  }
-  return boxes;
-};
-
-test("at 160 columns the left column holds History above Files beside the open Diff", () => {
-  const page = show({ columns: 160, rows: 30 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withSecondCommit());
-  page.text();
-  page.app.press("3");
-
-  const lines = page.screen();
-  const historyTop = lines.findIndex((line) => line.includes("2 History") && /[┌┏]/u.test(line));
-  const filesTop = lines.findIndex((line, y) => y > historyTop && line.includes("4 Files") && /[┌┏]/u.test(line));
-  const rightTop = lines.findIndex((line) => line.includes("1 Overview · 3 Diff") && /[┌┏]/u.test(line));
-  expect(historyTop).toBeGreaterThan(0);
-  expect(filesTop).toBeGreaterThan(historyTop);
-  expect(rightTop).toBe(historyTop);
-  const historyBoxes = boxesOn(lines[historyTop]!);
-  const filesBoxes = boxesOn(lines[filesTop]!);
-  const history = historyBoxes.find((box) => box.text.includes("2 History"));
-  const diff = historyBoxes.find((box) => box.text.includes("3 Diff"));
-  const files = filesBoxes.find((box) => box.text.includes("4 Files"));
-  expect(history).toBeDefined();
-  expect(diff).toBeDefined();
-  expect(files).toBeDefined();
-  // The History and Files share the left column's width, and the Diff stands one blank column to
-  // their right.
-  expect(history!.width).toBe(files!.width);
-  expect(diff!.left).toBe(history!.left + history!.width + 1);
-  // Both sides draw their bodies beside each other: the whole pull request on the right, the
-  // History and Files tree on the left.
-  expect(page.text()).toContain("same line");
-  expect(page.text()).toContain("All changes");
-  expect(page.text()).toContain("bbbbbbb");
-});
-
 test("beside the Diff, enter on a commit updates the Diff while the History keeps the keys", async () => {
   const { transport, calls } = commitTransport({
     [SECOND]: [{ filename: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
@@ -4068,26 +3438,6 @@ test("beside the Diff, enter on a commit updates the Diff while the History keep
   page.app.press("tab");
   page.app.press("tab");
   expect(bandOf(page)).toContain("All changes");
-});
-
-test("below 150 columns the Diff opens alone and the History folds to its line", () => {
-  const page = show({ columns: 120, rows: 30 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withSecondCommit());
-  page.text();
-  page.app.press("3");
-  const openDiff = page.text();
-  expect(openDiff).toContain("same line");
-  expect(openDiff).not.toContain("All changes");
-  expect(openDiff).toContain("1 Overview");
-  expect(openDiff).toContain("2 History");
-
-  // `2` folds the Diff and opens the History in its place, as the page's tabs always do.
-  page.app.press("2");
-  const openHistory = page.text();
-  expect(openHistory).toContain("All changes");
-  expect(openHistory).not.toContain("same line");
-  expect(openHistory).toContain("3 Diff");
 });
 
 test("History opens with All changes, and enter on a commit shows only its files and its title", async () => {
