@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Line } from "tui";
 
-import { cellsWidth, cutCells, cutLeft, tailOf } from "./cells.ts";
+import { cellsWidth, cutCells, cutLeft, cutText, tailOf } from "./cells.ts";
 
 describe("cutCells", () => {
   test("takes the cells it is asked for from where it is told, one cell a character", () => {
@@ -54,6 +54,14 @@ describe("cutCells", () => {
     // A cut starting inside the tab skips its leading cells and shows the rest of it.
     expect(cutCells("\tabc", 2, 5)).toEqual({ text: "\tabc", from: 0, skip: 2, width: 5, more: false });
     expect(cutCells("\tabc", 4, 8)).toEqual({ text: "abc", from: 1, skip: 0, width: 3, more: false });
+  });
+});
+
+describe("cutText", () => {
+  test("cuts a tab as the one cell widthOf counts, as a row outside the Diff is cut", () => {
+    expect(cutText("a\tbc", 0, 3)).toEqual({ text: "a\tb", from: 0, skip: 0, width: 3, more: true });
+    expect(cutText("a\t日b", 0, 4)).toEqual({ text: "a\t日", from: 0, skip: 0, width: 4, more: true });
+    expect(cutText("日\ta", 2, 2)).toEqual({ text: "\ta", from: 1, skip: 0, width: 2, more: false });
   });
 });
 

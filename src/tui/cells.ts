@@ -4,7 +4,7 @@
 // cells and breaks its rows around them; every other pane cuts and measures a tab as the one cell
 // `widthOf` counts.
 
-import { clusterAt, clusterEnd, clusterWidth, type Line } from "tui";
+import { clusterAt, clusterEnd, clusterWidth, widthOf, type Line } from "tui";
 
 /** How many cells a tab takes in the Diff's code: the mark and the three spaces after it. */
 export const TAB_WIDTH = 4;
@@ -29,8 +29,8 @@ interface Unit {
 
 const isTab = (text: string, at: number): boolean => text[at] === "\t";
 
-function unitAt(text: string, at: number): Unit {
-  if (isTab(text, at)) return { at, end: at + 1, width: TAB_WIDTH, space: false, tab: true };
+function unitAt(text: string, at: number, tabs = true): Unit {
+  if (tabs && isTab(text, at)) return { at, end: at + 1, width: TAB_WIDTH, space: false, tab: true };
   if (text[at] === " ") return { at, end: at + 1, width: 1, space: true, tab: false };
   const packed = clusterAt(text, at);
   return { at, end: clusterEnd(packed), width: clusterWidth(packed), space: false, tab: false };
@@ -135,13 +135,7 @@ export interface Cut {
   more: boolean;
 }
 
-/**
- * `line` from the cell at column `from` on, kept to at most `columns` cells: cut on a character's
- * edge, never inside one, since a CJK character takes two cells and an emoji two code units. A tab
- * takes four cells and may be cut inside them: `skip` says the cells left out at its head and `width`
- * the cells the cut shows. `more` says a cell is left over, which the right mark then stands for.
- */
-export function cutCells(line: string, from: number, columns: number): Cut {
+function cut(line: string, from: number, columns: number, tabs: boolean): Cut {
   let start = -1;
   let end = 0;
   let skip = 0;
@@ -150,7 +144,7 @@ export function cutCells(line: string, from: number, columns: number): Cut {
   let at = 0;
   let more = false;
   while (at < line.length) {
-    const unit = unitAt(line, at);
+    const unit = unitAt(line, at, tabs);
     const unitStart = cell;
     cell += unit.width;
     if (cell <= from) {
@@ -195,6 +189,24 @@ export function cutCells(line: string, from: number, columns: number): Cut {
   return { text: start < 0 ? "" : line.slice(start, end), from: Math.max(0, start), skip, width, more };
 }
 
+/**
+ * `line` from the cell at column `from` on, kept to at most `columns` cells: cut on a character's
+ * edge, never inside one, since a CJK character takes two cells and an emoji two code units. A tab
+ * takes four cells and may be cut inside them: `skip` says the cells left out at its head and `width`
+ * the cells the cut shows. `more` says a cell is left over, which the right mark then stands for.
+ */
+export function cutCells(line: string, from: number, columns: number): Cut {
+  return cut(line, from, columns, true);
+}
+
+/**
+ * `line` cut as `cutCells` cuts it, a tab one cell as `widthOf` counts it: what a row outside the Diff —
+ * markdown's, the Item page's, the tree's — is cut with.
+ */
+export function cutText(line: string, from: number, columns: number): Cut {
+  return cut(line, from, columns, false);
+}
+
 /** `row` without its first `columns` cells: what a preformatted row shows once `←`/`→` have stepped
  * the code under the pane. Each span is cut where the edge falls, and the ones wholly left of it
  * are dropped. */
@@ -203,12 +215,12 @@ export function cutLeft(row: Line, columns: number): Line {
   const out: Line = [];
   let skipped = 0;
   for (const span of row) {
-    const width = cellsWidth(span.text);
+    const width = widthOf(span.text);
     if (skipped + width <= columns) {
       skipped += width;
       continue;
     }
-    out.push({ text: cutCells(span.text, columns - skipped, Number.POSITIVE_INFINITY).text, style: span.style });
+    out.push({ text: cutText(span.text, columns - skipped, Number.POSITIVE_INFINITY).text, style: span.style });
     skipped = columns;
   }
   return out;

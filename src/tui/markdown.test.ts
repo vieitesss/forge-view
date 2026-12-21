@@ -354,6 +354,16 @@ test("a row the renderer lays wider than the pane is cut to it, at and above the
   }
 });
 
+test("a body line holding a raw tab wraps as before, not as the Diff's four-cell tab", () => {
+  // A body's tab stays one cell when a row is cut, as `widthOf` counts it: the renderer turns a
+  // paragraph's tab into a space and a code block's into two, and a raw tab reaching the cut is cut
+  // the same way rather than as the Diff's four cells.
+  expect(laidOut("a\tb", 2, true).rows).toEqual(["a", "b"]);
+  expect(laidOut("a\tb", 3, true).rows).toEqual(["a b"]);
+  expect(laidOut("> a\tb", 3, true).rows).toEqual(["│ a", "│ b"]);
+  expect(laidOut("> a\tb", 5, true).rows).toEqual(["│ a b"]);
+});
+
 test("a prose paragraph that wraps gets no continuation mark", () => {
   const prose = "A paragraph long enough for the pane it is drawn in to break it over several rows, none of which is code.";
   const { screen } = show(prose, 40);

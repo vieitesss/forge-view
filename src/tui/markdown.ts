@@ -8,7 +8,7 @@ import { clusterAt, clusterEnd, clusterWidth, createMarkdown, mergeStyles, width
 
 import { highlightFence, highlightFenceChunk, whenHighlighted, type Highlighted, type Token } from "../highlight.ts";
 import { htmlToMarkdown } from "./body.ts";
-import { cutCells } from "./cells.ts";
+import { cutText } from "./cells.ts";
 import { CONTINUED } from "./icons.ts";
 import { palette, type Palette } from "./palette.ts";
 
@@ -802,7 +802,7 @@ function piecesOf(rest: Line, opener: Line, columns: number): Line[] {
           used = openWidth;
         }
       }
-      const cut = cutCells(text, 0, columns - used);
+      const cut = cutText(text, 0, columns - used);
       if (cut.text === "") {
         // The row is full, or the character is wider than a whole one: the next row takes what is
         // left of the span, and a character no row holds is dropped whole.

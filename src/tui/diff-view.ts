@@ -17,7 +17,7 @@ import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
 import { BASE_ANCHOR, WORKING_TREE_ANCHOR, linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnswer, type NoteDraft, type NoteSide, type NoteWrite } from "../notes.ts";
-import { cutCells, cellsWidth, TAB_MARK, TAB_WIDTH, tailOf, wrapCells, type Stretch } from "./cells.ts";
+import { cutCells, cutText, cellsWidth, TAB_MARK, TAB_WIDTH, tailOf, wrapCells, type Stretch } from "./cells.ts";
 import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, splitPanes, type Notice, type TabbedTitle, type TabTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
@@ -722,7 +722,7 @@ export function truncateMiddle(name: string, columns: number): string {
   // instead (`file…name`), where cutting the stem alone drew its start at both ends (`file…file`).
   const source = widthOf(stem) > rest ? stem : name;
   const head = Math.floor(rest / 2);
-  return `${cutCells(source, 0, head).text}…${tailOf(source, rest - head)}${whole ? own : ""}`;
+  return `${cutText(source, 0, head).text}…${tailOf(source, rest - head)}${whole ? own : ""}`;
 }
 
 /**
