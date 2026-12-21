@@ -17,7 +17,7 @@ import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
 import { BASE_ANCHOR, WORKING_TREE_ANCHOR, linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnswer, type NoteDraft, type NoteSide, type NoteWrite } from "../notes.ts";
-import { cutCells, cutText, cellsWidth, TAB_MARK, TAB_WIDTH, tailOf, wrapCells, type Stretch } from "./cells.ts";
+import { cutCells, cutText, cellsWidth, TAB_MARK, TAB_WIDTH, tailOf, wrapCells, type Cut, type Stretch } from "./cells.ts";
 import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, splitPanes, type Notice, type TabbedTitle, type TabTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
@@ -1200,18 +1200,17 @@ function leftLimit(lines: readonly Line[], heightOf: (index: number) => number, 
  * colour per scheme, and the palette says which the page it draws on is. */
 const tokenInk = (token: Token): Color => (palette().scheme === "dark" ? token.dark : token.light) as Color;
 
-/** A slice of a code line drawn from the pane's code column: where its characters start in the line,
- * the cells skipped at the head of a tab the left edge fell inside, and the cells it shows. */
-type InkSlice = { at: number; text: string; skip: number; width: number };
-
 /**
  * `slice` of a code line drawn from `x` on, each tab as a dim `→` and three spaces, and each other
  * character with the colour `tokens` gives the characters it covers, over the `base` style the line
- * would be drawn with otherwise. Tokens cover the text they were made from: anything uncovered keeps
- * the line's ink.
+ * would be drawn with otherwise. A cut says how many cells its head skips and how many it shows; a
+ * wrapped stretch shows all of its own. Tokens cover the text they were made from: anything
+ * uncovered keeps the line's ink.
  */
-function drawInked(frame: Frame, x: number, y: number, slice: InkSlice, tokens: readonly Token[] | null, tone: (input: StyleInput) => number, base: StyleInput, muted: StyleInput, clip: Rect): void {
-  const { at, text: value, skip, width } = slice;
+function drawInked(frame: Frame, x: number, y: number, slice: Cut | Stretch, tokens: readonly Token[] | null, tone: (input: StyleInput) => number, base: StyleInput, muted: StyleInput, clip: Rect): void {
+  const { at, text: value } = slice;
+  const skip = "skip" in slice ? slice.skip : 0;
+  const width = "width" in slice ? slice.width : cellsWidth(value);
   if (value === "" || width <= 0) return;
   const arrow = tone({ ...base, ...muted, fg: muted.fg ?? "default" });
   let tokenAt = 0;
@@ -1277,7 +1276,7 @@ function drawCut(frame: Frame, code: Code, row: Row, tokens: readonly Token[] | 
   // The last column says the line goes on, so the text stops short of it.
   const body = whole.more ? cutCells(row.text, left, room - 1) : whole;
   if (head) text(frame, code.x, y, head, tone(base), clip);
-  drawInked(frame, code.x + head.length, y, { at: body.from, text: body.text, skip: body.skip, width: body.width }, tokens, tone, base, muted, clip);
+  drawInked(frame, code.x + head.length, y, body, tokens, tone, base, muted, clip);
   if (whole.more) text(frame, code.x + code.columns - 1, y, MORE_RIGHT, tone(base), clip);
 }
 
@@ -1296,7 +1295,7 @@ function drawQuote(frame: Frame, inner: Rect, row: Row, view: DiffView, y: numbe
   }
   wrappedRows(row, code.columns).forEach((stretch, at) => {
     if (at > 0) text(frame, code.x - 1, y + at, CONTINUED, tone(muted), inner);
-    drawInked(frame, code.x, y + at, { at: stretch.at, text: stretch.text, skip: 0, width: cellsWidth(stretch.text) }, null, tone, muted, muted, inner);
+    drawInked(frame, code.x, y + at, stretch, null, tone, muted, muted, inner);
   });
 }
 
@@ -1375,7 +1374,7 @@ function drawCode(frame: Frame, inner: Rect, line: PatchLine, view: DiffView, in
         // plain band rather than a replacement for it.
         text(frame, markX, at, NOTE_MARK, tone({ fg: markInk, bg: base.bg }), clip);
       }
-      if (view.wrap) drawInked(frame, code.x, at, { at: stretch.at, text: stretch.text, skip: 0, width: cellsWidth(stretch.text) }, tokens, tone, base, muted, clip);
+      if (view.wrap) drawInked(frame, code.x, at, stretch, tokens, tone, base, muted, clip);
       else drawCut(frame, code, row, tokens, view.left, at, base, tone, muted, clip);
     });
   }

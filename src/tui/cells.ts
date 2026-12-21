@@ -127,7 +127,7 @@ export interface Cut {
   /** The line's characters the cut holds, a tab the cut starts or ends inside kept whole here. */
   text: string;
   /** Where `text` starts in the line it was cut from, in characters: where its tokens start too. */
-  from: number;
+  at: number;
   /** Cells left out at the head of a tab the cut starts inside; otherwise 0. */
   skip: number;
   /** Cells the cut shows, at most the columns asked for. */
@@ -186,7 +186,7 @@ function cut(line: string, from: number, columns: number, tabs: boolean): Cut {
     end = unit.end;
     at = unit.end;
   }
-  return { text: start < 0 ? "" : line.slice(start, end), from: Math.max(0, start), skip, width, more };
+  return { text: start < 0 ? "" : line.slice(start, end), at: Math.max(0, start), skip, width, more };
 }
 
 /**
