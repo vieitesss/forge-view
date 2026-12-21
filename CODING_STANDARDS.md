@@ -4,6 +4,15 @@ Read at review time. `bun run check` already enforces the mechanical rules (type
 `scripts/lint.ts`, copies of 70 tokens or more via jscpd, 100 in tests, tests); these are the
 judgement calls it cannot make. Each rule names the review finding that produced it.
 
+## One-way doors
+
+Review labels these one-way (the `review` skill defines the term):
+
+- A change to the durable store tables or what is written in them: the Allowlist, Pinned Issues,
+  Notes, Tracked Clones and settings. GitHub cannot refetch them. The cache tables are two-way.
+- A new or changed write to GitHub (ADR 0002).
+- A command that could write to a Tracked Clone (ADR 0011).
+
 ## Data from GitHub
 
 - Every GitHub request is for a Tracked Repository. A code path that could reach `gh` for a

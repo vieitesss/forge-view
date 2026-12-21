@@ -5,6 +5,9 @@
 // this holds each screen's footer ∪ `?` to the doc: a key the doc names in that screen's heading
 // that neither lists must do nothing. The frame it was pressed on, and the settings the store keeps,
 // are what say so — the key goes through the app's own key path, never a `key()` call.
+// The other way round, a key `?` offers must be one the screen takes: the narrow Local branch page
+// once offered `go`, which answers only beside a second column (fixed with the `wide` gate in
+// src/tui/local-view.ts).
 
 import { expect, test } from "bun:test";
 import { createTestApp } from "tui";
@@ -22,6 +25,7 @@ import { openLocalBranch } from "./local-view.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import { searchScreen } from "./search-screen.ts";
 import type { HelpSection, Screen } from "./screen.ts";
+import { WIDE_COLUMNS } from "./wide-page.ts";
 
 const MINUTE = 60_000;
 
@@ -124,6 +128,8 @@ interface Tui {
   settings: string[];
   /** Every URL passed to `open`, in order: what a key that opened a page left. */
   opens: string[];
+  /** Whether the app took the last key pressed, as its key path says: false when nothing answered it. */
+  answered: () => boolean;
   /** The screen on top now: what the frame draws, and what its `?` draws. */
   top: () => Screen;
   /** Draws now and answers the screen as lines of text. */
@@ -193,7 +199,16 @@ const build = async (columns: number): Promise<Tui> => {
     // heading names, and nothing here saves a comment.
     debug: { sink: (): void => {}, settings: (): Record<string, string> => ({}) },
   });
-  const app = createTestApp({ columns, rows: 30, view: stack.view, keys: stack.key });
+  let answered = false;
+  const app = createTestApp({
+    columns,
+    rows: 30,
+    view: stack.view,
+    keys: (key, frame) => {
+      answered = stack.key(key, frame);
+      return answered;
+    },
+  });
   redraw = () => app.frame.redraw();
   store.track("acme/busy");
   // One Tracked Clone, so Search's clone offer and clone untrack confirm are reachable states.
@@ -211,6 +226,7 @@ const build = async (columns: number): Promise<Tui> => {
   return {
     settings,
     opens,
+    answered: () => answered,
     top: () => stack.screens().at(-1)!,
     screen,
     press: (shortcut) => {
@@ -238,13 +254,32 @@ interface State {
   help?: readonly HelpSection[];
   /** Pre-existing doc keys this state waives; each names its follow-up in the comment above it. */
   known?: readonly string[];
+  /** Keys `?` offers that this state refuses; the comment above each list says why. */
+  refused?: readonly string[];
+  /** `?` sections of the page under a box, whose keys the box holds while it is open. */
+  covered?: readonly string[];
 }
 
+/** `p` pins an Issue, and the one Item here is a PR. */
+const NO_ISSUE = ["p"];
+
+/** Nothing loads the branch here, so its patch has no row to place. */
+const NO_PATCH = ["zz", "z"];
+
+/** The keys step the Preview's code only with the Preview focused, and `?` offers them from the list
+ * too: a break to fix in home.ts and repo-view.ts. */
+const PREVIEW_ONLY = ["←", "→"];
+
 const STATES: readonly State[] = [
-  { name: "Home", reach: [], headings: ["Home"] },
-  { name: "the Repository view", reach: ["r"], headings: ["Repository view"] },
-  { name: "the Item page's Overview", reach: ["enter"], headings: ["Item page"] },
-  { name: "the Item page's History", reach: ["enter", "2"], headings: ["Item page", "History"] },
+  { name: "Home", reach: [], headings: ["Home"], refused: [...NO_ISSUE, ...PREVIEW_ONLY] },
+  {
+    name: "the Repository view",
+    reach: ["r"],
+    headings: ["Repository view"],
+    refused: [...NO_ISSUE, ...PREVIEW_ONLY],
+  },
+  { name: "the Item page's Overview", reach: ["enter"], headings: ["Item page"], refused: NO_ISSUE },
+  { name: "the Item page's History", reach: ["enter", "2"], headings: ["Item page", "History"], refused: NO_ISSUE },
   {
     name: "the Item page's Diff",
     reach: ["enter", "3"],
@@ -256,38 +291,59 @@ const STATES: readonly State[] = [
     name: "the Local branch page's Diff",
     reach: ["j", "enter"],
     headings: ["Local branch page", "Diff", "Diff, tree focused", "Diff, diff focused", "Diff, on a box"],
+    refused: NO_PATCH,
   },
-  { name: "the Local branch page's History", reach: ["j", "enter", "2"], headings: ["Local branch page", "History"] },
+  // Nothing loads the branch here, so its History has no commit to open or copy.
+  {
+    name: "the Local branch page's History",
+    reach: ["j", "enter", "2"],
+    headings: ["Local branch page", "History"],
+    refused: ["o", "y"],
+  },
   // The wide pages' left panes and rails, at 160 columns: each focus or hidden state draws its own
   // help, and the keys the doc names for it must be listed or do nothing.
   {
     name: "the Item page's History focused beside the Diff",
     reach: ["enter", "3", "2"],
     headings: ["Item page", "History"],
+    refused: NO_ISSUE,
   },
+  // On the wide page the Overview can stand beside the Files, and `?` offers the patch's keys with
+  // no patch on screen: a break to fix in item-view.ts.
   {
     name: "the Item page's Files focused",
     reach: ["enter", "4"],
     headings: ["Item page", "Diff", "Diff, tree focused", "Diff, diff focused", "Diff, on a box"],
+    refused: ["]", "[", "{", "n", "N", "V", "c", "0", "r", "e", "x"],
   },
-  { name: "the Item page with both left panes hidden", reach: ["enter", "H", "F"], headings: ["Item page"] },
+  { name: "the Item page with both left panes hidden", reach: ["enter", "H", "F"], headings: ["Item page"], refused: NO_ISSUE },
   {
     name: "the Local branch page's Files focused",
     reach: ["j", "enter", "4"],
     headings: ["Local branch page", "Diff", "Diff, tree focused", "Diff, diff focused", "Diff, on a box"],
+    refused: NO_PATCH,
   },
   {
     name: "the Local branch page with both left panes hidden",
     reach: ["j", "enter", "H", "F"],
     headings: ["Local branch page", "Diff", "Diff, tree focused", "Diff, diff focused", "Diff, on a box"],
+    refused: NO_PATCH,
   },
-  { name: "Search", reach: ["/"], headings: ["Search"] },
+  // A query with the cursor inside it, so the keys that move in it or delete from it have text each
+  // way. It finds one row, so the keys that move between results have nowhere to go.
+  {
+    name: "Search",
+    reach: ["/", { typed: "acme/busy" }, "left"],
+    headings: ["Search"],
+    refused: ["ctrl-n", "ctrl-p", "↓", "↑", "ctrl-t", "ctrl-g"],
+  },
   // `ctrl-o` stops the frame on Home and starts pointing: the app's own box lists the keys that set
   // the rectangle, and the doc names them under `Debug pointing`.
   { name: "pointing over Home", reach: ["ctrl+o"], headings: ["Debug pointing"], help: POINT_HELP },
   // At 160 columns `tab` focuses Home's Preview, whose own keys the Home heading names.
-  { name: "Home's focused Preview", reach: ["tab"], headings: ["Home"] },
-  { name: "the Links list", reach: ["enter", "L"], headings: ["Links list"] },
+  { name: "Home's focused Preview", reach: ["tab"], headings: ["Home"], refused: NO_ISSUE },
+  // `?` lists the page's keys above the list's own, and the list holds every key while it is open.
+  { name: "the Links list", reach: ["enter", "L"], headings: ["Links list"], covered: ["Everywhere", "Item page"] },
   // Search's `x` asks `Untrack acme/busy? y/n`, a box that holds every key while it asks.
   {
     name: "Search's untrack confirm",
@@ -301,7 +357,7 @@ const STATES: readonly State[] = [
     headings: ["Search"],
   },
   // `c` over the Diff's patch opens the Note composer, which holds every key while it is open.
-  { name: "the Note composer", reach: ["enter", "3", "tab", "j", "j", "c"], headings: ["Note composer"] },
+  { name: "the Note composer", reach: ["enter", "3", "j", "j", "c"], headings: ["Note composer"] },
 ];
 
 /** The keys that leave a screen by design: the doc's own words keep them out of what a screen
@@ -330,17 +386,23 @@ const pressesOf = (key: string): readonly string[] | null => {
   return /^(?:[A-Za-z0-9]|[^\sa-zA-Z0-9])$/.test(key) ? [key] : null;
 };
 
+/** The app at `columns`, in `state`. */
+const reach = async (columns: number, state: State): Promise<Tui> => {
+  const tui = await build(columns);
+  for (const step of state.reach) {
+    if (typeof step === "string") tui.press(step);
+    else tui.type(step.typed);
+  }
+  return tui;
+};
+
 /**
  * What one screen in one state does wrong: the keys its doc headings name that neither the drawn
  * footer nor the `?` lists, and that answer anyway. The footer drops a hint that overruns the
  * terminal — the Repository view at 160 columns drops `w wrap` — so the two lists are read together.
  */
 const problemsAt = async (columns: number, state: State, doc: Map<string, DocSection>): Promise<string[]> => {
-  const tui = await build(columns);
-  for (const step of state.reach) {
-    if (typeof step === "string") tui.press(step);
-    else tui.type(step.typed);
-  }
+  const tui = await reach(columns, state);
   const drawn = tui.screen();
   // The footer as the app drew it in the frame's last row, and the tables the `?` box draws, read
   // section by section: `help()` is that box's content, and what `keymap-doc.test.ts` holds to the
@@ -390,10 +452,84 @@ const problemsAt = async (columns: number, state: State, doc: Map<string, DocSec
 test("a key the doc names does nothing where neither the footer nor the `?` lists it", async () => {
   const doc = docSections();
   const problems: string[] = [];
-  // Two widths each: one too narrow for a Preview, where the screens drop the keys that reach one,
-  // and one wide enough that nothing is dropped or scrolled away.
-  for (const columns of [PREVIEW_MIN_COLUMNS - 1, 160]) {
+  // Each side of both widths that change what a screen draws: the Preview's and the wide page's.
+  for (const columns of [PREVIEW_MIN_COLUMNS - 1, WIDE_COLUMNS - 1, WIDE_COLUMNS, 160]) {
     for (const state of STATES) problems.push(...(await problemsAt(columns, state, doc)));
   }
   expect(problems).toEqual([]);
 });
+
+/** One key `?` offers in one state: the section it stands in, whether the app took it, and whether
+ * taking it left anything to see. */
+interface Offer {
+  section: string;
+  key: string;
+  took: boolean;
+  acted: boolean;
+}
+
+/** What each key `?` offers in `state` at `columns` does. Each is pressed on an app of its own, since
+ * a key that answers leaves another state behind it. */
+const offersAt = async (columns: number, state: State): Promise<Offer[]> => {
+  const offers: Offer[] = [];
+  for (const { name, entries } of state.help ?? (await reach(columns, state)).top().help()) {
+    if (state.covered?.includes(name)) continue;
+    for (const key of new Set(entries.flatMap(([shortcut]) => keys(shortcut)))) {
+      const presses = pressesOf(key);
+      if (presses === null) continue;
+      const tui = await reach(columns, state);
+      const before = tui.screen().join("\n");
+      tui.settings.length = 0;
+      tui.opens.length = 0;
+      for (const shortcut of presses) tui.press(shortcut);
+      const acted = tui.screen().join("\n") !== before || tui.settings.length > 0 || tui.opens.length > 0;
+      offers.push({ section: name, key, took: tui.answered(), acted });
+    }
+  }
+  return offers;
+};
+
+/** Page keys that act in no state above, for want of data: an Issue for `p`, a body longer than its
+ * pane or with code in it, a second tab to leave in the Repository view, a loaded Local branch. */
+const UNSEEN: ReadonlyMap<string, readonly string[]> = new Map([
+  ["Home", ["p", "J", "K", "D", "U", "←", "→"]],
+  ["Repository view", ["p", "J", "K", "D", "U", "←", "→", "1", "gp"]],
+  ["Item page", ["p", "←", "→"]],
+  ["Local branch page", ["4", "gf", "F", "a"]],
+]);
+
+test("every key the `?` offers is one the screen takes, and a page's own keys each do something", async () => {
+  const problems: string[] = [];
+  const refusals = new Set<string>();
+  const unseen = new Set<string>();
+  // The narrow page and the wide one: each draws its own help.
+  for (const columns of [PREVIEW_MIN_COLUMNS - 1, WIDE_COLUMNS]) {
+    // A page swallows some keys that do nothing, so taking a key is not enough. `2` does nothing on
+    // the History, which it opens, so a key has to act in one of its page's states rather than in all.
+    const acts = new Map<string, boolean>();
+    for (const state of STATES) {
+      for (const { section, key, took, acted } of await offersAt(columns, state)) {
+        if (!took) {
+          refusals.add(`${state.name} ${key}`);
+          if (!state.refused?.includes(key)) problems.push(`${state.name} at ${columns} columns offers \`${key}\` in \`?\` and refuses it`);
+        }
+        if (UNSEEN.has(section)) acts.set(`${section} ${key}`, acted || acts.get(`${section} ${key}`) === true);
+      }
+    }
+    for (const [name, acted] of acts) {
+      if (acted) continue;
+      unseen.add(name);
+      const at = name.lastIndexOf(" ");
+      const [section, key] = [name.slice(0, at), name.slice(at + 1)];
+      if (!UNSEEN.get(section)!.includes(key)) problems.push(`"${section}" offers \`${key}\` in \`?\` at ${columns} columns, and it does nothing in any state`);
+    }
+  }
+  // A waiver nothing needs any more hides the next break.
+  for (const state of STATES) {
+    for (const key of state.refused ?? []) if (!refusals.has(`${state.name} ${key}`)) problems.push(`${state.name} takes \`${key}\`: remove it from \`refused\``);
+  }
+  for (const [section, waived] of UNSEEN) {
+    for (const key of waived) if (!unseen.has(`${section} ${key}`)) problems.push(`"${section}" acts on \`${key}\`: remove it from \`UNSEEN\``);
+  }
+  expect(problems).toEqual([]);
+}, 30_000);
