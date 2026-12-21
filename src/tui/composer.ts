@@ -7,7 +7,6 @@
 import { truncate, clusterAt, clusterEnd, createTextEditing, text, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
 
 import type { NoteDraft } from "../notes.ts";
-import { spacesForTabs, stretchStarts } from "./cells.ts";
 import { borderRoom, drawFloatingBox } from "./chrome.ts";
 import type { PaneSink } from "./encode.ts";
 
@@ -154,6 +153,31 @@ function pathWithin(path: string, columns: number): string {
     if (widthOf(from) <= columns) return from;
   }
   return truncate(parts.at(-1) ?? path, columns);
+}
+
+/**
+ * `text` with each tab a space, as `wrap` reads it: a wrapped row is measured and drawn with spaces,
+ * so a token's tab is looked for and drawn as the space it became. A tab is one character and one
+ * cell either way, so an index into the expanded text is an index into the line's own characters.
+ */
+export const spacesForTabs = (text: string): string => (text.includes("\t") ? text.replaceAll("\t", " ") : text);
+
+/**
+ * Where each of `stretches` — a wrapped row's rows, in order — starts in `text`, in characters. The
+ * wrap drops the space it breaks at and any spaces it ends a row with, and turns a tab into a space,
+ * so each row is found from where the one before it ended; a row the text does not hold (−1) has no
+ * place in it, and the caller draws it as it is.
+ */
+export function stretchStarts(text: string, stretches: readonly string[]): number[] {
+  const source = spacesForTabs(text);
+  const starts: number[] = [];
+  let from = 0;
+  for (const stretch of stretches) {
+    const at = source.indexOf(stretch, from);
+    starts.push(at);
+    if (at >= 0) from = at + stretch.length;
+  }
+  return starts;
 }
 
 /** One row of a body as the box draws it: the stretch of a line it holds, and the character in the

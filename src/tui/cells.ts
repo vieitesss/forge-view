@@ -11,31 +11,6 @@ export const TAB_WIDTH = 4;
 /** What a tab's first cell shows. */
 export const TAB_MARK = "→";
 
-/**
- * `text` with each tab a space, as `wrap` reads it: a wrapped row is measured and drawn with spaces,
- * so a token's tab is looked for and drawn as the space it became. A tab is one character and one
- * cell either way, so an index into the expanded text is an index into the line's own characters.
- */
-export const spacesForTabs = (text: string): string => (text.includes("\t") ? text.replaceAll("\t", " ") : text);
-
-/**
- * Where each of `stretches` — a wrapped row's rows, in order — starts in `text`, in characters. The
- * wrap drops the space it breaks at and any spaces it ends a row with, and turns a tab into a space,
- * so each row is found from where the one before it ended; a row the text does not hold (−1) has no
- * place in it, and the caller draws it as it is.
- */
-export function stretchStarts(text: string, stretches: readonly string[]): number[] {
-  const source = spacesForTabs(text);
-  const starts: number[] = [];
-  let from = 0;
-  for (const stretch of stretches) {
-    const at = source.indexOf(stretch, from);
-    starts.push(at);
-    if (at >= 0) from = at + stretch.length;
-  }
-  return starts;
-}
-
 /** The source characters of one wrapped row, and where they start in their line. */
 export interface Stretch {
   text: string;
