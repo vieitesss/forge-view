@@ -115,6 +115,59 @@ for (const columns of [160, 120]) {
   });
 }
 
+/** The columns the Files tree's box takes of the screen. */
+const treeColumns = (page: Page): number => /[┌┏] 4 Files.*?[┐┓]/u.exec(page.text())![0].length;
+
+test("at 120 columns the page under another comes back with the tree's width chosen above it", () => {
+  const page = under(120, ["3"]);
+  const share = treeColumns(page);
+  pressAbove(page, ">");
+  page.app.press("q");
+  expect(treeColumns(page)).toBe(share + 4);
+
+  // `=` above puts the share back, and the first `>` back steps from it.
+  pressAbove(page, "=");
+  backTyping(page, "z");
+  expect(treeColumns(page)).toBe(share);
+  page.app.press(">");
+  expect(treeColumns(page)).toBe(share + 4);
+});
+
+test("at 120 columns a drag on the page above is the width the page under it comes back with", () => {
+  const page = under(120, ["3"]);
+  const share = treeColumns(page);
+  pressAbove(page, "0");
+  // The edge is the blank column past the page's margin and the tree; the mouse counts from 1.
+  page.app.input(`\x1b[<0;${share + 2};12M`);
+  page.app.input(`\x1b[<32;${share + 8};12M`);
+  // Until the button lets go the width is the drag's own, and the store has none.
+  expect(treeColumns(page)).toBe(share + 6);
+  expect(page.store.setting("tui.diff.treeWidth")).toBeNull();
+  page.app.input(`\x1b[<0;${share + 8};12m`);
+  expect(page.store.setting("tui.diff.treeWidth")).toBe(String(share + 6));
+  page.app.press("q");
+  expect(treeColumns(page)).toBe(share + 6);
+});
+
+test("a drag the narrow page's tree loses leaves the stored width", () => {
+  const page = under(120, ["3"]);
+  const share = treeColumns(page);
+  page.app.input(`\x1b[<0;${share + 2};12M`);
+  page.app.input(`\x1b[<32;${share + 8};12M`);
+  expect(treeColumns(page)).toBe(share + 6);
+  page.app.press("1");
+  page.app.press("3");
+  expect(treeColumns(page)).toBe(share);
+  expect(page.store.setting("tui.diff.treeWidth")).toBeNull();
+});
+
+test("a page narrowed below 150 columns draws the tree at the width chosen on the wide one", () => {
+  const page = under(160, ["3", ">"]);
+  const wide = treeColumns(page);
+  page.app.resize(120, 30);
+  expect(treeColumns(page)).toBe(wide);
+});
+
 for (const key of ["s", "w"]) {
   test(`${key} on the page above ends the selection of the page under it, whose rows it moved`, () => {
     const page = under(160, ["3", "j", "j", "V", "j", "j"]);

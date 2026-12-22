@@ -447,7 +447,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
 
   /** Carries the two-column page's shown panes and focus back to the one-tab layout when it narrows. */
   const syncToNarrow = (): void => {
-    column.handOffWidth();
     if (column.focus === "history") state.tab = "history";
     else if (column.focus === "files") {
       state.tab = "diff";

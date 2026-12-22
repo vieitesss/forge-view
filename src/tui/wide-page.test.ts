@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createTestApp, type Frame, type Key, type MouseAction, type MouseButton } from "tui";
 
-import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, createDiffView, type DiffView } from "./diff-view.ts";
+import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, createDiffView } from "./diff-view.ts";
 import { settingsOf } from "./settings-testing.ts";
 import { createWideColumn, leftColumn } from "./wide-page.ts";
 
@@ -213,27 +213,6 @@ test("the wide column's mouse and width keys do nothing on a rail or below 150 c
   expect(column.mouseKey(mouse("press", 41), frame)).toBe(true);
   column.endDrag();
   expect(column.mouseKey(mouse("drag", 50), frame)).toBe(false);
-});
-
-test("narrowing carries the left column's width into the Diff's own tree", () => {
-  const store = settingsOf({ [DIFF_TREE_WIDTH_SETTING]: "44" });
-  let view: DiffView | null = createDiffView({ kind: "all" }, []);
-  const column = createWideColumn({
-    store,
-    historySetting: "tui.test.history",
-    hasFiles: () => true,
-    diffView: () => view,
-    forgetChord: () => {},
-  });
-  column.handOffWidth();
-  expect(view.treeWidth).toBe(44);
-  // With no Diff yet, or after the width resets, the handoff keeps the share.
-  view = null;
-  expect(() => column.handOffWidth()).not.toThrow();
-  view = createDiffView({ kind: "all" }, []);
-  store.putSetting(DIFF_TREE_WIDTH_SETTING, "");
-  column.handOffWidth();
-  expect(view.treeWidth).toBeNull();
 });
 
 test("the wide column owns its panes' visibility, focus and keys", () => {

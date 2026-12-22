@@ -3,7 +3,7 @@
 
 import type { Frame, Key, Rect } from "tui";
 
-import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, showTree, treeColumnsFor, treeShownIn, type DiffView } from "./diff-view.ts";
+import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, showTree, treeColumnsFor, treeShownIn, treeWidthIn, type DiffView } from "./diff-view.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerEdge } from "./divider.ts";
 
 /** The terminal columns from which a page sets its panes side by side. */
@@ -159,7 +159,7 @@ export interface WideColumnOptions {
   historySetting: string;
   /** Whether this page has a Files pane: a PR's Diff, or a branch's files. */
   hasFiles: () => boolean;
-  /** The page's current Diff view, if it has one: below 150 columns the Diff draws the width. */
+  /** The page's current Diff view, if it has one: the keys on Files and the Diff are its own focus. */
   diffView: () => DiffView | null;
   /** Forgets a pending `g` chord before a key moves the keys between panes. */
   forgetChord: () => void;
@@ -169,8 +169,8 @@ export interface WideColumnOptions {
   openDiffTab?: () => void;
 }
 
-/** The wide pages' one owner of the left column's width: the stored setting, a live drag, the
- * divider's keys and mouse, and carrying the width into the Diff when the page narrows. */
+/** The wide pages' one owner of the left column's width: the stored setting, a live drag, and
+ * the divider's keys and mouse. */
 export interface WideColumn {
   /** The pane with the keys. */
   readonly focus: WidePane;
@@ -208,14 +208,7 @@ export interface WideColumn {
   mouseKey(input: Key, frame: Frame): boolean;
   /** Ends a drag the column loses, as when the page narrows or the column becomes the rail. */
   endDrag(): void;
-  /** Carries the width into the Diff when the page narrows: below 150 columns the Diff's tree owns
-   * it, and keeps it until the next widening. */
-  handOffWidth(): void;
 }
-
-/** A remembered column count: its number, or null when the store holds nothing valid. */
-const rememberedWidth = (value: string | null): number | null =>
-  typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : null;
 
 /** Creates the wide pages' width owner over one store and one page's Diff view. */
 export const createWideColumn = (options: WideColumnOptions): WideColumn => {
@@ -294,7 +287,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
 
   /** The left column's width as it stands: a drag's live width, else the store's `tui.diff.treeWidth`. */
   const widthNow = (): number | null =>
-    dragging ? draggedWidth : rememberedWidth(options.store.setting(DIFF_TREE_WIDTH_SETTING));
+    dragging ? draggedWidth : treeWidthIn(options.store);
 
   /** The setting string the left column's width is read from. */
   const widthSetting = (): string | null => {
@@ -317,8 +310,8 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     };
   };
 
-  /** What the store keeps of the left column's width: one column count or its own share (`""`). The
-   * Diff's own tree width is left to `handOffWidth` when the page narrows below two columns. */
+  /** What the store keeps of the left column's width: one column count or its own share (`""`),
+   * which the Diff's own tree reads below 150 columns. */
   const rememberWidth = (width: number | null): void => {
     draggedWidth = width;
     options.store.putSetting(DIFF_TREE_WIDTH_SETTING, width === null ? "" : String(width));
@@ -388,11 +381,6 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     dragging = false;
   };
 
-  const handOffWidth = (): void => {
-    const view = options.diffView();
-    if (view !== null) view.treeWidth = widthNow();
-  };
-
   return {
     get focus() {
       return focus;
@@ -412,6 +400,5 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     widthKey,
     mouseKey,
     endDrag,
-    handOffWidth,
   };
 };

@@ -597,6 +597,19 @@ for (const columns of [160, 120]) {
   });
 }
 
+test("at 120 columns a Local branch page under another shows the tree's width chosen on the one above it", async () => {
+  const { tui, openBranch } = twoBranches(120);
+  const treeColumns = (screen: string): number => /[┌┏] 4 Files.*?[┐┓]/u.exec(screen)![0].length;
+  const share = treeColumns(await openBranch("first"));
+  await openBranch("second");
+  await tui.press(">");
+  expect(treeColumns(await tui.press("q"))).toBe(share + 4);
+
+  await openBranch("second");
+  await tui.press("=");
+  expect(treeColumns(await tui.press("q"))).toBe(share);
+});
+
 test("`enter` on a prunable Local branch result opens nothing, so no git runs in it", async () => {
   const branch: LocalBranch = {
     repository: "acme/busy",

@@ -375,7 +375,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
 
   /** Carries the two-column layout's focused pane back to the one-tab page when it narrows. */
   const syncToNarrow = (): void => {
-    column.handOffWidth();
     tab = column.focus === "history" ? "history" : "diff";
     if (diffView !== null) {
       if (column.focus === "files") diffView.focus = "tree";

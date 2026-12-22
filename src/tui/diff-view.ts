@@ -114,6 +114,9 @@ function oneOf<T extends string>(value: string | null | undefined, allowed: read
 const rememberedWidth = (value: string | null | undefined): number | null =>
   typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : null;
 
+/** The tree's width the settings keep, or null for its share. */
+export const treeWidthIn = (settings: Pick<DiffSettingStore, "setting">): number | null => rememberedWidth(settings.setting(DIFF_TREE_WIDTH_SETTING));
+
 /** The tree's columns out of `columns` of Diff: a width the owner set, or the share the tree draws
  * with until they set one, kept within what the two panes need. */
 const treeColumns = (columns: number, width: number | null): number =>
@@ -224,11 +227,14 @@ export interface DiffView {
    * arrive with the page's next read of the store, so a view that just wrote does not hold it yet. */
   revealNote: string | null;
   /** Whether the tree is on screen at all, as `F` last left it: read from the settings each time,
-   * like `wrap` and `split`, since a page over this one can change them. */
+   * like `treeWidth`, `wrap` and `split`, since a page over this one can change them. */
   readonly treeShown: boolean;
-  /** The tree's columns, as `<`, `>` and the mouse last left them; null follows the tree's own share
-   * of the Diff. The draw keeps it within what the two panes need. */
-  treeWidth: number | null;
+  /** The tree's columns: a drag's own while the mouse holds the edge, else the ones the settings keep;
+   * null follows the tree's own share of the Diff. The draw keeps it within what the two panes need. */
+  readonly treeWidth: number | null;
+  /** Where the drag has the tree's edge, which the settings take only when the button lets go: it says
+   * nothing once `dragging` is over. */
+  draggedWidth: number | null;
   /** Where the last draw put the Diff: what the width's keys and the mouse measure the tree against.
    * Null until the Diff has drawn. */
   area: Rect | null;
@@ -327,7 +333,10 @@ export function createDiffView(scope: DiffScope, files: readonly ChangedFile[], 
     get treeShown() {
       return treeShownIn(settings);
     },
-    treeWidth: rememberedWidth(settings.setting(DIFF_TREE_WIDTH_SETTING)),
+    get treeWidth() {
+      return this.dragging ? this.draggedWidth : treeWidthIn(settings);
+    },
+    draggedWidth: null,
     area: null,
     dragging: false,
     get wrap() {
@@ -1660,7 +1669,8 @@ function widthKey(view: DiffView, text: string): boolean {
   if (area === null || !view.treeShown) return false;
   const answer = dividerKey(dividerOf(view), text, treeRoom(area, view.treeWidth), null, (width) => rememberWidth(view, width));
   if (answer === null) return false;
-  view.treeWidth = answer.state.width;
+  // A key pressed while the mouse holds the edge moves the drag's own width too.
+  view.draggedWidth = answer.state.width;
   return true;
 }
 
@@ -1678,7 +1688,7 @@ function mouseKey(view: DiffView, key: Key): boolean {
   const { edge } = splitPanes(area, [room.drawn, -100]);
   const answer = dividerMouse(dividerOf(view), key, { ...room, edge }, (width) => rememberWidth(view, width));
   if (answer === null) return false;
-  view.treeWidth = answer.state.width;
+  view.draggedWidth = answer.state.width;
   view.dragging = answer.state.dragging;
   return answer.answered;
 }
