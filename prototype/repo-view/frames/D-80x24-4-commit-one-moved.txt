@@ -1,0 +1,24 @@
+Home › acme/lantern                              main @ d13402c · fetched 2s ago
+ 1 Code    2 PRs · open · 7    3 Issues · open · 7
+ ┏ gh History · 42 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+ ┃   fix(scheduler): give a lease back when its worker stops mid-heartbeat (…┃
+ ┃    d13402c  ada · 23m ago                                                  ┃
+ ┃  │                                                                         ┃
+ ┃   feat(cli): list a dead job's last error in `lantern ls`                 ┃
+ ┃  │ 595c750  ada · 1h ago                                                   ┃
+ ┃  │                                                                         ┃
+ ┃   docs: say when a lane blocks                                            ┃
+ ┃    1548004  grace-h · 3h ago                                               ┃
+ ┃  │                                                                         ┃
+ ┃   perf(storage): lease with one statement instead of a transaction (#209) ┃
+ ┃  │ f2a8dd1  linus-b · 7h ago                                               ┃
+ ┃  │                                                                         ┃
+ ┃   test: cover two workers racing for one lane                             ┃
+ ┃  │ b82e323  linus-b · 13h ago                                              ┃
+ ┃  │                                                                         ┃
+ ┃   refactor(scheduler): move the wake timer into wake.ts                   ┃
+ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 110 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ ─ gf Files of commit d13402c · 3 ─────────────────────────────────────────────
+ ─ commit d13402c ─────────────────────────────────────────────────────────────
+── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───
+esc README · gf files · o y link · R reload · / search · ? help · q back

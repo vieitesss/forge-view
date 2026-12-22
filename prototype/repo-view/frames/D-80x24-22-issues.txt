@@ -1,0 +1,24 @@
+Home › acme/lantern                             main @ d13402c · fetched 13s ago
+ 1 Code    2 PRs · closed · 4    3 Issues · open · 7
+┏ Open Issues ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃   #217 A lane with a dead job never says it is blocked                      ┃
+┃    margaret · 40m ago                                                        ┃
+┃   #212 `lantern ls` hides why a job died                                    ┃
+┃    grace-h · 3h ago                                                          ┃
+┃   #207 A stopped worker keeps its lease for 30 seconds                      ┃
+┃    ada · 8h ago                                                             ┃
+┃   #203 Purge by queue name                                                  ┃
+┃    ada · 3d ago                                                              ┃
+┃   #195 Windows: the WAL file stays locked after stop()                      ┃
+┃    satya · 8d ago                                                            ┃
+┃   #188 Cron schedules                                                       ┃
+┃    ada · 12d ago                                                             ┃
+┃   #171 Document what a heartbeat costs                                      ┃
+┃    grace-h · 25d ago                                                         ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───
+j/k move · enter open · o y link · R reload · / search · ? help · q back

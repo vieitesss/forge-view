@@ -1,0 +1,35 @@
+Home › acme/lantern                                                                     main @ d13402c · fetched 14s ago
+ 1 Code    2 PRs · closed · 4    3 Issues · open · 7
+ ─ gh History · 42 ────────────────────────────────────────────────────────────────────────────────────────────────────
+ ─ gf Files of commit f2a8dd1 · 2 ─────────────────────────────────────────────────────────────────────────────────────
+ ┌ commit f2a8dd1 ────────────────────────────────────────────────────────────────────────────────────────────────────┐
+ │perf(storage): lease with one statement instead of a transaction (#209)                                             │
+ │linus-b · 7h ago ·  #209                                                                                           │
+ │                                                                                                                    │
+
+┏  Keys in this layout  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ? or esc close ┓
+┃Everywhere                                                  This layout                                               ┃
+┃j k, ↑ ↓            move, or scroll                         1 2 3               Code, PRs, Issues                     ┃
+┃d u, ctrl-d ctrl-u  half a page                             gp gi               PRs, Issues                           ┃
+┃gg / G              first / last                            gh gf               Code, on History or on Files, showin… ┃
+┃/                   open Search                             go gd               Code, on the right pane               ┃
+┃R                   reload                                  gr                  Code, on the README                   ┃
+┃?                   this help (? or esc closes it)          enter               History: show the commit and stay; F… ┃
+┃q h esc             back                                    esc                 from a file or a commit: the README;… ┃
+┃ctrl-c              quit                                    tab / shift+tab     Files or the right pane               ┃
+┃                                                            H F                 show or hide History, Files (150 col… ┃
+┃                                                            < > =               the left column's width (150 columns… ┃
+┃                                                            m                   the open commit's whole message, or … ┃
+┃                                                            w                   wrap code, or cut it at the edge      ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+
+ │        6 +  WHERE id = (SELECT id FROM job WHERE state = 'ready' AND run_at <= $now ORDER BY run_at LIMIT 1)       │
+ │        7 +  RETURNING *`;                                                                                          │
+ │   6    8                                                                                                           │
+ │   7    9  export function lease(db: Database, worker: string, now: number, leaseMs: number): Job | null {          │
+ │   8      -  return db.transaction(() => {                                                                          │
+ │   9      -    const next = db.query<{ id: string }, [number]>(NEXT).get(now);                                      │
+ │  10      -    if (next === null) return null;                                                                      │
+ └────────────────────────────────────────────────── ↓ 5 more lines ──────────────────────────────────────────────────┘
+────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───────────────────────
+Help: ? or esc close

@@ -1,0 +1,45 @@
+Home › acme/lantern › #214                                                                                                                                 fetched 12s ago
+  merged  acme/lantern#214                                                                                                                         ada · updated 23m ago
+ Give a lease back when its worker stops mid-heartbeat
+  review needed ·  1/1 checks passing
+
+ ┌ 2 History · 4 ─────────────────────────────────┐ ┏ 1 Overview · 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+ │   All changes                                 │ ┃What                                                                                                               ┃
+ │  │                                             │ ┃                                                                                                                   ┃
+ │   fix(scheduler): give a lease back when its …│ ┃A worker that stops while a heartbeat is in flight keeps its lease until it expires. Every job of that lane waits  ┃
+ │  │ d13402c  ada · 23m ago                      │ ┃up to 30 seconds for nobody.                                                                                       ┃
+ │  │                                             │ ┃                                                                                                                   ┃
+ │▾  grace-h                              23m ago│ ┃How                                                                                                                ┃
+ │  │ Thanks. I can reproduce this on v2.7.1.     │ ┃                                                                                                                   ┃
+ │  │                                             │ ┃• Lease.drop writes the row back to ready and says whether it did.                                                 ┃
+ │   feat(cli): list a dead job's last error in …│ ┃• Lease.stop drops what the worker still holds, before it waits for the drain.                                     ┃
+ │  │ 595c750  ada · 1h ago                       │ ┃                                                                                                                   ┃
+ │  │                                             │ ┃  for (const id of this.held()) this.drop(id);                                                                     ┃
+ │   docs: say when a lane blocks                │ ┃                                                                                                                   ┃
+ │    1548004  grace-h · 3h ago                   │ ┃Case                        │ Before │ After                                                                       ┃
+ │                                                │ ┃────────────────────────────┼────────┼──────                                                                       ┃
+ │                                                │ ┃SIGTERM with an idle worker │ 30 s   │ 0 s                                                                         ┃
+ │                                                │ ┃SIGTERM during a heartbeat  │ 30 s   │ 0 s                                                                         ┃
+ │                                                │ ┃kill -9                     │ 30 s   │ 30 s                                                                        ┃
+ └────────────────────────────────────────────────┘ ┃                                                                                                                   ┃
+ ┌ 4 Files ───────────────────────────────────────┐ ┃Closes #207.                                                                                                       ┃
+ │                                          +23 −2│ ┃                                                                                                                   ┃
+ │▾ src/scheduler/                                │ ┃                                                                                                                   ┃
+ │    lease.ts                               +9 −2│ ┃                                                                                                                   ┃
+ │▾ test/                                         │ ┃                                                                                                                   ┃
+ │    lease.test.ts                         +10 −0│ ┃                                                                                                                   ┃
+ │  CHANGELOG.md                             +4 −0│ ┃                                                                                                                   ┃
+ │                                                │ ┃                                                                                                                   ┃
+ │                                                │ ┃                                                                                                                   ┃
+ │                                                │ ┃                                                                                                                   ┃
+ │                                                │ ┃                                                                                                                   ┃
+ │                                                │ ┃                                                                                                                   ┃
+ │                                                │ ┃                                                                                                                   ┃
+ │                                                │ ┃                                                                                                                   ┃
+ │                                                │ ┃                                                                                                                   ┃
+ │                                                │ ┃                                                                                                                   ┃
+ │                                                │ ┃                                                                                                                   ┃
+ │                                                │ ┃                                                                                                                   ┃
+ └────────────────────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+─────────────────────────────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ────────────────────────────────────────────────
+1/2/3/4 panes · tab focus · H history · F files · j k scroll · < > = width · w wrap · L Links (0) · o y link · R reload · / search · ? help · q back

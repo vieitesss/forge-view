@@ -47,14 +47,13 @@ export function layoutD(deps: RepoDeps): Screen {
     forgetChord: () => {},
   });
 
-  /** Puts something in the right pane, and the keys with it. */
+  /** Puts something in the right pane, leaving the keys where they are. */
   const show = (next: Shown): true => {
     forgetDiff(diff());
     shown = next;
     whole = false;
     right.show(next.kind === "file" ? next.path : README);
     history.mark(next.kind === "commit" ? next.commit : null);
-    column.setFocus("diff");
     return true;
   };
   const openCommit = (commit: Commit): true => {
@@ -69,17 +68,27 @@ export function layoutD(deps: RepoDeps): Screen {
     views.set(commit.oid, view);
     // One choice for the pane, whichever Diff it lists: a view kept from before `F` follows it.
     view.treeShown = deps.store.setting(DIFF_TREE_SETTING) !== "hidden";
-    return show({ kind: "commit", commit, view });
+    show({ kind: "commit", commit, view });
+    // The keys stay in History, the first commit as the next, so `j enter` walks them. With one pane at
+    // a time the commit could not be seen from there, so the page goes to it.
+    if (!wide) column.setFocus("diff");
+    return true;
   };
   const history = historyPane(deps, openCommit);
-  const tree = treePane(deps, (path) => show({ kind: "file", path }), () => (shown.kind === "file" ? shown.path : null));
+  const tree = treePane(deps, (path) => {
+    show({ kind: "file", path });
+    column.setFocus("diff");
+    return true;
+  }, () => (shown.kind === "file" ? shown.path : null));
 
-  /** Steps the right pane back to the README. The keys go to the row that opened what it showed while
-   * that row is on screen beside it; with one pane at a time they go to the README itself. */
+  /** Steps the right pane back to the README. Keys in the left column stay there; keys in the right pane
+   * go to the row that opened what it showed, while that row is on screen beside it. With one pane at a
+   * time they go to the README itself. */
   const stepBack = (): true => {
     const from: WidePane = shown.kind === "commit" ? "history" : "files";
     show({ kind: "readme" });
-    if (wide && (from === "history" ? column.historyShown() : column.filesShown())) column.setFocus(from);
+    if (!wide) column.setFocus("diff");
+    else if (column.focus === "diff" && (from === "history" ? column.historyShown() : column.filesShown())) column.setFocus(from);
     return true;
   };
 
@@ -108,11 +117,13 @@ export function layoutD(deps: RepoDeps): Screen {
   };
 
   const titleOf = (which: WidePane): TabTitle => {
-    if (which === "history") return { number: "gh", words: `History · ${COMMITS.length}` };
+    // `H` and `F` name their panes as they do on the Item page, where there is a column to hide them
+    // in. Below 150 columns they do nothing there or here, so a title offers the chord that opens it.
+    if (which === "history") return { number: wide ? "H" : "gh", words: `History · ${COMMITS.length}` };
     // The one pane that lists two things says which: the branch's tree, or the open commit's files.
     if (which === "files")
-      return { number: "gf", words: shown.kind === "commit" ? `Files of commit ${shown.commit.abbreviatedOid} · ${shown.view.files.length}` : `Files · ${BRANCH}` };
-    if (shown.kind === "commit") return { number: `commit ${shown.commit.abbreviatedOid}`, words: `· ${shown.commit.headline}` };
+      return { number: wide ? "F" : "gf", words: shown.kind === "commit" ? `Files of commit ${shown.commit.abbreviatedOid} · ${shown.view.files.length}` : `Files · ${BRANCH}` };
+    if (shown.kind === "commit") return { number: "commit", words: shown.commit.abbreviatedOid };
     return { number: shown.kind === "file" ? shown.path : README, words: "" };
   };
 
@@ -135,8 +146,7 @@ export function layoutD(deps: RepoDeps): Screen {
     const inner = drawPane(frame, rect, { title: paneTitleWords(titleOf("diff")), hint: titleOf("diff").number, focused });
     const { body, pr, files } = detailOf(commit);
     const lines: Array<{ words: string; style: StyleInput }> = wrap(commit.headline, inner.columns).map((words) => ({ words, style: { bold: true } }));
-    const sha = inner.columns >= 90 ? commit.oid : commit.abbreviatedOid;
-    lines.push({ words: [`${NF.commit} ${sha}`, commit.author, ago(commit.committedDate, deps.clock()), ...(pr === null ? [] : [`${NF.pullRequest} #${pr}`])].join(" · "), style: theme.muted });
+    lines.push({ words: [commit.author, ago(commit.committedDate, deps.clock()), ...(pr === null ? [] : [`${NF.pullRequest} #${pr}`])].join(" · "), style: theme.muted });
     if (body !== "") lines.push({ words: "", style: {} }, ...body.split("\n").flatMap((line) => (line === "" ? [""] : wrap(line, inner.columns))).map((words) => ({ words, style: {} })));
 
     // The message takes a third of the pane until `m` asks for all of it, and always leaves a Diff.
@@ -208,6 +218,13 @@ export function layoutD(deps: RepoDeps): Screen {
     drawRight(frame, layout.right, open);
   }
 
+  /** The footer's pane keys, in the Item page's own words where the column is up. */
+  const paneHints = (): string[] => {
+    if (wide) return ["tab focus", "H history", "F files"];
+    if (column.focus === "history") return ["gf files"];
+    return [column.focus === "files" ? "tab right pane" : "tab files", "gh history"];
+  };
+
   /** Puts the keys on a pane from anywhere, showing it when it is hidden. */
   const goTo = (to: WidePane): true => {
     tab = "code";
@@ -226,7 +243,7 @@ export function layoutD(deps: RepoDeps): Screen {
         tab = place === "p" ? "prs" : "issues";
         return true;
       }
-      if (place === "r") show({ kind: "readme" });
+      if (place === "r" && shown.kind !== "readme") show({ kind: "readme" });
       return goTo(place === "h" ? "history" : place === "f" ? "files" : "diff");
     },
     // `go` and `gd` name the right pane on the Item page: here they reach it and leave what it shows.
@@ -252,7 +269,8 @@ export function layoutD(deps: RepoDeps): Screen {
       if (wide && column.paneKey(input, frame)) return true;
       if (!wide) {
         if (input.name === "tab") {
-          column.setFocus(nextPane(["history", "files", "diff"], column.focus, input.shift));
+          // As on the narrow Diff: the tree and what it opens. History is the chord's, as it is there.
+          if (column.focus !== "history") column.setFocus(nextPane(["files", "diff"], column.focus, input.shift));
           return true;
         }
         // The column's own keys: there is no column here to hide or widen.
@@ -268,20 +286,23 @@ export function layoutD(deps: RepoDeps): Screen {
     hints: () => {
       const listed = items();
       if (listed) return listed.hints().replace("1/2 gp/gi", "1-3 tabs");
-      return [...(shown.kind === "readme" ? [] : ["esc README"]), "tab panes", "1-3 tabs", pane().hints, ...(wide ? ["H F hide"] : [])].join(" · ");
+      return [...(shown.kind === "readme" ? [] : ["esc README"]), ...paneHints(), pane().hints, "1-3 tabs"].join(" · ");
     },
-    help: [
-      ["1 2 3", "Code, PRs, Issues"],
-      ["gp gi", "PRs, Issues"],
-      ["gh gf go", "Code, on History, on Files or on the right pane"],
-      ["gr", "Code, on the README"],
-      ["enter l", "open the commit, the file or the Item"],
-      ["esc", "from a file or a commit: the README; then back"],
-      ["tab / shift+tab", "Code: the next pane; PRs and Issues: list or Preview"],
-      ["H F", "hide or show History, Files (150 columns or wider)"],
-      ["< > =", "the left column's width (150 columns or wider)"],
-      ["m", "the open commit's whole message, or the start of it"],
-      ["w", "wrap code, or cut it at the edge"],
-    ],
+    get help() {
+      return [
+        ["1 2 3", "Code, PRs, Issues"],
+        ["gp gi", "PRs, Issues"],
+        ["gh gf", "Code, on History or on Files, showing the pane when hidden"],
+        ["go gd", "Code, on the right pane"],
+        ["gr", "Code, on the README"],
+        ["enter", "History: show the commit and stay; Files: open the file and go to it"],
+        ["esc", "from a file or a commit: the README; then back"],
+        ["tab / shift+tab", wide ? "walk History, Files and the right pane" : "Files or the right pane"],
+        ["H F", "show or hide History, Files (150 columns or wider)"],
+        ["< > =", "the left column's width (150 columns or wider)"],
+        ["m", "the open commit's whole message, or the start of it"],
+        ["w", "wrap code, or cut it at the edge"],
+      ] as const;
+    },
   });
 }

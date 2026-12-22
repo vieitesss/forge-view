@@ -1,0 +1,32 @@
+Home › acme/lantern                                                                                                    main @ d13402c · fetched 4s ago
+ 1 Code    2 PRs · open · 7    3 Issues · open · 7
+ ┌ H History · 42 ──────────────────────────┐ ┏ commit f2a8dd1 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+ │   fix(scheduler): give a lease back whe…│ ┃perf(storage): lease with one statement instead of a transaction (#209)                              ┃
+ │  │ d13402c  ada · 23m ago                │ ┃linus-b · 7h ago ·  #209                                                                            ┃
+ │  │                                       │ ┃                                                                                                     ┃
+ │   feat(cli): list a dead job's last err…│ ┃Two statements inside BEGIN IMMEDIATE held the write lock for two round trips. One UPDATE ...        ┃
+ │  │ 595c750  ada · 1h ago                 │ ┃RETURNING holds it for one.                                                                          ┃
+ │  │                                       │ ┃                                                                                                     ┃
+ │   docs: say when a lane blocks          │ ┃Throughput goes from 41k to 58k jobs a second on an M2.                                              ┃
+ │  │ 1548004  grace-h · 3h ago             │ ┣ 2 files · +6 −9 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫
+ │  │                                       │ ┃▾ bench/throughput.ts                                                                           +1 −1┃
+ │   perf(storage): lease with one stateme…│ ┃@@ -1,4 +1,4 @@                                                                                      ┃
+ │    f2a8dd1  linus-b · 7h ago             │ ┃   1      -// 41k jobs/s on an M2, 2.6.0                                                             ┃
+ │  │                                       │ ┃        1 +// 58k jobs/s on an M2, 2.7.0                                                             ┃
+ └──────────── ↓ 114 more lines ────────────┘ ┃   2    2  import { createQueue } from "../src/queue.ts";                                            ┃
+ ┌ F Files of commit f2a8dd1 · 2 ───────────┐ ┃   3    3                                                                                            ┃
+ │                                     +6 −9│ ┃▾ src/scheduler/lease.ts                                                                        +5 −8┃
+ │▾ bench/                                  │ ┃@@ -4,22 +4,17 @@ import type { Job } from "../types.ts";                                            ┃
+ │    throughput.ts                    +1 −1│ ┃   4      -const NEXT = "SELECT id FROM job WHERE state = 'ready' AND run_at <= ? ORDER BY run_at LI»┃
+ │▾ src/scheduler/                          │ ┃   5      -const TAKE = "UPDATE job SET state = 'leased', worker = ?, leased_until = ? WHERE id = ?";┃
+ │    lease.ts                         +5 −8│ ┃        4 +const TAKE = `                                                                            ┃
+ │                                          │ ┃        5 +  UPDATE job SET state = 'leased', worker = $worker, leased_until = $until                ┃
+ │                                          │ ┃        6 +  WHERE id = (SELECT id FROM job WHERE state = 'ready' AND run_at <= $now ORDER BY run_at»┃
+ │                                          │ ┃        7 +  RETURNING *`;                                                                           ┃
+ │                                          │ ┃   6    8                                                                                            ┃
+ │                                          │ ┃   7    9  export function lease(db: Database, worker: string, now: number, leaseMs: number): Job | »┃
+ │                                          │ ┃   8      -  return db.transaction(() => {                                                           ┃
+ │                                          │ ┃   9      -    const next = db.query<{ id: string }, [number]>(NEXT).get(now);                       ┃
+ └──────────────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 6 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+───────────────────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ──────────────────────────────────────
+esc README · tab focus · H history · F files · m less · j k scroll · space fold · ] [ file · o y link · R reload · / search · ? help · q back

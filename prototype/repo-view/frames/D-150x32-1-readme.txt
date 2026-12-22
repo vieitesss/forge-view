@@ -1,6 +1,6 @@
 Home › acme/lantern                                                                                                    main @ d13402c · fetched 1s ago
  1 Code    2 PRs · open · 7    3 Issues · open · 7
- ┌ gh History · 42 ─────────────────────────┐ ┏ README.md ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+ ┌ H History · 42 ──────────────────────────┐ ┏ README.md ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
  │   fix(scheduler): give a lease back whe…│ ┃Lantern                                                                                              ┃
  │  │ d13402c  ada · 23m ago                │ ┃                                                                                                     ┃
  │  │                                       │ ┃A small, durable job queue for Bun and SQLite. Lantern keeps every job in one file, runs handlers in ┃
@@ -14,7 +14,7 @@ Home › acme/lantern                                                           
  │  │ f2a8dd1  linus-b · 7h ago             │ ┃• How a job runs                                                                                     ┃
  │  │                                       │ ┃• Configuration                                                                                      ┃
  └──────────── ↓ 114 more lines ────────────┘ ┃• Command line                                                                                       ┃
- ┌ gf Files · main ─────────────────────────┐ ┃• Contributing                                                                                       ┃
+ ┌ F Files · main ──────────────────────────┐ ┃• Contributing                                                                                       ┃
  │▸ .github/                                │ ┃                                                                                                     ┃
  │▸ bench/                                  │ ┃Install                                                                                              ┃
  │▸ docs/                                   │ ┃                                                                                                     ┃
@@ -29,4 +29,4 @@ Home › acme/lantern                                                           
  │  package.json                            │ ┃  import { createQueue } from "@acme/lantern";                                                       ┃
  └───────────── ↓ 1 more line ──────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 110 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 ───────────────────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ──────────────────────────────────────
-tab panes · 1-3 tabs · j k scroll · d u page · gg G ends · w wrap · H F hide · o y link · R reload · / search · ? help · q back
+tab focus · H history · F files · j k scroll · d u page · gg G ends · w wrap · 1-3 tabs · o y link · R reload · / search · ? help · q back

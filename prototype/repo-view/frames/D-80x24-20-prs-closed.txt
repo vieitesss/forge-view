@@ -1,0 +1,24 @@
+Home › acme/lantern                             main @ d13402c · fetched 12s ago
+ 1 Code    2 PRs · closed · 4    3 Issues · open · 7
+┏ Closed PRs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃   #214 Give a lease back when its worker stops mid-heartbeat                ┃
+┃    ada · 23m ago                                                             ┃
+┃   #211 chore(deps): bump typescript from 5.9.2 to 5.9.3                     ┃
+┃    dependabot · 2d ago                                                       ┃
+┃   #209 Lease with one statement instead of a transaction                    ┃
+┃    linus-b · 3d ago                                                          ┃
+┃   #202 Try a Redis backend                                                  ┃
+┃    satya · 11d ago                                                           ┃
+┃                                                                              ┃
+┃Merged or closed in the last 30 days.                                         ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───
+j/k move · enter open · o y link · R reload · / search · ? help · q back

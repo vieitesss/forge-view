@@ -1,9 +1,11 @@
 #!/bin/bash
 # PROTOTYPE, throwaway (GitHub issue #82). Drives each layout in a private tmux server and saves what it
-# draws as frames/<layout>-<size>-<step>-<name>.txt. Run it from anywhere: bash prototype/repo-view/frames.sh
+# draws as frames/<layout>-<size>-<step>-<name>.txt. Run it from anywhere: bash prototype/repo-view/frames.sh [D]
+# With a layout's letter it draws that one again and leaves the others' frames as they are.
+only=${1:-}
 cd "$(dirname "$0")/../.." || exit 1
 out=prototype/repo-view/frames
-rm -rf "$out" && mkdir -p "$out"
+mkdir -p "$out" && rm -f "$out/$only"*.txt
 tm() { tmux -L "forge-view-proto82-$$" "$@"; }
 trap 'tm kill-server 2>/dev/null' EXIT
 
@@ -27,23 +29,22 @@ snap() { # snap NAME KEY...
 for size in 170x45 150x32 120x35 80x24; do
   start D $size
   snap readme
-  snap files g f j j j j Enter j j j j
+  snap history g h
+  snap commit-one Enter
+  snap commit-one-moved g h j j
+  snap commit-two j Enter
+  snap commit-two-diff g d
+  snap commit-two-message m
+  snap commit-two-files g f
+  snap esc-one g h Escape
+  snap files g f j j j j l j j j j
   snap file j j j j Enter
   snap file-others-row g f k k k
-  snap back-to-readme Escape
-  snap history-first g h
-  snap commit-one Enter
-  snap commit-one-message m
-  snap commit-one-files g f
-  snap history-moved g h j j j
-  snap commit-two Enter
-  snap commit-two-scrolled d d
-  snap commit-no-body g h j j Enter
-  snap readme-again Escape
-  snap tree-as-left g f
+  snap esc-to-readme Escape
   snap hidden-history H
-  snap hidden-both F
-  snap commit-hidden F H g h Enter H F
+  snap hidden-files H F
+  snap hidden-both H
+  snap commit-hidden H g h Enter H
   snap shown-again H F
   snap prs 2 j
   snap prs-closed c
@@ -52,6 +53,7 @@ for size in 170x45 150x32 120x35 80x24; do
   snap back-to-code 1
   snap help '?'
   [ $size = 150x32 ] && continue
+  [ "$only" = D ] && continue
 
   start A $size
   snap readme

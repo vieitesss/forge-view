@@ -32,4 +32,4 @@ Home › acme/lantern                                                           
  ┃                                                                                                                    ┃
  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 105 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 ────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───────────────────────
-tab panes · 1-3 tabs · j k scroll · d u page · gg G ends · w wrap · o y link · R reload · / search · ? help · q back
+tab files · gh history · j k scroll · d u page · gg G ends · w wrap · o y link · R reload · / search · ? help · q back

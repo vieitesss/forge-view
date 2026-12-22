@@ -1,0 +1,45 @@
+Home › acme/lantern                                                                                                                       main @ d13402c · fetched 14s ago
+ 1 Code    2 PRs · closed · 4    3 Issues · open · 7
+ ┌ H History · 42 ────────────────────────────────┐ ┌ commit f2a8dd1 ───────────────────────────────────────────────────────────────────────────────────────────────────┐
+ │   fix(scheduler): give a lease back when its …│ │perf(storage): lease with one statement instead of a transaction (#209)                                            │
+ │  │ d13402c  ada · 23m ago                      │ │linus-b · 7h ago ·  #209                                                                                          │
+ │  │                                             │ │                                                                                                                   │
+ │   feat(cli): list a dead job's last error in …│ │Two statements inside BEGIN IMMEDIATE held the write lock for two round trips. One UPDATE ... RETURNING holds it   │
+ │  │ 595c750  ada · 1h ago                       │ │for one.                                                                                                           │
+ │  │                                             │ │                                                                                                                   │
+ │   docs: say when a lane blocks                │ │Throughput goes from 41k to 58k jobs a second on an M2.                                                            │
+ │  │ 1548004  grace-h · 3h ago                   │ ┣ 2 files · +6 −9 ──────────────────────────────────────────────────────────────────────────────────────────────────┫
+ │  │                                             │ │▾ bench/throughput.ts                                                                                         +1 −1│
+ │   perf(storage): lease with one statement ins…│ │@@ -1,4 +1,4 @@                                                                                                    │
+
+┏  Keys in this layout  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ? or esc close ┓
+┃Everywhere                                                                           This layout                                                                        ┃
+┃j k, ↑ ↓            move, or scroll                                                  1 2 3               Code, PRs, Issues                                              ┃
+┃d u, ctrl-d ctrl-u  half a page                                                      gp gi               PRs, Issues                                                    ┃
+┃gg / G              first / last                                                     gh gf               Code, on History or on Files, showing the pane when hidden     ┃
+┃/                   open Search                                                      go gd               Code, on the right pane                                        ┃
+┃R                   reload                                                           gr                  Code, on the README                                            ┃
+┃?                   this help (? or esc closes it)                                   enter               History: show the commit and stay; Files: open the file and g… ┃
+┃q h esc             back                                                             esc                 from a file or a commit: the README; then back                 ┃
+┃ctrl-c              quit                                                             tab / shift+tab     walk History, Files and the right pane                         ┃
+┃                                                                                     H F                 show or hide History, Files (150 columns or wider)             ┃
+┃                                                                                     < > =               the left column's width (150 columns or wider)                 ┃
+┃                                                                                     m                   the open commit's whole message, or the start of it            ┃
+┃                                                                                     w                   wrap code, or cut it at the edge                               ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+
+ │                                                │ │  11      -    db.query(TAKE).run(worker, now + leaseMs, next.id);                                                 │
+ │                                                │ │  12      -    return jobOf(db, next.id);                                                                          │
+ │                                                │ │  13      -  }).immediate();                                                                                       │
+ │                                                │ │       10 +  return db.query<Job, LeaseParams>(TAKE).get({ worker, until: now + leaseMs, now });                   │
+ │                                                │ │  14   11  }                                                                                                       │
+ │                                                │ │                                                                                                                   │
+ │                                                │ │                                                                                                                   │
+ │                                                │ │                                                                                                                   │
+ │                                                │ │                                                                                                                   │
+ │                                                │ │                                                                                                                   │
+ │                                                │ │                                                                                                                   │
+ │                                                │ │                                                                                                                   │
+ └────────────────────────────────────────────────┘ └───────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+─────────────────────────────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ────────────────────────────────────────────────
+Help: ? or esc close

@@ -1,0 +1,35 @@
+Home › acme/lantern                                                                     main @ d13402c · fetched 12s ago
+ 1 Code    2 PRs · open · 7    3 Issues · open · 7
+┏ Open PRs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ Preview ───────────────────────────────────────────┐
+┃   #219 feat(scheduler): wake a sleeping worker throug…    ┃ │ open    acme/lantern#218                          │
+┃    ada · 12m ago                                              ┃ │Show a dead job's last error in `lantern ls --wide` │
+┃   #218 Show a dead job's last error in `lantern ls --…    ┃ │grace-h · updated 2h ago                            │
+┃    grace-h · 2h ago                                           ┃ │ review needed    1/1 checks running    review p…│
+┃   #216 refactor(storage): one prepared statement for …    ┃ │                                                    │
+┃    linus-b · 5h ago                                           ┃ │What                                                │
+┃   #215 chore(deps): bump actions/checkout from 5 to 6      ┃ │                                                    │
+┃    dependabot · 20h ago                                       ┃ │A worker that stops while a heartbeat is in flight  │
+┃   #210 Cron schedules: enqueue a job on a calendar ru…       ┃ │keeps its lease until it expires. Every job of that │
+┃    ada · 2d ago                                               ┃ │lane waits up to 30 seconds for nobody.             │
+┃   #205 docs: a page for operators                         ┃ │                                                    │
+┃    margaret · 6d ago                                          ┃ │How                                                 │
+┃   #198 Batch enqueue in one transaction                    ┃ │                                                    │
+┃    linus-b · 9d ago                                           ┃ │• Lease.drop writes the row back to ready and says  │
+┃                                                               ┃ │  whether it did.                                   │
+┃                                                               ┃ │• Lease.stop drops what the worker still holds,     │
+┃                                                               ┃ │  before it waits for the drain.                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │  for (const id of this.held()) this.drop(id);      │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │Case                        │ Before │ After        │
+┃                                                               ┃ │────────────────────────────┼────────┼──────        │
+┃                                                               ┃ │SIGTERM with an idle worker │ 30 s   │ 0 s          │
+┃                                                               ┃ │SIGTERM during a heartbeat  │ 30 s   │ 0 s          │
+┃                                                               ┃ │kill -9                     │ 30 s   │ 30 s         │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │Closes #207.                                        │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────┘
+────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───────────────────────
+j/k move · enter open · L Links · 1-3 tabs · c open/closed · o y link · R reload · / search · ? help · q back

@@ -1,0 +1,32 @@
+Home › acme/lantern                                                                                                   main @ d13402c · fetched 14s ago
+ 1 Code    2 PRs · closed · 4    3 Issues · open · 7
+ ┌ H History · 42 ──────────────────────────┐ ┌ commit f2a8dd1 ─────────────────────────────────────────────────────────────────────────────────────┐
+ │   fix(scheduler): give a lease back whe…│ │perf(storage): lease with one statement instead of a transaction (#209)                              │
+ │  │ d13402c  ada · 23m ago                │ │linus-b · 7h ago ·  #209                                                                            │
+ │  │                                       │ │                                                                                                     │
+ │   feat(cli): list a dead job's last err…│ │Two statements inside BEGIN IMMEDIATE held the write lock for two round trips. One UPDATE ...        │
+
+┏  Keys in this layout  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ? or esc close ┓
+┃Everywhere                                                                 This layout                                                              ┃
+┃j k, ↑ ↓            move, or scroll                                        1 2 3               Code, PRs, Issues                                    ┃
+┃d u, ctrl-d ctrl-u  half a page                                            gp gi               PRs, Issues                                          ┃
+┃gg / G              first / last                                           gh gf               Code, on History or on Files, showing the pane when… ┃
+┃/                   open Search                                            go gd               Code, on the right pane                              ┃
+┃R                   reload                                                 gr                  Code, on the README                                  ┃
+┃?                   this help (? or esc closes it)                         enter               History: show the commit and stay; Files: open the … ┃
+┃q h esc             back                                                   esc                 from a file or a commit: the README; then back       ┃
+┃ctrl-c              quit                                                   tab / shift+tab     walk History, Files and the right pane               ┃
+┃                                                                           H F                 show or hide History, Files (150 columns or wider)   ┃
+┃                                                                           < > =               the left column's width (150 columns or wider)       ┃
+┃                                                                           m                   the open commit's whole message, or the start of it  ┃
+┃                                                                           w                   wrap code, or cut it at the edge                     ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+
+ │                                          │ │        7 +  RETURNING *`;                                                                           │
+ │                                          │ │   6    8                                                                                            │
+ │                                          │ │   7    9  export function lease(db: Database, worker: string, now: number, leaseMs: number): Job | »│
+ │                                          │ │   8      -  return db.transaction(() => {                                                           │
+ │                                          │ │   9      -    const next = db.query<{ id: string }, [number]>(NEXT).get(now);                       │
+ └──────────────────────────────────────────┘ └────────────────────────────────────────── ↓ 6 more lines ───────────────────────────────────────────┘
+───────────────────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ──────────────────────────────────────
+Help: ? or esc close

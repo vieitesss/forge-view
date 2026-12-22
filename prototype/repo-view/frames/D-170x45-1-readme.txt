@@ -1,6 +1,6 @@
 Home › acme/lantern                                                                                                                        main @ d13402c · fetched 1s ago
  1 Code    2 PRs · open · 7    3 Issues · open · 7
- ┌ gh History · 42 ───────────────────────────────┐ ┏ README.md ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+ ┌ H History · 42 ────────────────────────────────┐ ┏ README.md ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
  │   fix(scheduler): give a lease back when its …│ ┃Lantern                                                                                                            ┃
  │  │ d13402c  ada · 23m ago                      │ ┃                                                                                                                   ┃
  │  │                                             │ ┃A small, durable job queue for Bun and SQLite. Lantern keeps every job in one file, runs handlers in the process   ┃
@@ -20,7 +20,7 @@ Home › acme/lantern                                                           
  │  │ 6dc126c  ada · 21h ago                      │ ┃                                                                                                                   ┃
  │  │                                             │ ┃  bun add @acme/lantern                                                                                            ┃
  └─────────────── ↓ 108 more lines ───────────────┘ ┃                                                                                                                   ┃
- ┌ gf Files · main ───────────────────────────────┐ ┃Lantern needs Bun 1.3 or later. It has no runtime dependencies.                                                    ┃
+ ┌ F Files · main ────────────────────────────────┐ ┃Lantern needs Bun 1.3 or later. It has no runtime dependencies.                                                    ┃
  │▸ .github/                                      │ ┃                                                                                                                   ┃
  │▸ bench/                                        │ ┃Quick start                                                                                                        ┃
  │▸ docs/                                         │ ┃                                                                                                                   ┃
@@ -42,4 +42,4 @@ Home › acme/lantern                                                           
  │                                                │ ┃The queue drains on SIGTERM: running jobs get signal aborted after drainTimeout, and whatever has not finished goes┃
  └────────────────────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 93 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 ─────────────────────────────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ────────────────────────────────────────────────
-tab panes · 1-3 tabs · j k scroll · d u page · gg G ends · w wrap · H F hide · o y link · R reload · / search · ? help · q back
+tab focus · H history · F files · j k scroll · d u page · gg G ends · w wrap · 1-3 tabs · o y link · R reload · / search · ? help · q back

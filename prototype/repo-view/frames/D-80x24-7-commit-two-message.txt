@@ -1,0 +1,24 @@
+Home › acme/lantern                              main @ d13402c · fetched 4s ago
+ 1 Code    2 PRs · open · 7    3 Issues · open · 7
+ ─ gh History · 42 ────────────────────────────────────────────────────────────
+ ─ gf Files of commit f2a8dd1 · 2 ─────────────────────────────────────────────
+ ┏ commit f2a8dd1 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+ ┃perf(storage): lease with one statement instead of a transaction (#209)     ┃
+ ┃linus-b · 7h ago ·  #209                                                   ┃
+ ┃                                                                            ┃
+ ┃Two statements inside BEGIN IMMEDIATE held the write lock for two round     ┃
+ ┃trips. One UPDATE ... RETURNING holds it for one.                           ┃
+ ┃                                                                            ┃
+ ┃Throughput goes from 41k to 58k jobs a second on an M2.                     ┃
+ ┣ 2 files · +6 −9 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫
+ ┃▾ bench/throughput.ts                                                  +1 −1┃
+ ┃@@ -1,4 +1,4 @@                                                             ┃
+ ┃   1      -// 41k jobs/s on an M2, 2.6.0                                    ┃
+ ┃        1 +// 58k jobs/s on an M2, 2.7.0                                    ┃
+ ┃   2    2  import { createQueue } from "../src/queue.ts";                   ┃
+ ┃   3    3                                                                   ┃
+ ┃▾ src/scheduler/lease.ts                                               +5 −8┃
+ ┃@@ -4,22 +4,17 @@ import type { Job } from "../types.ts";                   ┃
+ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 16 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───
+esc README · tab files · o y link · R reload · / search · ? help · q back

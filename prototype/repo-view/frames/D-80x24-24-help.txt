@@ -1,0 +1,24 @@
+Home › acme/lantern                             main @ d13402c · fetched 14s ago
+┏  Keys in this layout  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ? or esc close ┓
+┃Everywhere                                                                    ┃
+┃j k, ↑ ↓            move, or scroll                                           ┃
+┃d u, ctrl-d ctrl-u  half a page                                               ┃
+┃gg / G              first / last                                              ┃
+┃/                   open Search                                               ┃
+┃R                   reload                                                    ┃
+┃?                   this help (? or esc closes it)                            ┃
+┃q h esc             back                                                      ┃
+┃ctrl-c              quit                                                      ┃
+┃                                                                              ┃
+┃This layout                                                                   ┃
+┃1 2 3               Code, PRs, Issues                                         ┃
+┃gp gi               PRs, Issues                                               ┃
+┃gh gf               Code, on History or on Files, showing the pane when hidden┃
+┃go gd               Code, on the right pane                                   ┃
+┃gr                  Code, on the README                                       ┃
+┃enter               History: show the commit and stay; Files: open the file a…┃
+┃esc                 from a file or a commit: the README; then back            ┃
+┃tab / shift+tab     Files or the right pane                                   ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 4 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───
+Help: ? or esc close
