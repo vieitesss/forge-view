@@ -1,0 +1,24 @@
+Home › acme/lantern                              main @ d13402c · fetched 7s ago
+ 1 README    2 Files    3 History    4 PRs · open · 7    5 Issues · open · 7
+┌ Open PRs ────────────────────────────────────────────────────────────────────┐
+│  ┏  Links of acme/lantern#218  ━━━━━━━━━━━ 1 Link ┓ ugh a file watcher    │
+│  ┃Closing Links                                   ┃                          │
+│  ┃           `lantern ls` hides why a job died   ┃ --wide`               │
+│  ┃            acme/lantern#212 · closed by this PR┃                          │
+│  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ r each query          │
+│                                                                              │
+│   #215 chore(deps): bump actions/checkout from 5 to 6                     │
+│    dependabot · 20h ago                                                      │
+│   #210 Cron schedules: enqueue a job on a calendar rule, with its ow…       │
+│    ada · 2d ago                                                              │
+│   #205 docs: a page for operators                                        │
+│    margaret · 6d ago                                                         │
+│   #198 Batch enqueue in one transaction                                   │
+│    linus-b · 9d ago                                                          │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+───── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ──────
+Links: j k move · enter l open · o y link · esc L close

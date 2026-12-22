@@ -1,0 +1,35 @@
+Home › acme/lantern › History › 1548004                                                                        stub Diff
+docs: say when a lane blocks                                                                            grace-h · 3h ago
+┏ 4 Files ━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ 1548004 Diff ────────────────────────────────────────────────────────────────────┐
+┃                           +25 −2┃ │▾ CHANGELOG.md                                                               +4 −0│
+┃▾ src/scheduler/                 ┃ │@@ -1,5 +1,9 @@                                                                   │
+┃    lease.ts               +10 −2┃ │   1    1  # Changelog                                                            │
+┃▾ test/                          ┃ │   2    2                                                                         │
+┃    lease.test.ts          +11 −0┃ │        3 +## Unreleased                                                          │
+┃  CHANGELOG.md              +4 −0┃ │        4 +                                                                       │
+┃                                 ┃ │        5 +- Fixed: a worker that stops in the middle of a heartbeat gives its le»│
+┃                                 ┃ │        6 +                                                                       │
+┃                                 ┃ │   3    7  ## 2.7.1                                                               │
+┃                                 ┃ │   4    8                                                                         │
+┃                                 ┃ │   5    9  - Fixed: `lantern ls` keeps its columns aligned.                       │
+┃                                 ┃ │▾ src/scheduler/lease.ts                                                    +10 −2│
+┃                                 ┃ │@@ -12,17 +12,24 @@ export class Lease {                                          │
+┃                                 ┃ │  12   12    readonly #held = new Map<JobId, number>();                           │
+┃                                 ┃ │  13   13                                                                         │
+┃                                 ┃ │  14      -  drop(id: JobId): void {                                              │
+┃                                 ┃ │  15      -    this.#held.delete(id);                                             │
+┃                                 ┃ │       14 +  /** Gives a lease back, unless another worker already has it. */     │
+┃                                 ┃ │       15 +  drop(id: JobId, now = Date.now()): boolean {                         │
+┃                                 ┃ │       16 +    const until = this.#held.get(id);                                  │
+┃                                 ┃ │       17 +    if (until === undefined) return false;                             │
+┃                                 ┃ │       18 +    this.#held.delete(id);                                             │
+┃                                 ┃ │       19 +    // An expired lease may already be someone else's: the row is thei»│
+┃                                 ┃ │       20 +    if (until <= now) return false;                                    │
+┃                                 ┃ │       21 +    return this.#db.query("UPDATE job SET state = 'ready', worker = NU»│
+┃                                 ┃ │  16   22    }                                                                    │
+┃                                 ┃ │  17   23                                                                         │
+┃                                 ┃ │  18   24    held(): JobId[] {                                                    │
+┃                                 ┃ │  19   25      return [...this.#held].sort(([, a], [, b]) => a - b).map(([id]) =>»│
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └──────────────────────────────── ↓ 22 more lines ─────────────────────────────────┘
+───────────────────────── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ──────────────────────────
+j k scroll · space fold · n N box · ] [ file · } { hunk · s split · o y link · R reload · / search · ? help · q back

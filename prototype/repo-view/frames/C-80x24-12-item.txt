@@ -1,0 +1,24 @@
+Home › acme/lantern › PRs › acme/lantern#218                      fetched 8s ago
+  open  acme/lantern#218                              grace-h · updated 2h ago
+ Show a dead job's last error in `lantern ls --wide`
+  review needed ·  1/1 checks running ·  review pending · 1 Link
+
+ ┏ 1 Overview ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+ ┃What                                                                        ┃
+ ┃                                                                            ┃
+ ┃A worker that stops while a heartbeat is in flight keeps its lease until it ┃
+ ┃expires. Every job of that lane waits up to 30 seconds for nobody.          ┃
+ ┃                                                                            ┃
+ ┃How                                                                         ┃
+ ┃                                                                            ┃
+ ┃• Lease.drop writes the row back to ready and says whether it did.          ┃
+ ┃• Lease.stop drops what the worker still holds, before it waits for the     ┃
+ ┃  drain.                                                                    ┃
+ ┃                                                                            ┃
+ ┃  for (const id of this.held()) this.drop(id);                              ┃
+ ┃                                                                            ┃
+ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 7 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ ─ 2 History · 4 ──────────────────────────────────────────────────────────────
+ ─ 3 Diff ─────────────────────────────────────────────────────────────────────
+───── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ──────
+1/2/3/4 tabs · j k scroll · o y link · R reload · / search · ? help · q back

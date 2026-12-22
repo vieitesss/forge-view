@@ -1,0 +1,24 @@
+Home › acme/lantern                              main @ d13402c · fetched 5s ago
+─ gr README.md ─────────────────────────────────────────────────────────────────
+┏ gf Files ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃▸ .github/                                                                    ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 12 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+┌ gh History · 42 ─────────────────────────────────────────────────────────────┐
+│   fix(scheduler): give a lease back when its worker stops mid-heart… 23m ago│
+│   feat(cli): list a dead job's last error in `lantern ls`             1h ago│
+│   docs: say when a lane blocks                                        3h ago│
+│   perf(storage): lease with one statement instead of a transaction (… 7h ago│
+└────────────────────────────── ↓ 38 more lines ───────────────────────────────┘
+┌ 1 PRs · open · 7 ────────────────────────────────────────────────────────────┐
+│   #219 feat(scheduler): wake a sleeping worker through a file watcher    │
+│   #218 Show a dead job's last error in `lantern ls --wide`               │
+│   #216 refactor(storage): one prepared statement for each query          │
+└─────────────────────────────── ↓ 4 more lines ───────────────────────────────┘
+┌ 2 Issues · open · 7 ─────────────────────────────────────────────────────────┐
+│   #217 A lane with a dead job never says it is blocked                      │
+│   #212 `lantern ls` hides why a job died                                    │
+│   #207 A stopped worker keeps its lease for 30 seconds                      │
+│   #203 Purge by queue name                                                  │
+└─────────────────────────────── ↓ 3 more lines ───────────────────────────────┘
+───── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ──────
+tab next box · o y link · R reload · / search · ? help · q back

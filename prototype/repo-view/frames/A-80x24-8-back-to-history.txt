@@ -1,0 +1,24 @@
+Home › acme/lantern                              main @ d13402c · fetched 6s ago
+ 1 README    2 Files    3 History    4 PRs · open · 7    5 Issues · open · 7
+┏ 42 commits on main ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃   fix(scheduler): give a lease back when its worker stops mid-heartbeat (#2…┃
+┃  │ d13402c  ada · 23m ago                                                    ┃
+┃  │                                                                           ┃
+┃   feat(cli): list a dead job's last error in `lantern ls`                   ┃
+┃  │ 595c750  ada · 1h ago                                                     ┃
+┃  │                                                                           ┃
+┃   docs: say when a lane blocks                                              ┃
+┃    1548004  grace-h · 3h ago                                                 ┃
+┃  │                                                                           ┃
+┃   perf(storage): lease with one statement instead of a transaction (#209)   ┃
+┃  │ f2a8dd1  linus-b · 7h ago                                                 ┃
+┃  │                                                                           ┃
+┃   test: cover two workers racing for one lane                               ┃
+┃  │ b82e323  linus-b · 13h ago                                                ┃
+┃  │                                                                           ┃
+┃   refactor(scheduler): move the wake timer into wake.ts                     ┃
+┃  │ 6dc126c  ada · 21h ago                                                    ┃
+┃  │                                                                           ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 108 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+───── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ──────
+1-5 tabs · j k move · o y link · R reload · / search · ? help · q back

@@ -1,0 +1,45 @@
+Home › acme/lantern                                                                                                                        main @ d13402c · fetched 7s ago
+ 1 README    2 Files    3 History    4 PRs · open · 7    5 Issues · open · 7
+┌ Open PRs ────────────────────────────────────────────────────────────────────────────────┐ ┌ Preview ──────────────────────────────────────────────────────────────────┐
+│   #219 feat(scheduler): wake a sleeping worker through a file watcher                │ │ ┏  Links of acme/lantern#218  ━━━━━━━━━━━ 1 Link ┓                       │
+│    ada · 12m ago                                                                         │ │S ┃Closing Links                                   ┃                       │
+│   #218 Show a dead job's last error in `lantern ls --wide`                           │ │g ┃           `lantern ls` hides why a job died   ┃                       │
+│    grace-h · 2h ago                                                                      │ │ ┃            acme/lantern#212 · closed by this PR┃ ding   1 Link         │
+│   #216 refactor(storage): one prepared statement for each query                      │ │  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                       │
+│    linus-b · 5h ago                                                                      │ │W                                                                          │
+│   #215 chore(deps): bump actions/checkout from 5 to 6                                 │ │                                                                           │
+│    dependabot · 20h ago                                                                  │ │A worker that stops while a heartbeat is in flight keeps its lease until it│
+│   #210 Cron schedules: enqueue a job on a calendar rule, with its own time zone …       │ │expires. Every job of that lane waits up to 30 seconds for nobody.         │
+│    ada · 2d ago                                                                          │ │                                                                           │
+│   #205 docs: a page for operators                                                    │ │How                                                                        │
+│    margaret · 6d ago                                                                     │ │                                                                           │
+│   #198 Batch enqueue in one transaction                                               │ │• Lease.drop writes the row back to ready and says whether it did.         │
+│    linus-b · 9d ago                                                                      │ │• Lease.stop drops what the worker still holds, before it waits for the    │
+│                                                                                          │ │  drain.                                                                   │
+│                                                                                          │ │                                                                           │
+│                                                                                          │ │  for (const id of this.held()) this.drop(id);                             │
+│                                                                                          │ │                                                                           │
+│                                                                                          │ │Case                        │ Before │ After                               │
+│                                                                                          │ │────────────────────────────┼────────┼──────                               │
+│                                                                                          │ │SIGTERM with an idle worker │ 30 s   │ 0 s                                 │
+│                                                                                          │ │SIGTERM during a heartbeat  │ 30 s   │ 0 s                                 │
+│                                                                                          │ │kill -9                     │ 30 s   │ 30 s                                │
+│                                                                                          │ │                                                                           │
+│                                                                                          │ │Closes #207.                                                               │
+│                                                                                          │ │                                                                           │
+│                                                                                          │ │                                                                           │
+│                                                                                          │ │                                                                           │
+│                                                                                          │ │                                                                           │
+│                                                                                          │ │                                                                           │
+│                                                                                          │ │                                                                           │
+│                                                                                          │ │                                                                           │
+│                                                                                          │ │                                                                           │
+│                                                                                          │ │                                                                           │
+│                                                                                          │ │                                                                           │
+│                                                                                          │ │                                                                           │
+│                                                                                          │ │                                                                           │
+│                                                                                          │ │                                                                           │
+│                                                                                          │ │                                                                           │
+└──────────────────────────────────────────────────────────────────────────────────────────┘ └───────────────────────────────────────────────────────────────────────────┘
+────────────────────────────────────────────────── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ───────────────────────────────────────────────────
+Links: j k move · enter l open · o y link · esc L close

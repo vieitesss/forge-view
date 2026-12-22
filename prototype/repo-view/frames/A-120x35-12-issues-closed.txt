@@ -1,0 +1,35 @@
+Home › acme/lantern                                                                      main @ d13402c · fetched 8s ago
+ 1 README    2 Files    3 History    4 PRs · open · 7    5 Issues · closed · 2
+┏ Closed Issues ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ Preview ───────────────────────────────────────────┐
+┃   #206 The bench job fails on every push                     ┃ │ closed  acme/lantern#206                          │
+┃    linus-b · 4d ago                                           ┃ │The bench job fails on every push                   │
+┃   #199 Snooze without spending an attempt                    ┃ │linus-b · updated 4d ago                            │
+┃    ada · 9d ago                                               ┃ │                                                    │
+┃                                                               ┃ │What happens                                        │
+┃Merged or closed in the last 30 days.                          ┃ │                                                    │
+┃                                                               ┃ │lantern ls prints a dead job with no reason, so I   │
+┃                                                               ┃ │open the file with sqlite3 to read last_error.      │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │What I expected                                     │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │The last error on the job's row, cut to the         │
+┃                                                               ┃ │terminal's width.                                   │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │  $ lantern ls                                      │
+┃                                                               ┃ │  01JF3KB7  dead  account:77  8/8  2h ago           │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────┘
+───────────────────────── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ──────────────────────────
+j/k move · enter open · L Links · 1-5 tabs · c open/closed · o y link · R reload · / search · ? help · q back

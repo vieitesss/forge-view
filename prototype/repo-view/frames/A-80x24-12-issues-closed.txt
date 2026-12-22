@@ -1,0 +1,24 @@
+Home › acme/lantern                              main @ d13402c · fetched 8s ago
+ 1 README    2 Files    3 History    4 PRs · open · 7    5 Issues · closed · 2
+┏ Closed Issues ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃   #206 The bench job fails on every push                                    ┃
+┃    linus-b · 4d ago                                                          ┃
+┃   #199 Snooze without spending an attempt                                   ┃
+┃    ada · 9d ago                                                              ┃
+┃                                                                              ┃
+┃Merged or closed in the last 30 days.                                         ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+───── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ──────
+j/k move · enter open · o y link · R reload · / search · ? help · q back

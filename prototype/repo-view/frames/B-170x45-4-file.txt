@@ -1,0 +1,45 @@
+Home › acme/lantern                                                                                                                        main @ d13402c · fetched 4s ago
+ 0 Code    1/2 Items · 7 PRs · 7 Issues
+┌ gf Files ────────────────────┐ ┏ gr README · src/queue.ts ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ gh History · 42 ───────────────────────────┐
+│▸ .github/                    │ ┃  1  import { Database } from "bun:sqlite";                                             ┃ │   fix(scheduler): give a lease back when …│
+│▸ bench/                      │ ┃  2                                                                                     ┃ │  │ d13402c  ada · 23m ago                  │
+│▸ docs/                       │ ┃  3  import { backoff, type BackoffOptions } from "./backoff.ts";                       ┃ │  │                                         │
+│▸ examples/                   │ ┃  4  import { Fatal, Snooze } from "./errors.ts";                                       ┃ │   feat(cli): list a dead job's last error…│
+│▾ src/                        │ ┃  5  import { createScheduler, type Scheduler } from "./scheduler/scheduler.ts";        ┃ │  │ 595c750  ada · 1h ago                   │
+│  ▸ cli/                      │ ┃  6  import { migrate } from "./storage/migrate.ts";                                    ┃ │  │                                         │
+│  ▸ scheduler/                │ ┃  7  import type { Handler, Job, JobId, JobState, QueueEvents } from "./types.ts";      ┃ │   docs: say when a lane blocks            │
+│  ▸ storage/                  │ ┃  8                                                                                     ┃ │  │ 1548004  grace-h · 3h ago               │
+│  ▸ telemetry/exporters/otlp/ │ ┃  9  /** What `createQueue` takes. Every option has a default. */                       ┃ │  │                                         │
+│    backoff.ts                │ ┃ 10  export interface QueueOptions {                                                    ┃ │   perf(storage): lease with one statement…│
+│    errors.ts                 │ ┃ 11    /** The SQLite file, or `:memory:`. */                                           ┃ │  │ f2a8dd1  linus-b · 7h ago               │
+│    index.ts                  │ ┃ 12    path?: string;                                                                   ┃ │  │                                         │
+│    queue.ts                  │ ┃ 13    /** The most handlers that run at once. */                                       ┃ │   test: cover two workers racing for one …│
+│    types.ts                  │ ┃ 14    concurrency?: number;                                                            ┃ │  │ b82e323  linus-b · 13h ago              │
+│▸ test/                       │ ┃ 15    /** How long a worker owns a job without a heartbeat. */                         ┃ │  │                                         │
+│  .gitignore                  │ ┃ 16    leaseMs?: number;                                                                ┃ │   refactor(scheduler): move the wake time…│
+│  CHANGELOG.md                │ ┃ 17    backoff?: BackoffOptions;                                                        ┃ │  │ 6dc126c  ada · 21h ago                  │
+│  LICENSE                     │ ┃ 18  }                                                                                  ┃ │  │                                         │
+│  README.md                   │ ┃ 19                                                                                     ┃ │   chore(deps): bump typescript from 5.9.2…│
+│  bun.lock                    │ ┃ 20  export interface Queue {                                                           ┃ │  │ eee9066  dependabot · 1d ago            │
+│  package.json                │ ┃ 21    handle<T>(name: string, handler: Handler<T>): void;                              ┃ │  │                                         │
+│  tsconfig.json               │ ┃ 22    enqueue<T>(name: string, payload: T, options?: EnqueueOptions): Promise<JobId>;  ┃ │   fix(cli): keep the table aligned with a…│
+│                              │ ┃ 23    on<K extends keyof QueueEvents>(event: K, listener: (value: QueueEvents[K]) =>   ┃ │  │ 7b2f9ae  grace-h · 1d ago               │
+│                              │ ┃   ↳ void): () => void;                                                                 ┃ │  │                                         │
+│                              │ ┃ 24    start(): Promise<void>;                                                          ┃ │   feat: snooze a job without spending an …│
+│                              │ ┃ 25    stop(): Promise<void>;                                                           ┃ │  │ 435ed7c  ada · 2d ago                   │
+│                              │ ┃ 26    depth(): number;                                                                 ┃ │  │                                         │
+│                              │ ┃ 27  }                                                                                  ┃ │   feat(telemetry): export spans over OTLP…│
+│                              │ ┃ 28                                                                                     ┃ │  │ 9ea785e  margaret · 2d ago              │
+│                              │ ┃ 29  export interface EnqueueOptions {                                                  ┃ │  │                                         │
+│                              │ ┃ 30    lane?: string;                                                                   ┃ │   fix(storage): sweep done jobs in chunks…│
+│                              │ ┃ 31    delay?: number | string;                                                         ┃ │  │ 379bf27  linus-b · 3d ago               │
+│                              │ ┃ 32    attempts?: number;                                                               ┃ │  │                                         │
+│                              │ ┃ 33  }                                                                                  ┃ │   docs(adr): record why Lantern leases an…│
+│                              │ ┃ 34                                                                                     ┃ │  │ d58ecf1  ada · 4d ago                   │
+│                              │ ┃ 35  const INSERT = `                                                                   ┃ │  │                                         │
+│                              │ ┃ 36    INSERT INTO job (id, name, lane, payload, state, attempts, run_at)               ┃ │   test(lanes): name each case after the r…│
+│                              │ ┃ 37    VALUES ($id, $name, $lane, $payload, $state, $attempts, $runAt)                  ┃ │  │ 7cf8234  grace-h · 5d ago               │
+│                              │ ┃ 38  `;                                                                                 ┃ │  │                                         │
+└──────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 79 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └───────────── ↓ 87 more lines ──────────────┘
+────────────────────────────────────────────────── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ───────────────────────────────────────────────────
+esc tree · tab next pane · 1/2 PRs/Issues · j k scroll · d u page · gg G ends · w wrap · F H hide · o y link · R reload · / search · ? help · q back

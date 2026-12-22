@@ -1,0 +1,45 @@
+Home › acme/lantern                                                                                                                        main @ d13402c · fetched 4s ago
+ 1 README    2 Files    3 History    4 PRs · open · 7    5 Issues · open · 7
+┏ Files ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ src/queue.ts ───────────────────────────────────────────────────────────────────────────────────────────────────────┐
+┃▸ .github/                                      ┃ │  1  import { Database } from "bun:sqlite";                                                                          │
+┃▸ bench/                                        ┃ │  2                                                                                                                  │
+┃▸ docs/                                         ┃ │  3  import { backoff, type BackoffOptions } from "./backoff.ts";                                                    │
+┃▸ examples/                                     ┃ │  4  import { Fatal, Snooze } from "./errors.ts";                                                                    │
+┃▾ src/                                          ┃ │  5  import { createScheduler, type Scheduler } from "./scheduler/scheduler.ts";                                     │
+┃  ▸ cli/                                        ┃ │  6  import { migrate } from "./storage/migrate.ts";                                                                 │
+┃  ▸ scheduler/                                  ┃ │  7  import type { Handler, Job, JobId, JobState, QueueEvents } from "./types.ts";                                   │
+┃  ▸ storage/                                    ┃ │  8                                                                                                                  │
+┃  ▸ telemetry/exporters/otlp/                   ┃ │  9  /** What `createQueue` takes. Every option has a default. */                                                    │
+┃    backoff.ts                                  ┃ │ 10  export interface QueueOptions {                                                                                 │
+┃    errors.ts                                   ┃ │ 11    /** The SQLite file, or `:memory:`. */                                                                        │
+┃    index.ts                                    ┃ │ 12    path?: string;                                                                                                │
+┃    queue.ts                                    ┃ │ 13    /** The most handlers that run at once. */                                                                    │
+┃    types.ts                                    ┃ │ 14    concurrency?: number;                                                                                         │
+┃▸ test/                                         ┃ │ 15    /** How long a worker owns a job without a heartbeat. */                                                      │
+┃  .gitignore                                    ┃ │ 16    leaseMs?: number;                                                                                             │
+┃  CHANGELOG.md                                  ┃ │ 17    backoff?: BackoffOptions;                                                                                     │
+┃  LICENSE                                       ┃ │ 18  }                                                                                                               │
+┃  README.md                                     ┃ │ 19                                                                                                                  │
+┃  bun.lock                                      ┃ │ 20  export interface Queue {                                                                                        │
+┃  package.json                                  ┃ │ 21    handle<T>(name: string, handler: Handler<T>): void;                                                           │
+┃  tsconfig.json                                 ┃ │ 22    enqueue<T>(name: string, payload: T, options?: EnqueueOptions): Promise<JobId>;                               │
+┃                                                ┃ │ 23    on<K extends keyof QueueEvents>(event: K, listener: (value: QueueEvents[K]) => void): () => void;             │
+┃                                                ┃ │ 24    start(): Promise<void>;                                                                                       │
+┃                                                ┃ │ 25    stop(): Promise<void>;                                                                                        │
+┃                                                ┃ │ 26    depth(): number;                                                                                              │
+┃                                                ┃ │ 27  }                                                                                                               │
+┃                                                ┃ │ 28                                                                                                                  │
+┃                                                ┃ │ 29  export interface EnqueueOptions {                                                                               │
+┃                                                ┃ │ 30    lane?: string;                                                                                                │
+┃                                                ┃ │ 31    delay?: number | string;                                                                                      │
+┃                                                ┃ │ 32    attempts?: number;                                                                                            │
+┃                                                ┃ │ 33  }                                                                                                               │
+┃                                                ┃ │ 34                                                                                                                  │
+┃                                                ┃ │ 35  const INSERT = `                                                                                                │
+┃                                                ┃ │ 36    INSERT INTO job (id, name, lane, payload, state, attempts, run_at)                                            │
+┃                                                ┃ │ 37    VALUES ($id, $name, $lane, $payload, $state, $attempts, $runAt)                                               │
+┃                                                ┃ │ 38  `;                                                                                                              │
+┃                                                ┃ │ 39                                                                                                                  │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────── ↓ 69 more lines ──────────────────────────────────────────────────┘
+────────────────────────────────────────────────── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ───────────────────────────────────────────────────
+1-5 tabs · j k move · enter open · space fold · h l fold/unfold · o y link · R reload · / search · ? help · q back
