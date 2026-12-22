@@ -8,7 +8,7 @@ import { fullIssue, fullPR } from "../fixtures.ts";
 import { openStore } from "../store/index.ts";
 import { bordersOf } from "./borders-testing.ts";
 import { commit, HEAD, proseWork } from "./history-testing.ts";
-import { bandOf, changed, context, detail, FILES, FIRST_ENTRY, holdsKeys, longBody, manyFiles, notes, panesOf, show, withFiles, withHistory, type Page } from "./item-view-testing.ts";
+import { bandOf, changed, context, detail, FILES, FIRST_ENTRY, holdsKeys, link, longBody, manyFiles, notes, panesOf, show, withFiles, withHistory, type Page } from "./item-view-testing.ts";
 import { ITEM_HISTORY_SETTING } from "./item-view.ts";
 import { LIGHT, usePalette } from "./palette.ts";
 
@@ -496,6 +496,50 @@ test("the hidden History is remembered across pages, and 2 shows it again focuse
   expect(next.store.setting(ITEM_HISTORY_SETTING)).toBe("shown");
   next.app.press("?");
   expect(next.text()).toContain("Keys on the History");
+});
+
+/** A wide PR whose Links open Issue #12 over it, with the keys on `pane` and #12 open on top. */
+const underAnotherItem = (pane: "2" | "1"): Page => {
+  const page = show({ columns: 160, rows: 30 });
+  page.store.track("acme/busy");
+  const under = withHistory({ files: FILES });
+  page.store.putItem("acme/busy", 7, { ...under, item: fullPR("acme/busy", 7, { links: [link(12, "closing")] }) });
+  page.store.putItem("acme/busy", 12, detail(fullIssue("acme/busy", 12)));
+  page.text();
+  page.app.press(pane);
+  page.app.press("L");
+  page.app.press("enter");
+  expect(page.screen()[0]).toContain("#12");
+  return page;
+};
+
+test("the Item under another shows the History choice made on the one above it when it comes back", () => {
+  const page = underAnotherItem("1");
+  page.app.press("H");
+  page.app.press("q");
+  const hidden = page.text();
+  expect(hidden).not.toContain("#12");
+  expect(hidden).toContain("─ 2 History");
+  expect(hidden).not.toContain("┌ 2 History");
+  expect(hidden).not.toContain("All changes");
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
+
+  // The first `H` shows the pane the page above hid.
+  page.app.press("H");
+  expect(page.text()).toContain("┌ 2 History");
+  expect(page.store.setting(ITEM_HISTORY_SETTING)).toBe("shown");
+});
+
+test("coming back to a History the page above hid leaves the keys on the right pane", () => {
+  const page = underAnotherItem("2");
+  page.app.press("H");
+  page.app.press("q");
+  expect(page.text()).not.toContain("┏ 2 History");
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
+
+  // The first key back leaves from the right pane, not from the hidden one.
+  page.app.press("shift+tab");
+  expect(holdsKeys(page, "4 Files")).toBe(true);
 });
 
 test("H does nothing below 150 columns, where the History is a tab", () => {
