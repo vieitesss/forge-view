@@ -23,10 +23,10 @@ import { allFolders, cornerOf, drawCommitRow, drawNode, filePane, historyPane, l
 /** The second key of a `g` chord, the same in every layout: README, files, history, PRs, Issues. */
 type Place = "r" | "f" | "h" | "p" | "i";
 const PLACES = "rfhpi";
-const README = "README.md";
-const plainKey = (input: Key): boolean => !input.ctrl && !input.alt;
+export const README = "README.md";
+export const plainKey = (input: Key): boolean => !input.ctrl && !input.alt;
 const press = (character: string): Key => ({ name: "char", text: character, base: character, event: "press", ctrl: false, alt: false, shift: false, alone: true });
-const rest = (rect: Rect, rows = 1): Rect => ({ ...rect, y: rect.y + rows, rows: Math.max(0, rect.rows - rows) });
+export const rest = (rect: Rect, rows = 1): Rect => ({ ...rect, y: rect.y + rows, rows: Math.max(0, rect.rows - rows) });
 
 /** What one layout says of itself, beyond the keys all three share. */
 interface Shell {
@@ -37,6 +37,9 @@ interface Shell {
   /** The pane with the keys. */
   pane(): Pane;
   go(place: Place): boolean | Intent;
+  /** What another letter after `g` does, for a layout that takes more than the five places. */
+  second?(letter: string): boolean;
+  wantsMouse?(): boolean;
   /** The layout's own keys, before the pane's. */
   own(input: Key, frame: Frame): boolean | Intent;
   hints(): string;
@@ -44,7 +47,7 @@ interface Shell {
 }
 
 /** A Screen over a layout: the `g` chords, `R`, `x`, the corner and the `?` box. */
-function shell(deps: RepoDeps, spec: Shell): Screen {
+export function shell(deps: RepoDeps, spec: Shell): Screen {
   const chord = gChord();
   let confirming = false;
   let reloading = false;
@@ -69,6 +72,7 @@ function shell(deps: RepoDeps, spec: Shell): Screen {
       if (listed?.footer?.()) return listed.key(input, frame) as boolean | Intent;
       const fed = chord.feed(input);
       if (fed === "second" && plain && PLACES.includes(input.text)) return spec.go(input.text as Place);
+      if (fed === "second" && plain && spec.second?.(input.text)) return true;
       const own = spec.own(input, frame);
       if (own !== false) return own;
       if (plain && input.text === "/") {
@@ -95,6 +99,7 @@ function shell(deps: RepoDeps, spec: Shell): Screen {
       return false;
     },
     hints: spec.hints,
+    wantsMouse: () => spec.wantsMouse?.() ?? false,
     footer: () => (confirming ? untrackPrompt(deps.store, REPO) : (items()?.footer?.() ?? null)),
     encode: () => ({ stack: { s: "prototype" }, panes: [] }),
     helpTitle: () => "Keys in this layout",
@@ -107,7 +112,7 @@ function shell(deps: RepoDeps, spec: Shell): Screen {
 }
 
 /** Today's view, as the app draws it, opened on one of its two tabs. */
-function itemsScreen(deps: RepoDeps, kind: Item["kind"]): Screen {
+export function itemsScreen(deps: RepoDeps, kind: Item["kind"]): Screen {
   const screen = repoScreen(deps);
   if (kind === "issue") void screen.key(press("2"), undefined as unknown as Frame);
   return screen;
@@ -115,6 +120,10 @@ function itemsScreen(deps: RepoDeps, kind: Item["kind"]): Screen {
 const listOf = (screen: Screen): "open" | "closed" => (screen.encode().stack["list"] === "closed" ? "closed" : "open");
 const countOf = (kind: Item["kind"], list: "open" | "closed"): number =>
   (kind === "pr" ? (list === "open" ? ITEMS.openPRs : ITEMS.closedPRsLast30Days) : list === "open" ? ITEMS.openIssues : ITEMS.closedLast30Days).length;
+
+/** An Items tab's label, as today's view words its own. */
+export const itemsLabel = (kind: Item["kind"], screen: Screen): string =>
+  `${kind === "pr" ? "PRs" : "Issues"} · ${listOf(screen)} · ${countOf(kind, listOf(screen))}`;
 
 /** The tree and the file it opens, as one full screen: side by side from 100 columns, as a list and its
  * Preview are, and one at a time under that. Tab 2 of layout A, and what layout C's Files box opens. */
@@ -190,8 +199,7 @@ export function layoutA(deps: RepoDeps): Screen {
       else pane().draw(frame, rest(body), true, tab === "readme" ? README : `${COMMITS.length} commits on main`);
       const strip: Rect = { ...body, rows: 1 };
       text(frame, strip.x, strip.y, " ".repeat(strip.columns), 0, strip);
-      const label = (name: string, kind: Item["kind"], screen: Screen): string => `${name} · ${listOf(screen)} · ${countOf(kind, listOf(screen))}`;
-      drawTabRow(frame, strip, ["README", "Files", "History", label("PRs", "pr", prs), label("Issues", "issue", issues)], FLAT.indexOf(tab));
+      drawTabRow(frame, strip, ["README", "Files", "History", itemsLabel("pr", prs), itemsLabel("issue", issues)], FLAT.indexOf(tab));
     },
     own(input) {
       const to = plainKey(input) && /^[1-5]$/.test(input.text) ? FLAT[Number(input.text) - 1] : undefined;

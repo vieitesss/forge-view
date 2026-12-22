@@ -21,7 +21,7 @@ import { movedTo, pageOf } from "../../src/tui/page.ts";
 import { palette } from "../../src/tui/palette.ts";
 import { everywhere, type Intent, type Screen, type ScreenDeps } from "../../src/tui/screen.ts";
 import { keepWrap, wrapOf } from "../../src/tui/wrap.ts";
-import { BRANCH, COMMITS, contentsOf, DIFF, HEAD, PATHS, REPO, URL } from "./data.ts";
+import { BRANCH, COMMITS, contentsOf, detailOf, HEAD, PATHS, REPO, URL } from "./data.ts";
 
 /** A part of a layout: it draws in the rect the layout gives it, and answers keys while it has them. */
 export interface Pane {
@@ -193,8 +193,9 @@ export interface TreePane extends Pane {
   reveal(path: string): void;
 }
 
-/** The branch's file tree. `open` is what `enter` and `l` do on a file. */
-export function treePane(deps: ScreenDeps, open: (path: string) => boolean | Intent): TreePane {
+/** The branch's file tree. `open` is what `enter` and `l` do on a file. With `opened`, the faint band is
+ * on the file another pane shows, or the closed folder over it, and not on the keys' last row. */
+export function treePane(deps: ScreenDeps, open: (path: string) => boolean | Intent, opened?: () => string | null): TreePane {
   const closed = allFolders();
   let cursor = 0;
   let top = 0;
@@ -213,9 +214,12 @@ export function treePane(deps: ScreenDeps, open: (path: string) => boolean | Int
       const rows = treeRows(closed);
       page = pageOf(inner.rows);
       top = clampListTop({ top, rows: inner.rows, total: rows.length }, cursor, 1);
+      const shown = opened?.() ?? null;
+      const marked = opened === undefined ? cursor : rows.findIndex((row) => row.path === shown || (row.folder && closed.has(row.path) && shown?.startsWith(`${row.path}/`)));
       rows.slice(top, top + inner.rows).forEach((row, index) => {
-        const here = top + index === cursor;
-        drawNode(frame, inner, inner.y + index, row, closed.has(row.path), here ? (focused ? palette().focusBg : palette().markBg) : null, here && focused);
+        const here = focused && top + index === cursor;
+        const band = here ? palette().focusBg : top + index === marked && (opened !== undefined || !focused) ? palette().markBg : null;
+        drawNode(frame, inner, inner.y + index, row, closed.has(row.path), band, here);
       });
       drawPaneMarks(frame, rect, { title: said(title), above: top, below: Math.max(0, rows.length - top - inner.rows) });
     },
@@ -260,10 +264,12 @@ const SOURCE = { commits: [...COMMITS], comments: [], reviews: [], reviewThreads
 export interface HistoryPane extends Pane {
   /** Puts the keys on the nth commit. */
   focusOn(index: number): void;
+  /** Bands the commit another pane shows, or none: the same faint band the Item page gives it. */
+  mark(commit: Commit | null): void;
 }
 
 /** The default branch's commits, drawn by the Item page's own History. */
-export function historyPane(deps: ScreenDeps): HistoryPane {
+export function historyPane(deps: ScreenDeps, open?: (commit: Commit) => boolean | Intent): HistoryPane {
   const tab: HistoryTab = refreshHistory({ ...createHistoryTab(), activeKey: ALL_CHANGES_KEY }, SOURCE, false);
   const lay = markdownLines();
   return {
@@ -273,6 +279,7 @@ export function historyPane(deps: ScreenDeps): HistoryPane {
       tab.cursor = index;
       tab.cursorKey = `commit:${COMMITS[index]!.oid}`;
     },
+    mark: (commit) => void (tab.activeKey = commit === null ? ALL_CHANGES_KEY : `commit:${commit.oid}`),
     draw(frame, rect, focused, title) {
       const inner = boxed(frame, rect, focused, title);
       drawPaneMarks(frame, rect, { title: said(title), ...drawHistory(tab, frame, inner, focused, deps.clock(), lay) });
@@ -280,7 +287,7 @@ export function historyPane(deps: ScreenDeps): HistoryPane {
     key(input, frame) {
       const answer = keyHistory(tab, input, SOURCE);
       if (typeof answer === "boolean") return answer;
-      if (answer.kind === "scope" && answer.scope.kind === "commit") return { kind: "push", screen: commitScreen(deps, answer.scope.commit) };
+      if (answer.kind === "scope" && answer.scope.kind === "commit") return open ? open(answer.scope.commit) : { kind: "push", screen: commitScreen(deps, answer.scope.commit) };
       return answer.kind === "open" || answer.kind === "copied" ? linkKeys(input, frame, answer.url, deps) : true;
     },
   };
@@ -288,9 +295,9 @@ export function historyPane(deps: ScreenDeps): HistoryPane {
 
 // ---- A commit's Diff, a stub ----
 
-/** One commit's Diff as a Screen of its own: the app's real Diff, over the same few fake files. */
+/** One commit's Diff as a Screen of its own: the app's real Diff, over fake files. */
 function commitScreen(deps: ScreenDeps, commit: Commit): Screen {
-  const view = createDiffView({ kind: "commit", commit }, DIFF, { repo: REPO, commit: commit.oid });
+  const view = createDiffView({ kind: "commit", commit }, detailOf(commit).files, { repo: REPO, commit: commit.oid });
   let halfG = false;
   return {
     breadcrumb: () => [commit.abbreviatedOid],

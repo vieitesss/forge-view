@@ -278,12 +278,100 @@ const LOG_PATCH = `@@ -1,5 +1,9 @@
  
  - Fixed: \`lantern ls\` keeps its columns aligned.`;
 
-/** What a commit's stub Diff shows: the same few files, whichever commit it is. */
-export const DIFF: readonly ChangedFile[] = [
-  { path: "CHANGELOG.md", additions: 4, deletions: 0, patch: LOG_PATCH },
-  { path: "src/scheduler/lease.ts", additions: 10, deletions: 2, patch: LEASE_PATCH },
-  { path: "test/lease.test.ts", additions: 11, deletions: 0, patch: TEST_PATCH },
+/** A changed file, its totals counted off its own patch. */
+const file = (path: string, patch: string): ChangedFile => {
+  const count = (sign: string): number => patch.split("\n").filter((line) => line.startsWith(sign)).length;
+  return { path, additions: count("+"), deletions: count("-"), patch };
+};
+const DIFF: readonly ChangedFile[] = [file("CHANGELOG.md", LOG_PATCH), file("src/scheduler/lease.ts", LEASE_PATCH), file("test/lease.test.ts", TEST_PATCH)];
+
+const LS_PATCH = `@@ -18,8 +18,13 @@ export function ls(db: Database, options: LsOptions): string[] {
+   const rows = db.query<Row, []>(SELECT).all();
+-  const widths = columnWidths(rows, ["id", "state", "lane"]);
++  const widths = columnWidths(rows, ["id", "state", "lane", "lastError"]);
+   return rows.map((row) => {
+     const cells = [row.id, row.state, row.lane, \`\${row.attempt}/\${row.attempts}\`, when(row)];
++    // Only a dead job has nowhere else to say why: a retried one says it in its next attempt.
++    if (row.state === "dead" && row.lastError !== null) {
++      cells.push(cut(row.lastError.split("\\n")[0]!, options.columns - sum(widths)));
++    }
+     return cells.map((cell, at) => cell.padEnd(widths[at] ?? 0)).join("  ");
+   });
+ }`;
+const SQL_PATCH = `@@ -0,0 +1,2 @@
++ALTER TABLE job ADD COLUMN last_error TEXT;
++UPDATE job SET last_error = 'unknown (before 2.8)' WHERE state = 'dead';`;
+const LANES_PATCH = `@@ -9,6 +9,14 @@
+ A lane is an ordered sequence inside a queue.
+ 
++## When a lane blocks
++
++A lane runs one job at a time, in order. So a job that is **leased**, or waiting for its next
++attempt, holds back every job behind it. A **dead** job does not: the lane moves on without it.
++
++Use \`lantern ls --lane <name>\` to see what holds a lane.
++
+ ## Naming a lane`;
+const ONE_PATCH = `@@ -4,22 +4,17 @@ import type { Job } from "../types.ts";
+-const NEXT = "SELECT id FROM job WHERE state = 'ready' AND run_at <= ? ORDER BY run_at LIMIT 1";
+-const TAKE = "UPDATE job SET state = 'leased', worker = ?, leased_until = ? WHERE id = ?";
++const TAKE = \`
++  UPDATE job SET state = 'leased', worker = $worker, leased_until = $until
++  WHERE id = (SELECT id FROM job WHERE state = 'ready' AND run_at <= $now ORDER BY run_at LIMIT 1)
++  RETURNING *\`;
+ 
+ export function lease(db: Database, worker: string, now: number, leaseMs: number): Job | null {
+-  return db.transaction(() => {
+-    const next = db.query<{ id: string }, [number]>(NEXT).get(now);
+-    if (next === null) return null;
+-    db.query(TAKE).run(worker, now + leaseMs, next.id);
+-    return jobOf(db, next.id);
+-  }).immediate();
++  return db.query<Job, LeaseParams>(TAKE).get({ worker, until: now + leaseMs, now });
+ }`;
+const BENCH_PATCH = `@@ -1,4 +1,4 @@
+-// 41k jobs/s on an M2, 2.6.0
++// 58k jobs/s on an M2, 2.7.0
+ import { createQueue } from "../src/queue.ts";
+ `;
+
+/** What each of the newest commits changed, and what its message says under its subject. */
+const WRITTEN_COMMITS: ReadonlyArray<{ body: string; files: readonly ChangedFile[] }> = [
+  {
+    body: `A worker that stopped while a heartbeat was in flight kept its lease until the lease expired, so every job of that lane waited up to 30 seconds for nobody.
+
+Lease.drop now writes the row back to ready, unless another worker already has it. Lease.stop drops everything the worker still holds before it waits for the drain.
+
+A kill -9 still leaves the lease to expire: there is nobody left to give it back.
+
+Closes #207.`,
+    files: DIFF,
+  },
+  { body: "A dead job's row said it had died and never why. The first line of its last error now closes the row, cut to the terminal's width.", files: [file("src/cli/ls.ts", LS_PATCH), file("src/storage/migrations/0003-heartbeat.sql", SQL_PATCH)] },
+  { body: "", files: [file("docs/lanes.md", LANES_PATCH)] },
+  { body: "Two statements inside BEGIN IMMEDIATE held the write lock for two round trips. One UPDATE ... RETURNING holds it for one.\n\nThroughput goes from 41k to 58k jobs a second on an M2.", files: [file("bench/throughput.ts", BENCH_PATCH), file("src/scheduler/lease.ts", ONE_PATCH)] },
 ];
+
+/** The files an older commit touched, picked and worded by its place, so no two show the same Diff. */
+function olderFiles(index: number, headline: string): ChangedFile[] {
+  const code = PATHS.filter((path) => /^(src|test|docs)\/.*\.(ts|md)$/.test(path));
+  return Array.from({ length: 1 + (index % 4) }, (_, n) => {
+    const path = code[(index * 7 + n * 5) % code.length]!;
+    const start = 10 + ((index * 13 + n * 9) % 80);
+    const added = 1 + ((index + n * 2) % 5);
+    const note = path.endsWith(".md") ? "" : "  // ";
+    const lines = Array.from({ length: added }, (_, i) => `+${note}${headline.replace(/`/g, "'")} (step ${i + 1} of ${added})`);
+    return file(path, `@@ -${start},3 +${start},${2 + added} @@\n   take(job: Job, now = Date.now()): boolean {\n-    return this.#take(job, now, ${index});\n${lines.join("\n")}\n   }`);
+  });
+}
+
+/** One commit as its Diff's header and pages show it: its whole message, its pull request, its files. */
+export function detailOf(commit: Commit): { body: string; pr: number | null; files: readonly ChangedFile[] } {
+  const index = COMMITS.indexOf(commit);
+  const written = WRITTEN_COMMITS[index];
+  const pr = /\(#(\d+)\)$/.exec(commit.headline)?.[1];
+  return { body: written?.body ?? "", pr: pr === undefined ? null : Number(pr), files: written?.files ?? olderFiles(index, commit.headline) };
+}
 
 // ---- The Items ----
 
