@@ -8,7 +8,7 @@ import { failed, gitText, type LocalResult } from "./git.ts";
 import { githubRemote, resolveCommit } from "./repo.ts";
 
 /** Whether a worktree has staged changes, unstaged changes or untracked files. */
-export interface DirtyState {
+interface DirtyState {
   staged: boolean;
   unstaged: boolean;
   untracked: boolean;
@@ -21,7 +21,8 @@ export interface WorktreeStatus {
   output: string;
 }
 
-/** Reads `git status --porcelain` once and separates staged, unstaged and untracked. */
+/** Reads `git status --porcelain` once and separates staged, unstaged and untracked;
+ * `.gitignore` decides what counts as untracked. */
 export async function readStatus(path: string): Promise<LocalResult<WorktreeStatus>> {
   const out = await gitText(path, ["status", "--porcelain", "--untracked-files=normal", "--no-renames"]);
   if (!out.ok) return out;
@@ -46,13 +47,6 @@ export async function readStatus(path: string): Promise<LocalResult<WorktreeStat
       output: out.value,
     },
   };
-}
-
-/** The worktree's dirty state; `.gitignore` decides what counts as untracked. */
-export async function dirtyState(path: string): Promise<LocalResult<DirtyState>> {
-  const read = await readStatus(path);
-  if (!read.ok) return read;
-  return { ok: true, value: read.value.state };
 }
 
 const COMMIT_FORMAT = "%H%x00%an%x00%cI%x00%s";

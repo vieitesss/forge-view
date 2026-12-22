@@ -227,9 +227,6 @@ const KEPT_FOR_TESTS: ReadonlyArray<{ path: string; name: string }> = [
   { path: "src/tui/diff-view.ts", name: "measuredBreaks" },
   { path: "src/tui/diff-view.ts", name: "measuredHeights" },
   { path: "src/tui/markdown.ts", name: "fencedLinesRead" },
-  // Tested functions the app stopped using, found when this rule came in (#98): the owner has yet to
-  // choose between deleting each one and its tests, and moving the tests to what the app calls.
-  { path: "src/local/changes.ts", name: "dirtyState" },
 ];
 
 /** What an export the app never uses is told. */
