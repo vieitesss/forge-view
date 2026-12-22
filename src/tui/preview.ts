@@ -27,8 +27,8 @@ export interface PreviewSubject {
   item: Item;
   /** The Item's state, as its header says it. */
   mark: Drawn;
-  /** The PR's flags in the words the Item's header says them in, count included when its detail was
-   * fetched last; empty for an Issue, which carries none. */
+  /** The PR's flags in the words the Item's header says them in, count included when the store
+   * gives its runs; empty for an Issue, which carries none. */
   flags: Drawn[];
   links: number;
 }

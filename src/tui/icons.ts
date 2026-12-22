@@ -80,8 +80,8 @@ export const flagSlots = (
 
 /**
  * A PR's flags in the words every screen says them in — the review, the checks, Copilot's Verdict —
- * in the order a row draws them. `runs` is the PR's checks when the flags come from its detail; null when
- * they come from its listing, which holds none.
+ * in the order a row draws them. `runs` is the PR's checks when they may be counted; null when only
+ * their state is said (`PullRequestFlags.runs`).
  */
 export const flagWords = (
   pr: Pick<ListedPR, "isDraft" | "reviewDecision" | "checks" | "copilot">,

@@ -11,6 +11,7 @@ import { dirname, join } from "node:path";
 
 import { systemClock, type Clock } from "../clock.ts";
 import { CACHE_SCHEMA_VERSION, type CheckRun, type CommitFiles, type Item, type ItemDetail, type ListedPR, type RepoItems } from "../github/index.ts";
+import { groupOfRuns } from "../marks.ts";
 import { BASE_ANCHOR, type NewNote, type Note, type NoteAnchor, type NoteAuthor, type NoteLocation, type NoteReply } from "../notes.ts";
 import { foldRepo, repoId, subjectRepo } from "../repo-id.ts";
 
@@ -23,9 +24,12 @@ export interface Cached<T> {
   fetchedAt: Date;
 }
 
-/** What a PR's flags are drawn from, as one cache row holds them. */
+/** What a PR's flags are drawn from: one cache row's fields, and the runs that may count its checks. */
 export interface PullRequestFlags extends Pick<ListedPR, "isDraft" | "reviewDecision" | "checks" | "copilot"> {
-  /** The detail's check runs, which count the checks; null when the listing speaks, and `checks` says their state. */
+  /**
+   * The detail's check runs, which count the checks. Under a newer listing they are here only when
+   * both rows say the checks pass; otherwise null, and `checks` says the state without a count.
+   */
   runs: readonly CheckRun[] | null;
 }
 
@@ -82,7 +86,8 @@ export interface Store {
   /**
    * A PR's flags and draft status, all from whichever of its cached detail and its open row in the
    * listing was fetched last; null when neither is cached. A closed row carries no flags, so it never
-   * takes the detail's place.
+   * takes the detail's place. The one thing an older detail adds to a newer listing is its `runs`,
+   * while both say the checks pass.
    */
   pullRequestFlags(repo: string, number: number): PullRequestFlags | null;
   /**
@@ -653,14 +658,20 @@ export function openStore(
     const id = repoId(repo);
     const row = read<RepoItems>(repoKey(id));
     const open = row === null ? null : { fetchedAt: row.fetchedAt, items: row.value.openPRs };
-    const fresher = fresherRow(read<ItemDetail>(itemKey(id, number)), open, number);
+    const cached = read<ItemDetail>(itemKey(id, number));
+    const fresher = fresherRow(cached, open, number);
     if (fresher === null) return null;
     if (fresher.from === "detail") {
       const { item, reviewDecision, copilot, checks } = fresher.detail;
       return { isDraft: item.isDraft, reviewDecision, copilot, checks: null, runs: checks };
     }
     const { isDraft, reviewDecision, copilot, checks } = fresher.item;
-    return { isDraft, reviewDecision, copilot, checks, runs: null };
+    // A listing holds no runs, and every poll makes it the newer row, so without this a passing PR
+    // would lose its count minutes after its page was read. The owner accepts that the total can be
+    // slightly out of date when checks were added since; a count never stands beside another state.
+    const older = cached?.value.checks ?? [];
+    const runs = checks === "SUCCESS" && groupOfRuns(older)?.group === "success" ? older : null;
+    return { isDraft, reviewDecision, copilot, checks, runs };
   };
 
   // The Allowlist check, the Issue lookup and the write share one transaction, as putRepo's do:

@@ -642,13 +642,14 @@ const bothScreens = async (
   older: "listing" | "detail",
   inListing: Partial<ListedPR>,
   inDetail: Partial<ItemDetail> & { isDraft?: boolean },
+  runs: CheckRun[] = [check("build", "SUCCESS")],
 ): Promise<{ preview: string[]; page: string[] }> => {
   const home = show({ columns: 200 });
   home.store.track("acme/busy");
   const { isDraft = false, ...extra } = inDetail;
   const write = {
     listing: () => home.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, inListing)])),
-    detail: async () => home.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { isDraft }), [check("build", "SUCCESS")], extra)),
+    detail: async () => home.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { isDraft }), runs, extra)),
   };
   await write[older]();
   home.clock.advance(60_000);
@@ -663,6 +664,25 @@ test("a listing fetched after the detail gives both screens its flags, with no c
 
   expect(preview).toEqual(["approved", "checks failing", "Needs a closer look"]);
   expect(page).toEqual(preview);
+});
+
+test("both screens keep the detail's count under a newer listing only while both say the checks pass", async () => {
+  const passed = check("build", "SUCCESS");
+  const cases: Array<[ListedPR["checks"], CheckRun[], string[]]> = [
+    ["SUCCESS", [passed], ["1/1 checks passing"]],
+    ["FAILURE", [passed], ["checks failing"]],
+    ["PENDING", [passed], ["checks running"]],
+    [null, [passed], []],
+    ["SUCCESS", [passed, check("lint", "FAILURE")], ["checks passing"]],
+    ["FAILURE", [check("lint", "FAILURE")], ["checks failing"]],
+    ["SUCCESS", [], ["checks passing"]],
+  ];
+  for (const [checks, runs, said] of cases) {
+    const { preview, page } = await bothScreens("detail", { ...APPROVED_ROW, checks }, { reviewDecision: "REVIEW_REQUIRED" }, runs);
+    const label = `listing ${checks}, runs ${runs.map((run) => run.conclusion).join(" ")}`;
+    expect(preview, label).toEqual(["approved", ...said, "Needs a closer look"]);
+    expect(page, label).toEqual(preview);
+  }
 });
 
 test("a detail fetched after the listing gives both screens its flags, so a cleared review stays cleared", async () => {
