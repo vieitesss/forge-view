@@ -3,6 +3,7 @@
 - Domain terms: `GLOSSARY.md`. Decisions and their reasons: `docs/adr/`.
 - Gate: `bun run check` (typecheck, `scripts/lint.ts`, jscpd, tests). The pre-commit hook and CI run it.
 - Run tests as `bun run test [files]`, not bare `bun test`: it kills a run stuck past 180s.
+  A full run waits for one already going in any worktree; named files start at once.
   Throwaway probe tests go in `.verify/probes/` (gitignored, outside the suite, resolves `tui` and
   `src/`): `bun run test ./.verify/probes/x.test.ts`.
 - Run the app only through `bun run sandbox [owner/name ...]`, which runs the TUI in this terminal on

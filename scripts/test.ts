@@ -6,6 +6,10 @@
  * Arguments pass through to `bun test`.
  */
 
+import { join } from "node:path";
+
+import { holdingGateLock } from "./gate-lock.ts";
+
 /** The whole suite runs in about 20 seconds on an idle machine and up to 95 on a loaded one; a run past
  * this limit is stuck, not slow. */
 export const LIMIT_SECONDS = 180;
@@ -142,8 +146,12 @@ const failureOutput = (output: string): string => {
  */
 const DRAIN_MS = 1000;
 
+/** The signals that ask this process to stop, and the exit code a shell reads for each. */
+const STOPS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 } as const;
+
 /**
- * Runs `bun test` with `args`, killing it after `limitSeconds`, and resolves to the exit code. Its
+ * Runs `bun test` with `args`, killing it after `limitSeconds`, and resolves to the exit code. A
+ * signal that stops this process kills the run first, so no suite outlives its wrapper. Its
  * output and the closing lines go to `write`; the suite's own test of this wrapper collects them,
  * since its fixtures fail on purpose and would read as a failure in the gate's log.
  */
@@ -158,12 +166,23 @@ export const runTests = async (
     timeout: limitSeconds * 1000,
     killSignal: "SIGKILL",
   });
+  let stopped: number | null = null;
+  const stops = Object.entries(STOPS).map(([signal, code]) => {
+    const stop = (): void => {
+      stopped = code;
+      child.kill("SIGKILL");
+    };
+    process.on(signal, stop);
+    return () => process.off(signal, stop);
+  });
   let output = "";
   const collect: Write = (text) => {
     output += text;
   };
   const drained = Promise.all([relay(child.stdout, collect), relay(child.stderr, collect)]);
   const code = await child.exited;
+  for (const unlisten of stops) unlisten();
+  if (stopped !== null) return stopped;
   await Promise.race([drained, Bun.sleep(DRAIN_MS)]);
   if (child.signalCode === "SIGKILL") {
     write(output);
@@ -180,4 +199,30 @@ export const runTests = async (
   return code;
 };
 
-if (import.meta.main) process.exit(await runTests(process.argv.slice(2)));
+/** The lock every worktree of this repository shares: in the git directory, where git never lists it. */
+const gateLock = (): string => {
+  const git = Bun.spawnSync(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], {
+    cwd: import.meta.dir,
+    env: withoutGit(),
+    stderr: "pipe",
+  });
+  if (!git.success) throw new Error(`test: no git directory for the gate's lock: ${git.stderr.toString()}`);
+  return join(git.stdout.toString().trim(), "forge-view-gate.lock");
+};
+
+/**
+ * `runTests`, one full run at a time: several at once load the machine until tests that run real
+ * git pass their own limits. A run of named files starts at once. The limit starts with the run, so
+ * waiting uses none of it. A test passes its own `lock`: the gate that runs it holds the real one.
+ */
+export const runQueued = async (
+  args: string[],
+  limitSeconds = LIMIT_SECONDS,
+  lock?: string,
+): Promise<number> => {
+  const run = (): Promise<number> => runTests(args, limitSeconds);
+  const namesFiles = args.some((arg) => !arg.startsWith("-"));
+  return namesFiles ? run() : holdingGateLock(lock ?? gateLock(), toStderr, run);
+};
+
+if (import.meta.main) process.exit(await runQueued(process.argv.slice(2)));
