@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { localBranches, localBranchSnapshot, type LocalBranch, type LocalPullRequest } from "./index.ts";
+import { localBranchSnapshot, type LocalBranch, type LocalPullRequest } from "./index.ts";
 import { gitIn, throwawayRepo, type ThrowawayRepo } from "./throwaway.ts";
 
 const repo = throwawayRepo();
@@ -31,13 +31,13 @@ const read = async (
   pullRequests: LocalPullRequest[] = [],
   cachedDefaultBranch: string | null = null,
 ): Promise<LocalBranch[]> => {
-  const result = await localBranches(repo.main, {
+  const result = await localBranchSnapshot(repo.main, {
     repository: repo.remote,
     pullRequests,
     cachedDefaultBranch,
   });
   expect(result.ok).toBe(true);
-  return result.ok ? result.value : [];
+  return result.ok ? result.value.branches : [];
 };
 
 const only = (branches: LocalBranch[], branch: string): LocalBranch => {
