@@ -53,6 +53,23 @@ const withoutVerbose = (body: () => Promise<void>): Promise<void> =>
     }
   });
 
+/** Runs `body` as `withoutVerbose` does, with bun's colour forced on. */
+const withColour = (body: () => Promise<void>): Promise<void> =>
+  withoutVerbose(async () => {
+    const savedForce = process.env.FORCE_COLOR;
+    const savedNo = process.env.NO_COLOR;
+    process.env.FORCE_COLOR = "1";
+    delete process.env.NO_COLOR;
+    try {
+      await body();
+    } finally {
+      if (savedForce === undefined) delete process.env.FORCE_COLOR;
+      else process.env.FORCE_COLOR = savedForce;
+      if (savedNo === undefined) delete process.env.NO_COLOR;
+      else process.env.NO_COLOR = savedNo;
+    }
+  });
+
 test("a passing run prints only the counts bun reports at the end", async () => {
   let output = "";
   const file = testFile(`import { expect } from "bun:test";
@@ -73,31 +90,21 @@ test("passes", () => { expect(1).toBe(1); });`);
 
 test("a passing run's counts survive colour", async () => {
   let output = "";
-  const savedForce = process.env.FORCE_COLOR;
-  const savedNo = process.env.NO_COLOR;
-  process.env.FORCE_COLOR = "1";
-  delete process.env.NO_COLOR;
-  try {
-    await withoutVerbose(async () => {
-      const file = testFile(`import { expect } from "bun:test";
+  await withColour(async () => {
+    const file = testFile(`import { expect } from "bun:test";
 test("passes", () => { expect(1).toBe(1); });`);
-      expect(
-        await runTests([file], 30, (text) => {
-          output += text;
-        }),
-      ).toBe(0);
-    });
-  } finally {
-    if (savedForce === undefined) delete process.env.FORCE_COLOR;
-    else process.env.FORCE_COLOR = savedForce;
-    if (savedNo === undefined) delete process.env.NO_COLOR;
-    else process.env.NO_COLOR = savedNo;
-  }
+    expect(
+      await runTests([file], 30, (text) => {
+        output += text;
+      }),
+    ).toBe(0);
+  });
   expect(output).toContain(" 1 pass");
   expect(output).toContain(" 0 fail");
   expect(output).toMatch(/\d+ expect\(\) calls/);
   expect(output).toContain("Ran 1 test across 1 file.");
 }, 15_000);
+
 test("a run that loops forever is killed at the limit and exits 124", async () => {
   const started = Date.now();
   const code = await runTests(
@@ -161,6 +168,59 @@ test("a failed run ends by naming each failing test and each error between tests
   expect(closing).toContain("  (fail) fails");
   expect(closing).toContain("  (unhandled) error: Cannot find module './missing'");
   expect(closing).not.toContain("passes");
+}, 15_000);
+
+test("a coloured failed run names the same failures as a plain one", async () => {
+  // A timeout prints no `error:` line, so only its `✗` line marks the first file as failed.
+  const timesOut = testFile(
+    `import { describe } from "bun:test";
+describe("outer", () => { test("times out", async () => { await new Promise(() => {}); }, 10); });`,
+    "a.test.ts",
+  );
+  const throws = testFile('test("✗ throws", () => { throw new Error("no"); });', "b.test.ts");
+  const unhandled = testFile('import "./missing";', "y.test.ts");
+  let output = "";
+  await withColour(async () => {
+    expect(
+      await runTests([timesOut, throws, unhandled], 30, (text) => {
+        output += text;
+      }),
+    ).toBe(1);
+  });
+  expect(output).toContain("\x1b[31m✗\x1b[0m");
+  expect(output).toContain("a.test.ts:");
+  expect(output).toContain("this test timed out after 10ms.");
+  const closing = output.slice(output.lastIndexOf("test: bun test exited"));
+  expect(closing.replace(/ \[[\d.]+ms\]/g, "").replace(/ from '.*'/, "")).toBe(
+    "test: bun test exited 1. Failures:\n" +
+      "  (fail) outer > times out\n" +
+      "  (fail) ✗ throws\n" +
+      "  (unhandled) error: Cannot find module './missing'\n",
+  );
+}, 15_000);
+
+test("a passing test that prints ✗ in a coloured run is not reported as failed", async () => {
+  const failing = testFile('test("fails", () => { throw new Error("no"); });', "a.test.ts");
+  const printing = testFile(
+    `test("prints crosses", () => {
+      console.log("✗ plain");
+      console.log("\\x1b[31m✗\\x1b[0m red");
+      console.error("✗");
+      console.error("✗ on stderr");
+    });`,
+    "b.test.ts",
+  );
+  let output = "";
+  await withColour(async () => {
+    expect(
+      await runTests([failing, printing], 30, (text) => {
+        output += text;
+      }),
+    ).toBe(1);
+  });
+  expect(output).not.toContain("b.test.ts:");
+  const closing = output.slice(output.lastIndexOf("test: bun test exited"));
+  expect(closing).toMatch(/^test: bun test exited 1\. Failures:\n {2}\(fail\) fails[^\n]*\n$/);
 }, 15_000);
 
 test("a failed run prints each failing file in full and the counts", async () => {
