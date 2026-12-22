@@ -3,7 +3,6 @@
 
 export {
   localBranchSnapshot,
-  localBranches,
   localCloneFingerprint,
   localWorktreeSnapshot,
   type LocalBranch,

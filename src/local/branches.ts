@@ -279,13 +279,6 @@ const readBranch = async (
   };
 };
 
-/** Every worktree of the clone with commits beyond its base or uncommitted changes, in worktree order. */
-export async function localBranches(mainPath: string, context: LocalBranchContext): Promise<LocalResult<LocalBranch[]>> {
-  const snapshot = await localBranchSnapshot(mainPath, context);
-  if (!snapshot.ok) return snapshot;
-  return { ok: true, value: snapshot.value.branches };
-}
-
 /** Local branches and a fingerprint that changes with HEAD, refs or git status output. */
 export async function localBranchSnapshot(
   mainPath: string,
