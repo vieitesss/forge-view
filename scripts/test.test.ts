@@ -53,6 +53,23 @@ const withoutVerbose = (body: () => Promise<void>): Promise<void> =>
     }
   });
 
+/** Runs `body` as `withoutVerbose` does, with bun's colour forced on. */
+const withColour = (body: () => Promise<void>): Promise<void> =>
+  withoutVerbose(async () => {
+    const savedForce = process.env.FORCE_COLOR;
+    const savedNo = process.env.NO_COLOR;
+    process.env.FORCE_COLOR = "1";
+    delete process.env.NO_COLOR;
+    try {
+      await body();
+    } finally {
+      if (savedForce === undefined) delete process.env.FORCE_COLOR;
+      else process.env.FORCE_COLOR = savedForce;
+      if (savedNo === undefined) delete process.env.NO_COLOR;
+      else process.env.NO_COLOR = savedNo;
+    }
+  });
+
 test("a passing run prints only the counts bun reports at the end", async () => {
   let output = "";
   const file = testFile(`import { expect } from "bun:test";
@@ -73,31 +90,21 @@ test("passes", () => { expect(1).toBe(1); });`);
 
 test("a passing run's counts survive colour", async () => {
   let output = "";
-  const savedForce = process.env.FORCE_COLOR;
-  const savedNo = process.env.NO_COLOR;
-  process.env.FORCE_COLOR = "1";
-  delete process.env.NO_COLOR;
-  try {
-    await withoutVerbose(async () => {
-      const file = testFile(`import { expect } from "bun:test";
+  await withColour(async () => {
+    const file = testFile(`import { expect } from "bun:test";
 test("passes", () => { expect(1).toBe(1); });`);
-      expect(
-        await runTests([file], 30, (text) => {
-          output += text;
-        }),
-      ).toBe(0);
-    });
-  } finally {
-    if (savedForce === undefined) delete process.env.FORCE_COLOR;
-    else process.env.FORCE_COLOR = savedForce;
-    if (savedNo === undefined) delete process.env.NO_COLOR;
-    else process.env.NO_COLOR = savedNo;
-  }
+    expect(
+      await runTests([file], 30, (text) => {
+        output += text;
+      }),
+    ).toBe(0);
+  });
   expect(output).toContain(" 1 pass");
   expect(output).toContain(" 0 fail");
   expect(output).toMatch(/\d+ expect\(\) calls/);
   expect(output).toContain("Ran 1 test across 1 file.");
 }, 15_000);
+
 test("a run that loops forever is killed at the limit and exits 124", async () => {
   const started = Date.now();
   const code = await runTests(
