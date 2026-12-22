@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { createTestApp, type Frame, type Key, type MouseAction, type MouseButton } from "tui";
 
-import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, createDiffView, type DiffView } from "./diff-view.ts";
+import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, createDiffView } from "./diff-view.ts";
+import { settingsOf } from "./settings-testing.ts";
 import { createWideColumn, leftColumn } from "./wide-page.ts";
 
 test("the left column splits its height evenly between History and Files, the right pane beside it", () => {
@@ -157,18 +158,6 @@ const mouse = (action: MouseAction, x: number, button: MouseButton = "left"): Ke
   mouse: { action, button, x, y: 1 },
 });
 
-/** A store's settings for the width controller: its remembered values, and its two methods. */
-const settingsOf = (initial: Record<string, string> = {}) => {
-  const values = new Map(Object.entries(initial));
-  return {
-    values,
-    setting: (name: string): string | null => values.get(name) ?? null,
-    putSetting: (name: string, value: string): void => {
-      values.set(name, value);
-    },
-  };
-};
-
 /** A frame with only the rect the divider's measurement reads. */
 const frameOf = (columns: number): Frame => createTestApp({ columns, rows: 8, view: () => {} }).frame;
 
@@ -226,31 +215,10 @@ test("the wide column's mouse and width keys do nothing on a rail or below 150 c
   expect(column.mouseKey(mouse("drag", 50), frame)).toBe(false);
 });
 
-test("narrowing carries the left column's width into the Diff's own tree", () => {
-  const store = settingsOf({ [DIFF_TREE_WIDTH_SETTING]: "44" });
-  let view: DiffView | null = createDiffView({ kind: "all" }, []);
-  const column = createWideColumn({
-    store,
-    historySetting: "tui.test.history",
-    hasFiles: () => true,
-    diffView: () => view,
-    forgetChord: () => {},
-  });
-  column.handOffWidth();
-  expect(view.treeWidth).toBe(44);
-  // With no Diff yet, or after the width resets, the handoff keeps the share.
-  view = null;
-  expect(() => column.handOffWidth()).not.toThrow();
-  view = createDiffView({ kind: "all" }, []);
-  store.putSetting(DIFF_TREE_WIDTH_SETTING, "");
-  column.handOffWidth();
-  expect(view.treeWidth).toBeNull();
-});
-
 test("the wide column owns its panes' visibility, focus and keys", () => {
   const store = settingsOf();
   const historySetting = "tui.test.history";
-  const view = createDiffView({ kind: "all" }, []);
+  const view = createDiffView({ kind: "all" }, [], { settings: store });
   let hasFiles = true;
   let forgotten = 0;
   const column = createWideColumn({
@@ -306,7 +274,7 @@ test("the wide column owns its panes' visibility, focus and keys", () => {
 test("the wide column settles the keys off hidden panes and lays out its panes", () => {
   const historySetting = "tui.test.history";
   const store = settingsOf({ [historySetting]: "hidden" });
-  const view = createDiffView({ kind: "all" }, []);
+  const view = createDiffView({ kind: "all" }, [], { settings: store });
   let hasFiles = true;
   const column = createWideColumn({
     store,
@@ -320,7 +288,7 @@ test("the wide column settles the keys off hidden panes and lays out its panes",
   expect(column.focus).toBe("diff");
 
   column.setFocus("files");
-  view.treeShown = false;
+  store.putSetting(DIFF_TREE_SETTING, "hidden");
   column.settleFocus();
   expect(column.focus).toBe("diff");
 
@@ -351,7 +319,7 @@ test("the wide column settles the keys off hidden panes and lays out its panes",
 test("the wide column's own keys flip panes, walk them with Tab and move the width", () => {
   const store = settingsOf();
   const historySetting = "tui.test.history";
-  const view = createDiffView({ kind: "all" }, []);
+  const view = createDiffView({ kind: "all" }, [], { settings: store });
   let forgotten = 0;
   const column = createWideColumn({
     store,
@@ -393,13 +361,9 @@ test("the wide column's own keys flip panes, walk them with Tab and move the wid
 });
 
 test("the narrow page's openDiffPane opens the Diff tab and gives the keys to the tree or patch", () => {
-  const store = settingsOf();
+  const store = settingsOf({ [DIFF_TREE_SETTING]: "hidden" });
   const order: string[] = [];
-  const remembered = { tree: "hidden" };
-  const view = createDiffView({ kind: "all" }, [], {
-    remembered,
-    remember: (name, value) => store.putSetting(name, value),
-  });
+  const view = createDiffView({ kind: "all" }, [], { settings: store });
   const column = createWideColumn({
     store,
     historySetting: "tui.test.history",
