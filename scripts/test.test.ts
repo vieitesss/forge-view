@@ -170,6 +170,59 @@ test("a failed run ends by naming each failing test and each error between tests
   expect(closing).not.toContain("passes");
 }, 15_000);
 
+test("a coloured failed run names the same failures as a plain one", async () => {
+  // A timeout prints no `error:` line, so only its `✗` line marks the first file as failed.
+  const timesOut = testFile(
+    `import { describe } from "bun:test";
+describe("outer", () => { test("times out", async () => { await new Promise(() => {}); }, 10); });`,
+    "a.test.ts",
+  );
+  const throws = testFile('test("✗ throws", () => { throw new Error("no"); });', "b.test.ts");
+  const unhandled = testFile('import "./missing";', "y.test.ts");
+  let output = "";
+  await withColour(async () => {
+    expect(
+      await runTests([timesOut, throws, unhandled], 30, (text) => {
+        output += text;
+      }),
+    ).toBe(1);
+  });
+  expect(output).toContain("\x1b[31m✗\x1b[0m");
+  expect(output).toContain("a.test.ts:");
+  expect(output).toContain("this test timed out after 10ms.");
+  const closing = output.slice(output.lastIndexOf("test: bun test exited"));
+  expect(closing.replace(/ \[[\d.]+ms\]/g, "").replace(/ from '.*'/, "")).toBe(
+    "test: bun test exited 1. Failures:\n" +
+      "  (fail) outer > times out\n" +
+      "  (fail) ✗ throws\n" +
+      "  (unhandled) error: Cannot find module './missing'\n",
+  );
+}, 15_000);
+
+test("a passing test that prints ✗ in a coloured run is not reported as failed", async () => {
+  const failing = testFile('test("fails", () => { throw new Error("no"); });', "a.test.ts");
+  const printing = testFile(
+    `test("prints crosses", () => {
+      console.log("✗ plain");
+      console.log("\\x1b[31m✗\\x1b[0m red");
+      console.error("✗");
+      console.error("✗ on stderr");
+    });`,
+    "b.test.ts",
+  );
+  let output = "";
+  await withColour(async () => {
+    expect(
+      await runTests([failing, printing], 30, (text) => {
+        output += text;
+      }),
+    ).toBe(1);
+  });
+  expect(output).not.toContain("b.test.ts:");
+  const closing = output.slice(output.lastIndexOf("test: bun test exited"));
+  expect(closing).toMatch(/^test: bun test exited 1\. Failures:\n {2}\(fail\) fails[^\n]*\n$/);
+}, 15_000);
+
 test("a failed run prints each failing file in full and the counts", async () => {
   let output = "";
   const failing = testFile(

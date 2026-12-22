@@ -32,17 +32,35 @@ const toStderr: Write = (text) => {
 };
 
 /**
- * The closing lines for a run that exited `code`, read from its whole `output`: each `(fail)` line,
- * and the `error:` line under each `# Unhandled error between tests`, which fails the run without a
- * `(fail)` line of its own.
+ * What bun writes in place of `(fail)` when colour is on, up to the test's name. The codes after the
+ * mark count: a test's own `console.error("✗")` comes out as the same red mark, then ends the line.
+ */
+const COLOURED_FAIL = /^\x1b\[0m\x1b\[31m✗\x1b\[0m(?=\x1b\[0m\x1b\[1m | \x1b\[0m)/;
+
+/** `line` as bun's plain `(fail) name` line, or null when it reports no failed test. */
+const failedTest = (line: string): string | null => {
+  if (line.startsWith("(fail) ")) return line;
+  return COLOURED_FAIL.test(line) ? Bun.stripANSI(line.replace(COLOURED_FAIL, "(fail)")) : null;
+};
+
+/** Whether `line`, without colour, heads an error thrown outside any test. */
+const isUnhandled = (line: string): boolean => line.startsWith("# Unhandled error between tests");
+
+/**
+ * The closing lines for a run that exited `code`, read from its whole `output`: each failed test's
+ * line, and the `error:` line under each `# Unhandled error between tests`, which fails the run
+ * without a failed test of its own. They read the same whether or not bun coloured the output.
  */
 export const failureSummary = (code: number, output: string): string => {
   const lines = output.split("\n");
+  const plain = lines.map((line) => Bun.stripANSI(line));
   const failures = lines.flatMap((line, index) => {
-    if (line.startsWith("(fail) ")) return [line];
-    if (!line.startsWith("# Unhandled error between tests")) return [];
-    const error = lines.slice(index + 1).find((next) => next.startsWith("error: "));
-    return [`(unhandled) ${error ?? line}`];
+    const failed = failedTest(line);
+    if (failed !== null) return [failed];
+    const heading = plain[index] ?? "";
+    if (!isUnhandled(heading)) return [];
+    const error = plain.slice(index + 1).find((next) => next.startsWith("error: "));
+    return [`(unhandled) ${error ?? heading}`];
   });
   const head = `test: bun test exited ${code}`;
   return failures.length === 0
@@ -84,11 +102,7 @@ const FILE_HEADER = /^\S*\.test\.ts:$/;
 const blockFailed = (lines: string[]): boolean =>
   lines.some((line) => {
     const plain = Bun.stripANSI(line);
-    return (
-      plain.startsWith("(fail) ") ||
-      plain.startsWith("# Unhandled error between tests") ||
-      plain.startsWith("error: ")
-    );
+    return failedTest(line) !== null || isUnhandled(plain) || plain.startsWith("error: ");
   });
 
 /**
