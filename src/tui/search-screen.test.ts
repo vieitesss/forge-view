@@ -534,6 +534,44 @@ test("Search finds a Local branch by part of its name, and enter opens its page"
   expect(text.split("\n")[0]).toContain(`Home › ${repo.remote} › ${repo.branch}`);
 });
 
+test("a Local branch page under another shows the History choice made on the one above it", async () => {
+  // The worktree is not there: the page draws its panes without a git read to wait for.
+  const branch: LocalBranch = {
+    repository: "acme/busy",
+    branch: "first",
+    worktreePath: "/nowhere/first",
+    worktreeFolder: "first",
+    head: "a".repeat(40),
+    baseSha: null,
+    lastPushed: null,
+    lastPushedFallback: false,
+    prHeadMissing: false,
+    unpushedCount: 0,
+    dirty: false,
+    prNumber: null,
+    prunable: false,
+  };
+  const branches = [branch, { ...branch, branch: "second" }];
+  const tui = build({ local: () => [{ repo: "acme/busy", branches, lastError: null }] });
+  tui.store.track("acme/busy");
+  const openBranch = async (name: string): Promise<string> => {
+    await tui.press("/");
+    await tui.type(name);
+    return tui.press("enter");
+  };
+  await openBranch("first");
+  expect(await tui.press("2")).toContain("┏ 2 History");
+
+  expect((await openBranch("second")).split("\n")[0]).toContain("› second");
+  await tui.press("H");
+  const back = await tui.press("q");
+
+  expect(back.split("\n")[0]).toContain("Home › acme/busy › first");
+  expect(back).toContain("─ 2 History");
+  expect(back).not.toMatch(/[┌┏] 2 History/u);
+  expect(back).toContain("┏ 3 Diff");
+});
+
 test("`enter` on a prunable Local branch result opens nothing, so no git runs in it", async () => {
   const branch: LocalBranch = {
     repository: "acme/busy",
