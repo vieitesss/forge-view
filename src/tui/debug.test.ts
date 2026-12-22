@@ -150,7 +150,7 @@ const build = (options: { debug?: boolean; columns?: number; rows?: number } = {
       refreshItem: async () => false,
       start: () => {},
       refreshLocal: async () => {},
-      setOpenLocalBranch: () => {},
+      watchLocalBranch: () => () => {},
       localStatus: () => [],
       subscribeLocalChanges: () => () => {},
     },

@@ -35,7 +35,7 @@ export interface TuiDeps extends Omit<HomeDeps, "open" | "redraw" | "item" | "lo
   /** The poller: the per-Item refreshes the Item page starts, the Local snapshot the Local branch
    * page subscribes to, from Home the ask for the repositories the store has never fetched, and
    * the schedule `runTui` starts once the first frame is drawn. */
-  poller: HomePoller & Pick<Poller, "start" | "refreshItem" | "refreshLocal" | "setOpenLocalBranch" | "localStatus" | "subscribeLocalChanges">;
+  poller: HomePoller & Pick<Poller, "start" | "refreshItem" | "refreshLocal" | "watchLocalBranch" | "localStatus" | "subscribeLocalChanges">;
   /** Opens an Item on GitHub; defaults to the owner's browser. */
   open?: (url: string) => void;
   /** Ends the app. Defaults to stopping the redraw, which is what a test wants. */

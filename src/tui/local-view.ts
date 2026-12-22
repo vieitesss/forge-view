@@ -74,7 +74,7 @@ type Tab = "history" | "diff";
 /** The poller methods the Local branch page reads: the shared ones plus the Local snapshot and the
  * open branch's fast loop. */
 export interface LocalViewDeps extends Omit<ScreenDeps, "poller"> {
-  poller: Pick<Poller, "status" | "refreshRepo" | "setOpenLocalBranch" | "localStatus" | "subscribeLocalChanges" | "refreshLocal">;
+  poller: Pick<Poller, "status" | "refreshRepo" | "watchLocalBranch" | "localStatus" | "subscribeLocalChanges" | "refreshLocal">;
 }
 
 /** One Local branch's page, opened from Home later: the worktree's history, tree and Diff. */
@@ -170,7 +170,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     loadId += 1;
   };
 
-  deps.poller.setOpenLocalBranch({ repo: repoId, branch: branchName });
+  const unwatch = deps.poller.watchLocalBranch({ repo: repoId, branch: branchName });
   const unsubscribe = deps.poller.subscribeLocalChanges((changed) => {
     if (stopped || changed !== repoId) return;
     invalidate();
@@ -821,7 +821,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       if (stopped) return;
       stopped = true;
       unsubscribe();
-      deps.poller.setOpenLocalBranch(null);
+      unwatch();
     },
   };
 }

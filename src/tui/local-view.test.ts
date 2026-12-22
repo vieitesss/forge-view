@@ -138,8 +138,11 @@ const show = (
           listeners.add(listener);
           return () => listeners.delete(listener);
         },
-        setOpenLocalBranch: (next) => {
+        watchLocalBranch: (next) => {
           open = next;
+          return () => {
+            open = null;
+          };
         },
       },
       clock,

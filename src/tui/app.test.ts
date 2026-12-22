@@ -2,8 +2,9 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { createTestApp, text, type Key } from "tui";
 
 import { fakeClock } from "../fake-clock.ts";
-import { ago, pr as listedPR } from "../fixtures.ts";
+import { ago, listing, pr as listedPR } from "../fixtures.ts";
 import type { LocalBranch } from "../local/index.ts";
+import { createPoller, OPEN_LOCAL_REFRESH_EVERY_MS } from "../poller/index.ts";
 import { settle } from "../settle.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { createNoticeSlot, screenStack, tuiParts, type TuiDeps } from "./app.ts";
@@ -23,6 +24,7 @@ const parts = (
     warning?: string;
     local?: () => { repo: string; branches: LocalBranch[]; lastError: string | null }[];
     subscribeLocalChanges?: (listener: (repo: string) => void) => () => void;
+    poller?: TuiDeps["poller"];
   } = {},
 ) => {
   const clock = fakeClock();
@@ -33,14 +35,14 @@ const parts = (
   const writes: string[] = [];
   const deps: TuiDeps = {
     store,
-    poller: {
+    poller: options.poller ?? {
       status: () => ({ repos: [], backedOffUntil: null }),
       refreshRepo: async () => {},
       refreshMissing: () => {},
       refreshItem: async () => false,
       start: () => {},
       refreshLocal: async () => {},
-      setOpenLocalBranch: () => {},
+      watchLocalBranch: () => () => {},
       localStatus: () => options.local?.() ?? [],
       subscribeLocalChanges: options.subscribeLocalChanges ?? (() => () => {}),
     },
@@ -1118,6 +1120,96 @@ test("enter on a Home Local branch row opens its page, and esc returns to Home",
   tui.app.settle();
   expect(tui.app.screen()[0]).toContain("Home");
   expect(tui.app.screen()[0]).not.toContain("Home ›");
+});
+
+test("the Local branch page on screen keeps its 2-second refresh after another one closes over it", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  const unpushed = new Map([["acme/first", 1], ["acme/second", 1]]);
+  for (const repo of unpushed.keys()) store.track(repo);
+  const ticks = new Map<number, () => void>();
+  /** Every repository whose Local branches the poller read, in order. */
+  let reads: string[] = [];
+  const poller = createPoller({
+    store,
+    clock,
+    fetchRepo: async (repo) => listing(repo),
+    fetchProbe: async (_repo, etag) => ({ changed: false, etag }),
+    viewer: async () => "owner",
+    setTimer: (tick, everyMs) => {
+      ticks.set(everyMs, tick);
+      return () => {};
+    },
+    localSnapshot: async (_store, repo) => {
+      reads.push(repo);
+      const unpushedCount = unpushed.get(repo)!;
+      const branch: LocalBranch = {
+        repository: repo,
+        branch: repo === "acme/first" ? "alpha" : "beta",
+        worktreePath: `/tmp/${repo}`,
+        worktreeFolder: "work",
+        head: "a".repeat(40),
+        baseSha: "b".repeat(40),
+        lastPushed: "c".repeat(40),
+        lastPushedFallback: false,
+        prHeadMissing: false,
+        unpushedCount,
+        dirty: false,
+        prNumber: null,
+        prunable: false,
+      };
+      return { branches: [branch], lastError: null, fingerprint: String(unpushedCount) };
+    },
+  });
+  const tui = parts({ store, poller });
+  /** Lets what a key or a tick started land, then reads the screen. */
+  const shown = async (): Promise<string> => {
+    await settle();
+    tui.app.frame.redraw();
+    tui.app.settle();
+    return tui.app.screen().join("\n");
+  };
+  /** Passes 2 seconds and answers which repositories the poller read in them. */
+  const twoSeconds = async (): Promise<string[]> => {
+    await settle();
+    reads = [];
+    ticks.get(OPEN_LOCAL_REFRESH_EVERY_MS)!();
+    await settle();
+    return reads;
+  };
+  const openFromSearch = async (branch: string): Promise<void> => {
+    tui.app.press("/");
+    tui.app.type(branch);
+    await shown();
+    tui.app.press("enter");
+    expect((await shown()).split("\n")[0]).toContain(`› ${branch}`);
+  };
+  poller.start();
+  await shown();
+  expect(await twoSeconds()).toEqual([]);
+
+  await openFromSearch("alpha");
+  tui.app.press("2");
+  expect(await shown()).toContain("Unpushed · 1 commit");
+  await openFromSearch("beta");
+  expect(await twoSeconds()).toEqual(["acme/second"]);
+
+  tui.app.press("q");
+  expect((await shown()).split("\n")[0]).toContain("› alpha");
+  unpushed.set("acme/first", 2);
+  expect(await twoSeconds()).toEqual(["acme/first"]);
+  expect(await shown()).toContain("Unpushed · 2 commits");
+
+  // Search over the page leaves its refresh running.
+  tui.app.press("/");
+  expect(await twoSeconds()).toEqual(["acme/first"]);
+  tui.app.press("escape");
+
+  tui.app.press("q");
+  expect((await shown()).split("\n")[0]).not.toContain("alpha");
+  expect(await twoSeconds()).toEqual([]);
+  tui.stop();
+  await poller.stop();
 });
 
 test("enter and l on a Home prunable Local branch row open nothing, so no git runs in it", () => {
