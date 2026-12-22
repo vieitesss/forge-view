@@ -1,24 +1,24 @@
 Home › acme/lantern › 1548004                                          stub Diff
 docs: say when a lane blocks                                    grace-h · 3h ago
 ┏ 4 Files ━━━━━━━━━━━━┓ ┌ 1548004 Diff ────────────────────────────────────────┐
-┃               +25 −2┃ │▾ CHANGELOG.md                                   +4 −0│
-┃▾ src/scheduler/     ┃ │@@ -1,5 +1,9 @@                                       │
-┃    lease.ts   +10 −2┃ │   1    1  # Changelog                                │
-┃▾ test/              ┃ │   2    2                                             │
-┃    leas…st.ts +11 −0┃ │        3 +## Unreleased                              │
-┃  CHANGELOG.md  +4 −0┃ │        4 +                                           │
-┃                     ┃ │        5 +- Fixed: a worker that stops in the middle»│
-┃                     ┃ │        6 +                                           │
-┃                     ┃ │   3    7  ## 2.7.1                                   │
-┃                     ┃ │   4    8                                             │
-┃                     ┃ │   5    9  - Fixed: `lantern ls` keeps its columns al»│
-┃                     ┃ │▾ src/scheduler/lease.ts                        +10 −2│
-┃                     ┃ │@@ -12,17 +12,24 @@ export class Lease {              │
-┃                     ┃ │  12   12    readonly #held = new Map<JobId, number>(»│
-┃                     ┃ │  13   13                                             │
-┃                     ┃ │  14      -  drop(id: JobId): void {                  │
-┃                     ┃ │  15      -    this.#held.delete(id);                 │
-┃                     ┃ │       14 +  /** Gives a lease back, unless another w»│
-┗━━━━━━━━━━━━━━━━━━━━━┛ └────────────────── ↓ 33 more lines ───────────────────┘
-───── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ──────
+┃                +7 −0┃ │▾ docs/lanes.md                                  +7 −0│
+┃▾ docs/              ┃ │@@ -9,6 +9,14 @@                                      │
+┃    lanes.md    +7 −0┃ │   9    9  A lane is an ordered sequence inside a que»│
+┃                     ┃ │  10   10                                             │
+┃                     ┃ │       11 +## When a lane blocks                      │
+┃                     ┃ │       12 +                                           │
+┃                     ┃ │       13 +A lane runs one job at a time, in order. S»│
+┃                     ┃ │       14 +attempt, holds back every job behind it. A»│
+┃                     ┃ │       15 +                                           │
+┃                     ┃ │       16 +Use `lantern ls --lane <name>` to see what»│
+┃                     ┃ │       17 +                                           │
+┃                     ┃ │  11   18  ## Naming a lane                           │
+┃                     ┃ │                                                      │
+┃                     ┃ │                                                      │
+┃                     ┃ │                                                      │
+┃                     ┃ │                                                      │
+┃                     ┃ │                                                      │
+┃                     ┃ │                                                      │
+┗━━━━━━━━━━━━━━━━━━━━━┛ └──────────────────────────────────────────────────────┘
+── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───
 j k scroll · space fold · o y link · R reload · / search · ? help · q back

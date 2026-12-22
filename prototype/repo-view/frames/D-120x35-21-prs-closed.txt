@@ -1,0 +1,35 @@
+Home › acme/lantern                                                                     main @ d13402c · fetched 13s ago
+ 1 Code    2 PRs · closed · 4    3 Issues · open · 7
+┏ Closed PRs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ Preview ───────────────────────────────────────────┐
+┃   #214 Give a lease back when its worker stops mid-heartbeat ┃ │ merged  acme/lantern#214                          │
+┃    ada · 23m ago                                              ┃ │Give a lease back when its worker stops             │
+┃   #211 chore(deps): bump typescript from 5.9.2 to 5.9.3      ┃ │mid-heartbeat                                       │
+┃    dependabot · 2d ago                                        ┃ │ada · updated 23m ago                               │
+┃   #209 Lease with one statement instead of a transaction     ┃ │                                                    │
+┃    linus-b · 3d ago                                           ┃ │What                                                │
+┃   #202 Try a Redis backend                                   ┃ │                                                    │
+┃    satya · 11d ago                                            ┃ │A worker that stops while a heartbeat is in flight  │
+┃                                                               ┃ │keeps its lease until it expires. Every job of that │
+┃Merged or closed in the last 30 days.                          ┃ │lane waits up to 30 seconds for nobody.             │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │How                                                 │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │• Lease.drop writes the row back to ready and says  │
+┃                                                               ┃ │  whether it did.                                   │
+┃                                                               ┃ │• Lease.stop drops what the worker still holds,     │
+┃                                                               ┃ │  before it waits for the drain.                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │  for (const id of this.held()) this.drop(id);      │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │Case                        │ Before │ After        │
+┃                                                               ┃ │────────────────────────────┼────────┼──────        │
+┃                                                               ┃ │SIGTERM with an idle worker │ 30 s   │ 0 s          │
+┃                                                               ┃ │SIGTERM during a heartbeat  │ 30 s   │ 0 s          │
+┃                                                               ┃ │kill -9                     │ 30 s   │ 30 s         │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │Closes #207.                                        │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────┘
+────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───────────────────────
+j/k move · enter open · L Links · 1-3 tabs · c open/closed · o y link · R reload · / search · ? help · q back

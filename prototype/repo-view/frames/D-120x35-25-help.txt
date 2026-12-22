@@ -1,0 +1,35 @@
+Home › acme/lantern                                                                     main @ d13402c · fetched 15s ago
+ 1 Code    2 PRs · closed · 4    3 Issues · open · 7
+ ─ gh History · 42 ────────────────────────────────────────────────────────────────────────────────────────────────────
+ ─ gf Files of commit 6dc126c · 2 ─────────────────────────────────────────────────────────────────────────────────────
+ ┌ commit 6dc126c · refactor(scheduler): move the wake timer into wake.ts ────────────────────────────────────────────┐
+ │refactor(scheduler): move the wake timer into wake.ts                                                               │
+ │ 6dc126cb85708e736dc126cb85708e736dc126cb · ada · 21h ago                                                          │
+ ┣ 2 files · +4 −2 ───────────────────────────────────────────────────────────────────────────────────────────────────┫
+ │▾ src/index.ts                                                                                                 +1 −1│
+
+┏  Keys in this layout  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ? or esc close ┓
+┃Everywhere                                                  This layout                                               ┃
+┃j k, ↑ ↓            move, or scroll                         1 2 3               Code, PRs, Issues                     ┃
+┃d u, ctrl-d ctrl-u  half a page                             gp gi               PRs, Issues                           ┃
+┃gg / G              first / last                            gh gf go            Code, on History, on Files or on the… ┃
+┃/                   open Search                             gr                  Code, on the README                   ┃
+┃R                   reload                                  enter l             open the commit, the file or the Item ┃
+┃?                   this help (? or esc closes it)          esc                 from a file or a commit: the README;… ┃
+┃q h esc             back                                    tab / shift+tab     Code: the next pane; PRs and Issues:… ┃
+┃ctrl-c              quit                                    H F                 hide or show History, Files (150 col… ┃
+┃                                                            < > =               the left column's width (150 columns… ┃
+┃                                                            m                   the open commit's whole message, or … ┃
+┃                                                            w                   wrap code, or cut it at the edge      ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+
+ │                                                                                                                    │
+ │                                                                                                                    │
+ │                                                                                                                    │
+ │                                                                                                                    │
+ │                                                                                                                    │
+ │                                                                                                                    │
+ │                                                                                                                    │
+ └────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───────────────────────
+Help: ? or esc close

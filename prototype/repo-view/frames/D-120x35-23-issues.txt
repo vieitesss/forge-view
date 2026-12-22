@@ -1,0 +1,35 @@
+Home › acme/lantern                                                                     main @ d13402c · fetched 14s ago
+ 1 Code    2 PRs · closed · 4    3 Issues · open · 7
+┏ Open Issues ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ Preview ───────────────────────────────────────────┐
+┃   #217 A lane with a dead job never says it is blocked       ┃ │ open    acme/lantern#217                          │
+┃    margaret · 40m ago                                         ┃ │A lane with a dead job never says it is blocked     │
+┃   #212 `lantern ls` hides why a job died                     ┃ │margaret · updated 40m ago                          │
+┃    grace-h · 3h ago                                           ┃ │1 Link                                              │
+┃   #207 A stopped worker keeps its lease for 30 seconds       ┃ │                                                    │
+┃    ada · 8h ago                                              ┃ │What happens                                        │
+┃   #203 Purge by queue name                                   ┃ │                                                    │
+┃    ada · 3d ago                                               ┃ │lantern ls prints a dead job with no reason, so I   │
+┃   #195 Windows: the WAL file stays locked after stop()       ┃ │open the file with sqlite3 to read last_error.      │
+┃    satya · 8d ago                                             ┃ │                                                    │
+┃   #188 Cron schedules                                        ┃ │What I expected                                     │
+┃    ada · 12d ago                                              ┃ │                                                    │
+┃   #171 Document what a heartbeat costs                       ┃ │The last error on the job's row, cut to the         │
+┃    grace-h · 25d ago                                          ┃ │terminal's width.                                   │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │  $ lantern ls                                      │
+┃                                                               ┃ │  01JF3KB7  dead  account:77  8/8  2h ago           │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┃                                                               ┃ │                                                    │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────┘
+────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───────────────────────
+j/k move · enter open · L Links · 1-3 tabs · c open/closed · o y link · R reload · / search · ? help · q back

@@ -20,5 +20,5 @@ Home › acme/lantern                              main @ d13402c · fetched 4s 
 ┃ 14    concurrency?: number;                                                  ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 113 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 ─ gh History · 42 ──────────────────────────────────────────────────────────────
-───── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ──────
+── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───
 esc tree · tab next pane · o y link · R reload · / search · ? help · q back

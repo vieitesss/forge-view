@@ -41,5 +41,5 @@ Home › acme/lantern                                                           
 │  await queue.start();                                                                                │ │                                                               │
 │                                                                                                      │ │                                                               │
 └────────────────────────────────────────── ↓ 96 more lines ───────────────────────────────────────────┘ └───────────────────────────────────────────────────────────────┘
-────────────────────────────────────────────────── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ───────────────────────────────────────────────────
+─────────────────────────────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ────────────────────────────────────────────────
 tab next box · enter full list · 1/2 PRs/Issues · j k move · J K scroll README · o y link · R reload · / search · ? help · q back

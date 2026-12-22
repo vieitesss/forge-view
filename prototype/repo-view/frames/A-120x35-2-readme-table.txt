@@ -31,5 +31,5 @@ Home › acme/lantern                                                           
 ┃                                                                                                                      ┃
 ┃Observability                                                                                                         ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 19 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-───────────────────────── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ──────────────────────────
+────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───────────────────────
 1-5 tabs · j k scroll · d u page · gg G ends · w wrap · o y link · R reload · / search · ? help · q back

@@ -20,5 +20,5 @@ Home › acme/lantern › History                    main @ d13402c · fetched 6
 ┃  │                                                                           ┃
 ┃   chore(deps): bump typescript from 5.9.2 to 5.9.3 (#211)                   ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 107 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-───── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ──────
+── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───
 j k move · enter diff · o y link · R reload · / search · ? help · q back

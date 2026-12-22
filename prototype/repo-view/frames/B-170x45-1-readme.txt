@@ -41,5 +41,5 @@ Home › acme/lantern                                                           
 │                              │ ┃  ↳lay: "5m", attempts: 8 });                                                           ┃ │  │ 7cf8234  grace-h · 5d ago               │
 │                              │ ┃  await queue.start();                                                                  ┃ │  │                                         │
 └──────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 104 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └───────────── ↓ 87 more lines ──────────────┘
-────────────────────────────────────────────────── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ───────────────────────────────────────────────────
+─────────────────────────────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ────────────────────────────────────────────────
 tab next pane · 1/2 PRs/Issues · j k scroll · d u page · gg G ends · w wrap · F H hide · o y link · R reload · / search · ? help · q back

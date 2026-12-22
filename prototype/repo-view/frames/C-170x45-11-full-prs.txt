@@ -41,5 +41,5 @@ Home › acme/lantern › PRs                                                   
 ┃                                                                                          ┃ │                                                                           │
 ┃                                                                                          ┃ │                                                                           │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └───────────────────────────────────────────────────────────────────────────┘
-────────────────────────────────────────────────── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ───────────────────────────────────────────────────
+─────────────────────────────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ────────────────────────────────────────────────
 j/k move · enter open · L Links · 1/2 gp/gi · c open/closed · x untrack · tab preview · J/K scroll preview · w wrap · o y link · R reload · / search · ? help · q back

@@ -1,4 +1,4 @@
-Home › acme/lantern › Files                                                                                                                main @ d13402c · fetched 4s ago
+Home › acme/lantern › Files                                                                                                                main @ d13402c · fetched 5s ago
 ┌ Files ─────────────────────────────────────────┐ ┏ src/queue.ts ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 │▸ .github/                                      │ ┃  1  import { Database } from "bun:sqlite";                                                                          ┃
 │▸ bench/                                        │ ┃  2                                                                                                                  ┃
@@ -41,5 +41,5 @@ Home › acme/lantern › Files                                                 
 │                                                │ ┃ 39                                                                                                                  ┃
 │                                                │ ┃ 40  const DEFAULT_ATTEMPTS = 8;                                                                                     ┃
 └────────────────────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 68 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-────────────────────────────────────────────────── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ───────────────────────────────────────────────────
+─────────────────────────────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ────────────────────────────────────────────────
 esc tree · j k scroll · d u page · gg G ends · w wrap · o y link · R reload · / search · ? help · q back

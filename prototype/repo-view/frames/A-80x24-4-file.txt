@@ -20,5 +20,5 @@ Home › acme/lantern                              main @ d13402c · fetched 4s 
 ┃ 15    /** How long a worker owns a job without a heartbeat. */               ┃
 ┃ 16    leaseMs?: number;                                                      ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 111 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-───── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ──────
+── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───
 1-5 tabs · esc tree · o y link · R reload · / search · ? help · q back

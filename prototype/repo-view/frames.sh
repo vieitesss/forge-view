@@ -12,7 +12,7 @@ start() { # start LAYOUT SIZE
   tm kill-server 2>/dev/null
   tm -f /dev/null new-session -d -s p -x "${size%x*}" -y "${size#*x}" "bun prototype/repo-view/main.ts $layout"
   tm set -g status off
-  until tm capture-pane -t =p: -p | grep -q "next layout"; do sleep 0.1; done
+  until tm capture-pane -t =p: -p | grep -q "PROTO "; do sleep 0.1; done
   sleep 0.8 # the README's code takes its colours
 }
 snap() { # snap NAME KEY...
@@ -24,7 +24,35 @@ snap() { # snap NAME KEY...
   tm capture-pane -t =p: -p >"$out/$layout-$size-$step-$name.txt"
 }
 
-for size in 170x45 120x35 80x24; do
+for size in 170x45 150x32 120x35 80x24; do
+  start D $size
+  snap readme
+  snap files g f j j j j Enter j j j j
+  snap file j j j j Enter
+  snap file-others-row g f k k k
+  snap back-to-readme Escape
+  snap history-first g h
+  snap commit-one Enter
+  snap commit-one-message m
+  snap commit-one-files g f
+  snap history-moved g h j j j
+  snap commit-two Enter
+  snap commit-two-scrolled d d
+  snap commit-no-body g h j j Enter
+  snap readme-again Escape
+  snap tree-as-left g f
+  snap hidden-history H
+  snap hidden-both F
+  snap commit-hidden F H g h Enter H F
+  snap shown-again H F
+  snap prs 2 j
+  snap prs-closed c
+  snap item Enter
+  snap issues Escape 3
+  snap back-to-code 1
+  snap help '?'
+  [ $size = 150x32 ] && continue
+
   start A $size
   snap readme
   snap readme-table d d d d d d

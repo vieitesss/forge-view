@@ -20,5 +20,5 @@ Home › acme/lantern                              main @ d13402c · fetched 8s 
 ┃                                                                              ┃
 ┃                                                                              ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-───── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ──────
+── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───
 j/k move · enter open · o y link · R reload · / search · ? help · q back

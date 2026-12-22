@@ -31,5 +31,5 @@ Home › acme/lantern                                                           
 ┃  const queue = createQueue({ path: "./jobs.db", concurrency: 4 });    ┃ │   #188 Cron schedules                     │
 ┃                                                                       ┃ │   #171 Document what a heartbeat costs    │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 137 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────┘
-───────────────────────── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ──────────────────────────
+────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───────────────────────
 tab sidebar · 1/2 PRs/Issues · gf files · gh history · j k scroll · o y link · R reload · / search · ? help · q back

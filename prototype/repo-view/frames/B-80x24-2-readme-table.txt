@@ -20,5 +20,5 @@ Home › acme/lantern                              main @ d13402c · fetched 2s 
 ┃          │ has it     │ settles, or │ settles     │ its         │            ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 91 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 ─ gh History · 42 ──────────────────────────────────────────────────────────────
-───── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ──────
+── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───
 tab next pane · o y link · R reload · / search · ? help · q back

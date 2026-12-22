@@ -31,5 +31,5 @@ Home › acme/lantern                                                           
 ┃ 27  }                                                                                                                ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 81 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 ─ gh History · 42 ──────────────────────────────────────────────────────────────────────────────────────────────────────
-───────────────────────── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ──────────────────────────
+────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───────────────────────
 esc tree · tab next pane · 1/2 PRs/Issues · j k scroll · d u page · o y link · R reload · / search · ? help · q back

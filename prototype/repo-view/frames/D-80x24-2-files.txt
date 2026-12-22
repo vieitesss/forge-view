@@ -1,0 +1,24 @@
+Home › acme/lantern                              main @ d13402c · fetched 2s ago
+ 1 Code    2 PRs · open · 7    3 Issues · open · 7
+ ─ gh History · 42 ────────────────────────────────────────────────────────────
+ ┏ gf Files · main ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+ ┃▸ .github/                                                                  ┃
+ ┃▸ bench/                                                                    ┃
+ ┃▸ docs/                                                                     ┃
+ ┃▸ examples/                                                                 ┃
+ ┃▾ src/                                                                      ┃
+ ┃  ▸ cli/                                                                    ┃
+ ┃  ▸ scheduler/                                                              ┃
+ ┃  ▸ storage/                                                                ┃
+ ┃  ▸ telemetry/exporters/otlp/                                               ┃
+ ┃    backoff.ts                                                              ┃
+ ┃    errors.ts                                                               ┃
+ ┃    index.ts                                                                ┃
+ ┃    queue.ts                                                                ┃
+ ┃    types.ts                                                                ┃
+ ┃▸ test/                                                                     ┃
+ ┃  .gitignore                                                                ┃
+ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 6 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ ─ README.md  ─────────────────────────────────────────────────────────────────
+── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───
+tab panes · 1-3 tabs · o y link · R reload · / search · ? help · q back

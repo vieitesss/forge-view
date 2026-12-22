@@ -41,5 +41,5 @@ Home › acme/lantern                                                           
 ┃                                                ┃ │                                                                                                                     │
 ┃                                                ┃ │                                                                                                                     │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-────────────────────────────────────────────────── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ───────────────────────────────────────────────────
+─────────────────────────────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ────────────────────────────────────────────────
 1-5 tabs · j k move · enter open · space fold · h l fold/unfold · o y link · R reload · / search · ? help · q back

@@ -20,5 +20,5 @@ Home › acme/lantern › Files                      main @ d13402c · fetched 5
 ┃ 16    leaseMs?: number;                                                      ┃
 ┃ 17    backoff?: BackoffOptions;                                              ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 110 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-───── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ──────
+── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───
 esc tree · j k scroll · o y link · R reload · / search · ? help · q back

@@ -1,4 +1,4 @@
-Home › acme/lantern › PRs                                                                                 fetched 7s ago
+Home › acme/lantern › PRs                                                                                 fetched 8s ago
  1 PRs · open · 7    2 Issues · open · 7
 ┏ Open PRs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ Preview ───────────────────────────────────────────┐
 ┃   #219 feat(scheduler): wake a sleeping worker throug…    ┃ │ open    acme/lantern#218                          │
@@ -31,5 +31,5 @@ Home › acme/lantern › PRs                                                   
 ┃                                                               ┃ │                                                    │
 ┃                                                               ┃ │                                                    │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────┘
-───────────────────────── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ──────────────────────────
+────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───────────────────────
 j/k move · enter open · L Links · 1/2 gp/gi · c open/closed · o y link · R reload · / search · ? help · q back

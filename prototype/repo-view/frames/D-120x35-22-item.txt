@@ -1,0 +1,35 @@
+Home › acme/lantern › #214                                                                               fetched 13s ago
+  merged  acme/lantern#214                                                                       ada · updated 23m ago
+ Give a lease back when its worker stops mid-heartbeat
+  review needed ·  1/1 checks passing
+
+ ┏ 1 Overview ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+ ┃What                                                                                                                ┃
+ ┃                                                                                                                    ┃
+ ┃A worker that stops while a heartbeat is in flight keeps its lease until it expires. Every job of that lane waits up┃
+ ┃to 30 seconds for nobody.                                                                                           ┃
+ ┃                                                                                                                    ┃
+ ┃How                                                                                                                 ┃
+ ┃                                                                                                                    ┃
+ ┃• Lease.drop writes the row back to ready and says whether it did.                                                  ┃
+ ┃• Lease.stop drops what the worker still holds, before it waits for the drain.                                      ┃
+ ┃                                                                                                                    ┃
+ ┃  for (const id of this.held()) this.drop(id);                                                                      ┃
+ ┃                                                                                                                    ┃
+ ┃Case                        │ Before │ After                                                                        ┃
+ ┃────────────────────────────┼────────┼──────                                                                        ┃
+ ┃SIGTERM with an idle worker │ 30 s   │ 0 s                                                                          ┃
+ ┃SIGTERM during a heartbeat  │ 30 s   │ 0 s                                                                          ┃
+ ┃kill -9                     │ 30 s   │ 30 s                                                                         ┃
+ ┃                                                                                                                    ┃
+ ┃Closes #207.                                                                                                        ┃
+ ┃                                                                                                                    ┃
+ ┃                                                                                                                    ┃
+ ┃                                                                                                                    ┃
+ ┃                                                                                                                    ┃
+ ┃                                                                                                                    ┃
+ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ ─ 2 History · 4 ──────────────────────────────────────────────────────────────────────────────────────────────────────
+ ─ 3 Diff ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───────────────────────
+1/2/3/4 tabs · j k scroll · w wrap · L Links (0) · o y link · R reload · / search · ? help · q back

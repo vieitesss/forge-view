@@ -20,5 +20,5 @@ Home › acme/lantern                              main @ d13402c · fetched 1s 
 ─ gh History · 42 ──────────────────────────────────────────────────────────────
 ─ 1 PRs · open · 7 ─────────────────────────────────────────────────────────────
 ─ 2 Issues · open · 7 ──────────────────────────────────────────────────────────
-───── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ──────
+── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───
 tab sidebar · 1/2 PRs/Issues · o y link · R reload · / search · ? help · q back

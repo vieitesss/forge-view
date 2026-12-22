@@ -23,11 +23,11 @@ Home › acme/lantern › PRs › acme/lantern#218                              
  │                                                │ ┃kill -9                     │ 30 s   │ 30 s                                                                        ┃
  └────────────────────────────────────────────────┘ ┃                                                                                                                   ┃
  ┌ 4 Files ───────────────────────────────────────┐ ┃Closes #207.                                                                                                       ┃
- │                                          +25 −2│ ┃                                                                                                                   ┃
+ │                                          +23 −2│ ┃                                                                                                                   ┃
  │▾ src/scheduler/                                │ ┃                                                                                                                   ┃
- │    lease.ts                              +10 −2│ ┃                                                                                                                   ┃
+ │    lease.ts                               +9 −2│ ┃                                                                                                                   ┃
  │▾ test/                                         │ ┃                                                                                                                   ┃
- │    lease.test.ts                         +11 −0│ ┃                                                                                                                   ┃
+ │    lease.test.ts                         +10 −0│ ┃                                                                                                                   ┃
  │  CHANGELOG.md                             +4 −0│ ┃                                                                                                                   ┃
  │                                                │ ┃                                                                                                                   ┃
  │                                                │ ┃                                                                                                                   ┃
@@ -41,5 +41,5 @@ Home › acme/lantern › PRs › acme/lantern#218                              
  │                                                │ ┃                                                                                                                   ┃
  │                                                │ ┃                                                                                                                   ┃
  └────────────────────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-────────────────────────────────────────────────── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ───────────────────────────────────────────────────
+─────────────────────────────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ────────────────────────────────────────────────
 1/2/3/4 panes · tab focus · H history · F files · j k scroll · < > = width · w wrap · L Links (1) · o y link · R reload · / search · ? help · q back

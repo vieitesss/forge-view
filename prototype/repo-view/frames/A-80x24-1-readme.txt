@@ -20,5 +20,5 @@ Home › acme/lantern                              main @ d13402c · fetched 1s 
 ┃Install                                                                       ┃
 ┃                                                                              ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 137 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-───── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ──────
+── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───
 1-5 tabs · j k scroll · o y link · R reload · / search · ? help · q back

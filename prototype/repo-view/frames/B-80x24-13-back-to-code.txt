@@ -1,4 +1,4 @@
-Home › acme/lantern                              main @ d13402c · fetched 8s ago
+Home › acme/lantern                              main @ d13402c · fetched 9s ago
  0 Code    1/2 Items · 7 PRs · 7 Issues
 ─ gf Files ─────────────────────────────────────────────────────────────────────
 ─ gr README.md ─────────────────────────────────────────────────────────────────
@@ -20,5 +20,5 @@ Home › acme/lantern                              main @ d13402c · fetched 8s 
 ┃  │                                                                           ┃
 ┃   refactor(scheduler): move the wake timer into wake.ts                     ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 110 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-───── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ──────
+── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ───
 tab next pane · o y link · R reload · / search · ? help · q back

@@ -1,0 +1,32 @@
+Home › acme/lantern                                                                                                    main @ d13402c · fetched 3s ago
+ 1 Code    2 PRs · open · 7    3 Issues · open · 7
+ ┌ gh History · 42 ─────────────────────────┐ ┏ src/queue.ts ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+ │   fix(scheduler): give a lease back whe…│ ┃  1  import { Database } from "bun:sqlite";                                                          ┃
+ │  │ d13402c  ada · 23m ago                │ ┃  2                                                                                                  ┃
+ │  │                                       │ ┃  3  import { backoff, type BackoffOptions } from "./backoff.ts";                                    ┃
+ │   feat(cli): list a dead job's last err…│ ┃  4  import { Fatal, Snooze } from "./errors.ts";                                                    ┃
+ │  │ 595c750  ada · 1h ago                 │ ┃  5  import { createScheduler, type Scheduler } from "./scheduler/scheduler.ts";                     ┃
+ │  │                                       │ ┃  6  import { migrate } from "./storage/migrate.ts";                                                 ┃
+ │   docs: say when a lane blocks          │ ┃  7  import type { Handler, Job, JobId, JobState, QueueEvents } from "./types.ts";                   ┃
+ │  │ 1548004  grace-h · 3h ago             │ ┃  8                                                                                                  ┃
+ │  │                                       │ ┃  9  /** What `createQueue` takes. Every option has a default. */                                    ┃
+ │   perf(storage): lease with one stateme…│ ┃ 10  export interface QueueOptions {                                                                 ┃
+ │  │ f2a8dd1  linus-b · 7h ago             │ ┃ 11    /** The SQLite file, or `:memory:`. */                                                        ┃
+ │  │                                       │ ┃ 12    path?: string;                                                                                ┃
+ └──────────── ↓ 114 more lines ────────────┘ ┃ 13    /** The most handlers that run at once. */                                                    ┃
+ ┌ gf Files · main ↑ 1 more line ───────────┐ ┃ 14    concurrency?: number;                                                                         ┃
+ │▸ bench/                                  │ ┃ 15    /** How long a worker owns a job without a heartbeat. */                                      ┃
+ │▸ docs/                                   │ ┃ 16    leaseMs?: number;                                                                             ┃
+ │▸ examples/                               │ ┃ 17    backoff?: BackoffOptions;                                                                     ┃
+ │▾ src/                                    │ ┃ 18  }                                                                                               ┃
+ │  ▸ cli/                                  │ ┃ 19                                                                                                  ┃
+ │  ▸ scheduler/                            │ ┃ 20  export interface Queue {                                                                        ┃
+ │  ▸ storage/                              │ ┃ 21    handle<T>(name: string, handler: Handler<T>): void;                                           ┃
+ │  ▸ telemetry/exporters/otlp/             │ ┃ 22    enqueue<T>(name: string, payload: T, options?: EnqueueOptions): Promise<JobId>;               ┃
+ │    backoff.ts                            │ ┃ 23    on<K extends keyof QueueEvents>(event: K, listener: (value: QueueEvents[K]) => void): () =>   ┃
+ │    errors.ts                             │ ┃   ↳ void;                                                                                           ┃
+ │    index.ts                              │ ┃ 24    start(): Promise<void>;                                                                       ┃
+ │    queue.ts                              │ ┃ 25    stop(): Promise<void>;                                                                        ┃
+ └───────────── ↓ 9 more lines ─────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 86 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+───────────────────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ──────────────────────────────────────
+esc README · tab panes · 1-3 tabs · j k scroll · d u page · gg G ends · w wrap · H F hide · o y link · R reload · / search · ? help · q back

@@ -1,0 +1,32 @@
+Home › acme/lantern › #214                                                                                                             fetched 13s ago
+  merged  acme/lantern#214                                                                                                     ada · updated 23m ago
+ Give a lease back when its worker stops mid-heartbeat
+  review needed ·  1/1 checks passing
+
+ ┌ 2 History · 4 ───────────────────────────┐ ┏ 1 Overview · 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+ │   All changes                           │ ┃What                                                                                                 ┃
+ │  │                                       │ ┃                                                                                                     ┃
+ │   fix(scheduler): give a lease back whe…│ ┃A worker that stops while a heartbeat is in flight keeps its lease until it expires. Every job of    ┃
+ │  │ d13402c  ada · 23m ago                │ ┃that lane waits up to 30 seconds for nobody.                                                         ┃
+ │  │                                       │ ┃                                                                                                     ┃
+ │▾  grace-h                        23m ago│ ┃How                                                                                                  ┃
+ │  │ Thanks. I can reproduce this on v2.7.1│ ┃                                                                                                     ┃
+ │  │ .                                     │ ┃• Lease.drop writes the row back to ready and says whether it did.                                   ┃
+ │  │                                       │ ┃• Lease.stop drops what the worker still holds, before it waits for the drain.                       ┃
+ │   feat(cli): list a dead job's last err…│ ┃                                                                                                     ┃
+ └───────────── ↓ 5 more lines ─────────────┘ ┃  for (const id of this.held()) this.drop(id);                                                       ┃
+ ┌ 4 Files ─────────────────────────────────┐ ┃                                                                                                     ┃
+ │                                    +23 −2│ ┃Case                        │ Before │ After                                                         ┃
+ │▾ src/scheduler/                          │ ┃────────────────────────────┼────────┼──────                                                         ┃
+ │    lease.ts                         +9 −2│ ┃SIGTERM with an idle worker │ 30 s   │ 0 s                                                           ┃
+ │▾ test/                                   │ ┃SIGTERM during a heartbeat  │ 30 s   │ 0 s                                                           ┃
+ │    lease.test.ts                   +10 −0│ ┃kill -9                     │ 30 s   │ 30 s                                                          ┃
+ │  CHANGELOG.md                       +4 −0│ ┃                                                                                                     ┃
+ │                                          │ ┃Closes #207.                                                                                         ┃
+ │                                          │ ┃                                                                                                     ┃
+ │                                          │ ┃                                                                                                     ┃
+ │                                          │ ┃                                                                                                     ┃
+ │                                          │ ┃                                                                                                     ┃
+ └──────────────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+───────────────────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ──────────────────────────────────────
+1/2/3/4 panes · tab focus · H history · F files · j k scroll · < > = width · w wrap · L Links (0) · o y link · R reload · / search · ? help · q back

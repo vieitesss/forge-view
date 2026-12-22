@@ -41,5 +41,5 @@ Home › acme/lantern                                                           
 ┃                              ┃ │                                                                                        │ │  │ 7cf8234  grace-h · 5d ago               │
 ┃                              ┃ │MIT © Acme                                                                              │ │  │                                         │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────────────────────────────────────────┘ └───────────── ↓ 87 more lines ──────────────┘
-────────────────────────────────────────────────── PROTOTYPE  A Flat tabs  B Code and Items  C Overview  v next layout ───────────────────────────────────────────────────
+─────────────────────────────────────────────── PROTO  D Page and tabs  A Flat tabs  B Code and Items  C Overview  v next ────────────────────────────────────────────────
 tab next pane · 1/2 PRs/Issues · j k move · enter open · space fold · h l fold/unfold · F H hide · o y link · R reload · / search · ? help · q back
