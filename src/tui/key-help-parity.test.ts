@@ -5,6 +5,8 @@
 // this holds each screen's footer ∪ `?` to the doc: a key the doc names in that screen's heading
 // that neither lists must do nothing. The frame it was pressed on, and the settings the store keeps,
 // are what say so — the key goes through the app's own key path, never a `key()` call.
+// A key the footer lists must be in the `?` too: the Local branch page's `?` once left out `R`, which
+// its footer offered.
 // The other way round, a key `?` offers must be one the screen takes: the narrow Local branch page
 // once offered `go`, which answers only beside a second column (fixed with the `wide` gate in
 // src/tui/local-view.ts).
@@ -455,6 +457,34 @@ test("a key the doc names does nothing where neither the footer nor the `?` list
   // Each side of both widths that change what a screen draws: the Preview's and the wide page's.
   for (const columns of [PREVIEW_MIN_COLUMNS - 1, WIDE_COLUMNS - 1, WIDE_COLUMNS, 160]) {
     for (const state of STATES) problems.push(...(await problemsAt(columns, state, doc)));
+  }
+  expect(problems).toEqual([]);
+});
+
+/** Words a footer opens a hint with that no `?` row spells the same way: the app adds `ctrl-o` to the
+ * drawn box itself in Debug mode, and pointing's `?` lists the four arrows. */
+const NOT_ROWS: ReadonlySet<string> = new Set(["ctrl-o", "shift-arrows"]);
+
+/** The keys a footer lists: each hint opens with its keys, and its first word that is no key ends them. */
+const footerKeys = (footer: string): string[] =>
+  footer.split(" · ").flatMap((hint) => {
+    const words = keys(hint);
+    const end = words.findIndex((word) => pressesOf(word) === null);
+    return words.slice(0, end === -1 ? words.length : end);
+  });
+
+test("a key the footer lists is in the `?` too", async () => {
+  const problems: string[] = [];
+  for (const columns of [PREVIEW_MIN_COLUMNS - 1, WIDE_COLUMNS - 1, WIDE_COLUMNS, 160]) {
+    for (const state of STATES) {
+      // The composer takes `?` as text, so it has no help of its own.
+      if (state.headings.includes("Note composer")) continue;
+      const tui = await reach(columns, state);
+      const help = new Set((state.help ?? tui.top().help()).flatMap(({ entries }) => entries.flatMap(([shortcut]) => keys(shortcut))));
+      for (const key of footerKeys(tui.screen().at(-1) ?? "")) {
+        if (!help.has(key) && !NOT_ROWS.has(key)) problems.push(`${state.name} at ${columns} columns lists \`${key}\` in the footer and not in \`?\``);
+      }
+    }
   }
   expect(problems).toEqual([]);
 });
