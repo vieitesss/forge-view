@@ -10,7 +10,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { systemClock, type Clock } from "../clock.ts";
-import { CACHE_SCHEMA_VERSION, type CommitFiles, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
+import { CACHE_SCHEMA_VERSION, type CheckRun, type CommitFiles, type Item, type ItemDetail, type ListedPR, type RepoItems } from "../github/index.ts";
 import { BASE_ANCHOR, type NewNote, type Note, type NoteAnchor, type NoteAuthor, type NoteLocation, type NoteReply } from "../notes.ts";
 import { foldRepo, repoId, subjectRepo } from "../repo-id.ts";
 
@@ -21,6 +21,12 @@ import { foldRepo, repoId, subjectRepo } from "../repo-id.ts";
 export interface Cached<T> {
   value: T;
   fetchedAt: Date;
+}
+
+/** What a PR's flags are drawn from, as one cache row holds them. */
+export interface PullRequestFlags extends Pick<ListedPR, "isDraft" | "reviewDecision" | "checks" | "copilot"> {
+  /** The detail's check runs, which count the checks; null when the listing speaks, and `checks` says their state. */
+  runs: readonly CheckRun[] | null;
 }
 
 export interface Store {
@@ -73,6 +79,12 @@ export interface Store {
   putCommitFiles(repo: string, sha: string, commit: CommitFiles): boolean;
   /** An Item's summary, from whichever of its cached detail and its cached repository listing was fetched last. */
   itemSummary(repo: string, number: number): Item | null;
+  /**
+   * A PR's flags and draft status, all from whichever of its cached detail and its open row in the
+   * listing was fetched last; null when neither is cached. A closed row carries no flags, so it never
+   * takes the detail's place.
+   */
+  pullRequestFlags(repo: string, number: number): PullRequestFlags | null;
   /**
    * Cached Items in Tracked Repositories whose Links point at this Item. Each is read from
    * whichever of its cached detail and its cached repository listing was fetched last, and it is
@@ -637,6 +649,20 @@ export function openStore(
     return fresherItem(read<ItemDetail>(itemKey(id, number)), decodeListing(read<RepoItems>(repoKey(id))), number)?.item ?? null;
   };
 
+  const pullRequestFlags = (repo: string, number: number): PullRequestFlags | null => {
+    const id = repoId(repo);
+    const row = read<RepoItems>(repoKey(id));
+    const open = row === null ? null : { fetchedAt: row.fetchedAt, items: row.value.openPRs };
+    const fresher = fresherRow(read<ItemDetail>(itemKey(id, number)), open, number);
+    if (fresher === null) return null;
+    if (fresher.from === "detail") {
+      const { item, reviewDecision, copilot, checks } = fresher.detail;
+      return { isDraft: item.isDraft, reviewDecision, copilot, checks: null, runs: checks };
+    }
+    const { isDraft, reviewDecision, copilot, checks } = fresher.item;
+    return { isDraft, reviewDecision, copilot, checks, runs: null };
+  };
+
   // The Allowlist check, the Issue lookup and the write share one transaction, as putRepo's do:
   // an untrack racing a pin leaves no pin behind, and no pin outlives its Issue closing.
   const writePin = db.transaction((repo: string, number: number): PinOutcome => {
@@ -716,6 +742,7 @@ export function openStore(
     putCommitFiles: (repo, sha, commit) =>
       writeCache(repoId(repo), commitKey(repoId(repo), sha), commit, encode(commit), []),
     itemSummary,
+    pullRequestFlags,
     incomingLinks,
     setting: (key) => selectSetting.get(key)?.value ?? null,
     putSetting: (key, value) => {
