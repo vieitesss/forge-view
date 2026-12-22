@@ -27,9 +27,6 @@ import { ALL_CHANGES, ALL_CHANGES_KEY, UNCOMMITTED_KEY, UNPUSHED_KEY, scopeKey, 
 import {
   DIFF_HINTS,
   DIFF_SECTIONS,
-  DIFF_TREE_SETTING,
-  DIFF_VIEW_SETTING,
-  DIFF_WRAP_SETTING,
   createDiffView,
   diffAnswer,
   diffTop,
@@ -37,7 +34,6 @@ import {
   drawDiffPanes,
   forgetDiff,
   placeBoxes,
-  type DiffRemembered,
   type DiffView,
 } from "./diff-view.ts";
 import { boxesOf } from "./diff-notes.ts";
@@ -358,23 +354,8 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       }
       return diffView;
     }
-    const remembered: DiffRemembered =
-      diffView === null
-        ? {
-            view: store.setting(DIFF_VIEW_SETTING),
-            tree: store.setting(DIFF_TREE_SETTING),
-            wrap: store.setting(DIFF_WRAP_SETTING),
-            width: column.widthSetting(),
-          }
-        : {
-            view: diffView.split === null ? null : diffView.split ? "split" : "stacked",
-            tree: diffView.treeShown ? "shown" : "hidden",
-            wrap: diffView.wrap ? "on" : "off",
-            width: column.widthSetting(),
-          };
     diffView = createDiffView(scope, shown, {
-      remembered,
-      remember: (key, value) => store.putSetting(key, value),
+      settings: store,
       repo: branch.repository,
       commit: scope.kind === "commit" ? scope.commit.oid : branch.head,
       comments: commentsFor(branch, shown, parent),

@@ -51,9 +51,6 @@ import { diffOwns } from "./diff-keys.ts";
 import {
   DIFF_HINTS,
   DIFF_SECTIONS,
-  DIFF_TREE_SETTING,
-  DIFF_VIEW_SETTING,
-  DIFF_WRAP_SETTING,
   createDiffView,
   diffAnswer,
   diffKey,
@@ -64,7 +61,6 @@ import {
   forgetDiff,
   placeBoxes,
   revealLine,
-  type DiffRemembered,
   type DiffView,
 } from "./diff-view.ts";
 import { boxesOf } from "./diff-notes.ts";
@@ -391,8 +387,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   const diffNotes = noteActions(deps.store, pullRequestSubject(repo, number), isTracked);
 
   /**
-   * The Diff's view of a PR's files: the store's remembered choices the first time, and the view's
-   * own after that, so a refresh that rebuilds it keeps the choices the owner made.
+   * The Diff's view of a PR's files, on the store's settings: a refresh that rebuilds it opens with the
+   * owner's last choices, made on this page or on another.
    */
   function diffFor(detail: ItemDetail, files: readonly ChangedFile[]): DiffView {
     const commitSha = state.scope.kind === "commit" ? state.scope.commit.oid : null;
@@ -420,23 +416,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       diffFrom = detail;
       return diffView;
     }
-    const remembered: DiffRemembered =
-      diffView === null
-        ? {
-            view: deps.store.setting(DIFF_VIEW_SETTING),
-            tree: deps.store.setting(DIFF_TREE_SETTING),
-            wrap: deps.store.setting(DIFF_WRAP_SETTING),
-            width: column.widthSetting(),
-          }
-        : {
-            view: diffView.split === null ? null : diffView.split ? "split" : "stacked",
-            tree: diffView.treeShown ? "shown" : "hidden",
-            wrap: diffView.wrap ? "on" : "off",
-            width: column.widthSetting(),
-          };
     diffView = createDiffView(state.scope, files, {
-      remembered,
-      remember: (key, value) => deps.store.putSetting(key, value),
+      settings: deps.store,
       repo: detail.item.repo,
       // A commit's Diff links its lines at that commit; the pull request's links at its head.
       commit: state.scope.kind === "commit" ? state.scope.commit.oid : (detail.commits.at(-1)?.oid ?? null),

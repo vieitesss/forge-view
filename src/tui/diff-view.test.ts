@@ -5,10 +5,11 @@ import type { ChangedFile } from "../github/index.ts";
 import { EPOCH } from "../fake-clock.ts";
 import { whenHighlighted } from "../highlight.ts";
 import { bordersOf } from "./borders-testing.ts";
-import { DIFF_HINTS, DIFF_SECTIONS, DIFF_TREE_WIDTH_SETTING, builtLineLists, createDiffView, diffKey, diffTop, drawDiff, drawDiffPanes, measuredBreaks, measuredHeights, revealLine, treeColumnsFor, truncateMiddle, type DiffRemembered } from "./diff-view.ts";
+import { DIFF_HINTS, DIFF_SECTIONS, DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, DIFF_VIEW_SETTING, DIFF_WRAP_SETTING, builtLineLists, createDiffView, diffKey, diffTop, drawDiff, drawDiffPanes, measuredBreaks, measuredHeights, revealLine, treeColumnsFor, truncateMiddle } from "./diff-view.ts";
 import { FRAME_LINES, tokenisedLines } from "../diff-ink.ts";
 import { DARK, LIGHT, palette, usePalette } from "./palette.ts";
 import type { PaneIntent } from "./screen.ts";
+import { settingsOf } from "./settings-testing.ts";
 import type { TabTitle } from "./chrome.ts";
 
 /** The sketch's PR: a workflow file, a nested directory of two files, a second directory, a
@@ -82,6 +83,19 @@ const FIRST = ".github/workflows/test.yml";
 /** Split's divider between the old line and the new one. */
 const DIVIDER = "│";
 
+/** The choices a test opens the Diff with, by a short name for the setting each is kept under. */
+type Remembered = { view?: string; tree?: string; wrap?: string; width?: string };
+
+const settingsFrom = (remembered: Remembered): Record<string, string> =>
+  Object.fromEntries(
+    [
+      [DIFF_VIEW_SETTING, remembered.view],
+      [DIFF_TREE_SETTING, remembered.tree],
+      [DIFF_WRAP_SETTING, remembered.wrap],
+      [DIFF_TREE_WIDTH_SETTING, remembered.width],
+    ].filter((each): each is [string, string] => each[1] !== undefined),
+  );
+
 interface Screen {
   app: ReturnType<typeof createTestApp>;
   view: ReturnType<typeof createDiffView>;
@@ -111,7 +125,7 @@ const show = (
     rows?: number;
     files?: ChangedFile[];
     /** The choices the run before left in the store. */
-    remembered?: DiffRemembered;
+    remembered?: Remembered;
     /** Where a choice made now goes. */
     remember?: (key: string, value: string) => void;
     /** The Diff's own rect, when a test needs the diff area's width to be exact. */
@@ -127,8 +141,7 @@ const show = (
 ): Screen => {
   const links: PaneIntent[] = [];
   const view = createDiffView({ kind: "all" }, options.files ?? FILES, {
-    remembered: options.remembered,
-    remember: options.remember,
+    settings: settingsOf(settingsFrom(options.remembered ?? {}), options.remember),
     repo: options.repo,
     commit: options.commit,
   });
@@ -1182,7 +1195,7 @@ test("the remembered s and F are what the Diff opens with", () => {
   expect(split.view.focus).toBe("tree");
 });
 
-test("s and F write the choice through the callback, so the next run opens the same way", () => {
+test("s and F write the choice to the settings, so the next run opens the same way", () => {
   const written: string[] = [];
   const screen = show({ columns: 200, remember: (key, value) => written.push(`${key}=${value}`) });
   screen.draw();
@@ -1812,20 +1825,15 @@ test("a press on the tree's edge takes its width, a drag moves it, and letting g
 
 test("a page draws the tree and patch in rects it chooses, while width keys and divider mouse measure its area", () => {
   const written: string[] = [];
-  let widthSetting = "";
-  const view = createDiffView({ kind: "all" }, FILES, {
-    remember: (key, value) => {
-      written.push(`${key}=${value}`);
-      if (key === DIFF_TREE_WIDTH_SETTING) widthSetting = value;
-    },
-  });
+  const settings = settingsOf({}, (key, value) => written.push(`${key}=${value}`));
+  const view = createDiffView({ kind: "all" }, FILES, { settings });
   const area = { x: 2, y: 1, columns: 120, rows: 18 };
   const initial = treeColumnsFor(area.columns, "");
   const app = createTestApp({
     columns: 130,
     rows: 20,
     view: (frame) => {
-      const width = treeColumnsFor(area.columns, widthSetting);
+      const width = treeColumnsFor(area.columns, settings.setting(DIFF_TREE_WIDTH_SETTING));
       const tree = { x: area.x, y: 6, columns: width, rows: 8 };
       const patch = { x: area.x + width + 1, y: area.y, columns: area.columns - width - 1, rows: area.rows };
       drawDiffPanes(frame, { area, tree, patch }, view, frame.theme, EPOCH, { number: "3", words: "Diff" });

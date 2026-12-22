@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestApp, type Frame, type Key, type MouseAction, type MouseButton } from "tui";
 
 import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, createDiffView, type DiffView } from "./diff-view.ts";
+import { settingsOf } from "./settings-testing.ts";
 import { createWideColumn, leftColumn } from "./wide-page.ts";
 
 test("the left column splits its height evenly between History and Files, the right pane beside it", () => {
@@ -156,18 +157,6 @@ const mouse = (action: MouseAction, x: number, button: MouseButton = "left"): Ke
   alone: true,
   mouse: { action, button, x, y: 1 },
 });
-
-/** A store's settings for the width controller: its remembered values, and its two methods. */
-const settingsOf = (initial: Record<string, string> = {}) => {
-  const values = new Map(Object.entries(initial));
-  return {
-    values,
-    setting: (name: string): string | null => values.get(name) ?? null,
-    putSetting: (name: string, value: string): void => {
-      values.set(name, value);
-    },
-  };
-};
 
 /** A frame with only the rect the divider's measurement reads. */
 const frameOf = (columns: number): Frame => createTestApp({ columns, rows: 8, view: () => {} }).frame;
@@ -393,13 +382,9 @@ test("the wide column's own keys flip panes, walk them with Tab and move the wid
 });
 
 test("the narrow page's openDiffPane opens the Diff tab and gives the keys to the tree or patch", () => {
-  const store = settingsOf();
+  const store = settingsOf({ [DIFF_TREE_SETTING]: "hidden" });
   const order: string[] = [];
-  const remembered = { tree: "hidden" };
-  const view = createDiffView({ kind: "all" }, [], {
-    remembered,
-    remember: (name, value) => store.putSetting(name, value),
-  });
+  const view = createDiffView({ kind: "all" }, [], { settings: store });
   const column = createWideColumn({
     store,
     historySetting: "tui.test.history",

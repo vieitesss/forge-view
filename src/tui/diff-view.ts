@@ -1,9 +1,8 @@
 // The Diff tab's view: the changed files as a tree on the left, their patches on the right, one
 // file's rows stacked or the old and new side by side. src/diff.ts reads the patches and pairs the
 // rows; this module owns what the keys do to what is drawn. The view the owner last chose, whether
-// the tree shows and whether lines wrap are remembered, so `createDiffView` takes them and
-// `diffKey` writes a new one through the callback it was given: this module never reads the store
-// itself. A code line starts cut at the pane's edge and `h`/`l` scroll it sideways, the gutter and
+// the tree shows and whether lines wrap are remembered, so `createDiffView` takes the settings they are
+// kept in and `diffKey` writes a new one there. A code line starts cut at the pane's edge and `h`/`l` scroll it sideways, the gutter and
 // its numbers staying where they are; `w` wraps it instead, and the row it goes on in keeps the
 // code column. `o`/`y` name the cursor's line on GitHub, which the mount opens or copies. A code
 // line's characters take the colours its language gives them once `src/highlight.ts` has them; until
@@ -17,6 +16,7 @@ import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
 import { BASE_ANCHOR, WORKING_TREE_ANCHOR, linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnswer, type NoteDraft, type NoteSide, type NoteWrite } from "../notes.ts";
+import type { Store } from "../store/index.ts";
 import { cutCells, cutText, cellsWidth, TAB_MARK, TAB_WIDTH, tailOf, unitAt, wrapCells, type Cut, type Stretch } from "./cells.ts";
 import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, splitPanes, type Notice, type TabbedTitle, type TabTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
@@ -76,7 +76,22 @@ const CHOICES = {
 /** What the Diff remembers, key by key, and what the value under it may be: one of a key's choices,
  * or a count of columns for the tree. */
 type DiffSettings = { [K in keyof typeof CHOICES]: (typeof CHOICES)[K][number] } & { [DIFF_TREE_WIDTH_SETTING]: string };
-type DiffSettingKey = keyof DiffSettings;
+
+/** The part of the store the Diff's choices are kept in. */
+export type DiffSettingStore = Pick<Store, "setting" | "putSetting">;
+
+/** The settings of a view made without a store: its choices last as long as it does. */
+const ownSettings = (): DiffSettingStore => {
+  const kept = new Map<string, string>();
+  return { setting: (key) => kept.get(key) ?? null, putSetting: (key, value) => void kept.set(key, value) };
+};
+
+/** Writes a choice the owner made, so every view and the next run show it. */
+const remember = <K extends keyof DiffSettings>(view: DiffView, key: K, value: DiffSettings[K]): void => view.settings.putSetting(key, value);
+
+/** The owner's choice under `key`, or null when they have made none. */
+const choiceOf = <K extends keyof typeof CHOICES>(settings: DiffSettingStore, key: K): (typeof CHOICES)[K][number] | null =>
+  oneOf<(typeof CHOICES)[K][number]>(settings.setting(key), CHOICES[key]);
 
 /** The tree's columns: its share of the Diff until the owner sets one, a `DIVIDER_STEP` at a time by
  * `<` and `>`, and never so narrow the tree has fewer than `TREE_MIN` columns or so wide the patch
@@ -126,8 +141,8 @@ export type NoteWriter = (draft: NoteDraft, body: string) => NoteWrite;
 
 /**
  * What the Diff's box keys ask of the Notes module, handed in by the page as a whole: `src/notes.ts`
- * owns who may write what and the refusals, and the store holds the rows. This module never reads the
- * store itself.
+ * owns who may write what and the refusals, and the store holds the rows. This module never reads
+ * Notes from the store itself.
  */
 export interface NoteActions {
   /** Whether the page's repository is still one of the owner's Tracked Repositories: a box left open
@@ -228,28 +243,19 @@ export interface DiffView {
   split: boolean | null;
   /** What the last draw showed, so `s` flips it without knowing the pane's width. */
   showsSplit: boolean;
-  /** Writes a choice the owner made, so the next run opens the same way; a no-op without a store. */
-  remember: <K extends DiffSettingKey>(key: K, value: DiffSettings[K]) => void;
+  /** Where the owner's choices are kept: the store's settings, or the view's own without a store. */
+  settings: DiffSettingStore;
   /** A `z` that `z`, `space` or `enter` makes a chord: where the cursor's line then goes. */
   halfZ: boolean;
 }
 
-/** The owner's remembered choices, as the store keeps them: `DIFF_VIEW_SETTING`,
- * `DIFF_TREE_SETTING` and `DIFF_WRAP_SETTING`. Anything else, or nothing at all, is the default:
- * the width decides the view, the tree shows, and lines are cut at the pane's edge. */
-export interface DiffRemembered {
-  view?: string | null;
-  tree?: string | null;
-  wrap?: string | null;
-  width?: string | null;
-}
-
-/** What the Diff carries in from the run before: the choices already made, where a new one goes, and
- * the PR's place on GitHub, which the links name. */
+/** What the page gives the Diff: the settings the owner's choices are kept in, the PR's place on
+ * GitHub, which the links name, and its Comments. */
 export interface DiffOptions {
-  remembered?: DiffRemembered;
-  /** Writes a choice the owner makes: the screen hands it the store's `putSetting`. */
-  remember?: <K extends DiffSettingKey>(key: K, value: DiffSettings[K]) => void;
+  /** The owner's choices, by `DIFF_VIEW_SETTING`, `DIFF_TREE_SETTING`, `DIFF_WRAP_SETTING` and
+   * `DIFF_TREE_WIDTH_SETTING`. Anything else under one, or nothing at all, is the default: the width
+   * decides the view, the tree shows, and lines are cut at the pane's edge. */
+  settings?: DiffSettingStore;
   /** The PR's repository, `owner/name`, and the commit its head is at: what a link to the cursor's
    * line names. Either missing, `o`/`y` say nothing. */
   repo?: string | null;
@@ -267,7 +273,7 @@ export interface DiffOptions {
 export function showTree(view: DiffView): void {
   if (!view.treeShown) {
     view.treeShown = true;
-    view.remember(DIFF_TREE_SETTING, "shown");
+    remember(view, DIFF_TREE_SETTING, "shown");
   }
   view.focus = "tree";
 }
@@ -280,9 +286,10 @@ export function createDiffView(scope: DiffScope, files: readonly ChangedFile[], 
     if (!startsOpen(file)) folded.add(file.path);
     return { file, rows: file.patch ? parsePatch(file.patch) : [] };
   });
-  const chosen = oneOf(options.remembered?.view, CHOICES[DIFF_VIEW_SETTING]);
+  const settings = options.settings ?? ownSettings();
+  const chosen = choiceOf(settings, DIFF_VIEW_SETTING);
   const split = chosen === null ? null : chosen === "split";
-  const treeShown = oneOf(options.remembered?.tree, CHOICES[DIFF_TREE_SETTING]) !== "hidden";
+  const treeShown = choiceOf(settings, DIFF_TREE_SETTING) !== "hidden";
   return {
     scope,
     files: entries,
@@ -302,16 +309,16 @@ export function createDiffView(scope: DiffScope, files: readonly ChangedFile[], 
     oldAnchor: options.oldAnchor === undefined ? BASE_ANCHOR : options.oldAnchor,
     revealNote: null,
     treeShown,
-    treeWidth: rememberedWidth(options.remembered?.width),
+    treeWidth: rememberedWidth(settings.setting(DIFF_TREE_WIDTH_SETTING)),
     area: null,
     dragging: false,
-    wrap: oneOf(options.remembered?.wrap, CHOICES[DIFF_WRAP_SETTING]) === "on",
+    wrap: choiceOf(settings, DIFF_WRAP_SETTING) === "on",
     left: 0,
     repo: options.repo ?? null,
     commit: options.commit ?? null,
     split,
     showsSplit: split === true,
-    remember: options.remember ?? (() => {}),
+    settings,
     halfZ: false,
   };
 }
@@ -1543,7 +1550,7 @@ function diffOwnKey(view: DiffView, key: Key, plain: boolean): boolean | PaneInt
   if (plain && key.text === "F") {
     view.treeShown = !view.treeShown;
     if (!view.treeShown) view.focus = "diff";
-    view.remember(DIFF_TREE_SETTING, view.treeShown ? "shown" : "hidden");
+    remember(view, DIFF_TREE_SETTING, view.treeShown ? "shown" : "hidden");
     return true;
   }
   // The tree's width is a choice like `F`: `<` and `>` move it four columns and `=` puts the share
@@ -1554,7 +1561,7 @@ function diffOwnKey(view: DiffView, key: Key, plain: boolean): boolean | PaneInt
   if (plain && key.text === "s") {
     view.split = !view.showsSplit;
     view.showsSplit = view.split;
-    view.remember(DIFF_VIEW_SETTING, view.split ? "split" : "stacked");
+    remember(view, DIFF_VIEW_SETTING, view.split ? "split" : "stacked");
     return true;
   }
   // `w` is a choice like `s`: the lines wrap under their code column from now on, which is every
@@ -1562,7 +1569,7 @@ function diffOwnKey(view: DiffView, key: Key, plain: boolean): boolean | PaneInt
   if (plain && key.text === "w") {
     view.wrap = !view.wrap;
     view.left = 0;
-    view.remember(DIFF_WRAP_SETTING, view.wrap ? "on" : "off");
+    remember(view, DIFF_WRAP_SETTING, view.wrap ? "on" : "off");
     return true;
   }
   // `o`/`y` name the line the diff's cursor is on, from either pane: the tree's `]`/`[` move that
@@ -1605,7 +1612,7 @@ function anchorKey(view: DiffView, anchor: Anchor): boolean {
 /** Remembers the tree's width as the store spells it: its columns, or the empty value that means the
  * owner has chosen the tree's own share again. */
 const rememberWidth = (view: DiffView, width: number | null): void =>
-  view.remember(DIFF_TREE_WIDTH_SETTING, width === null ? "" : String(width));
+  remember(view, DIFF_TREE_WIDTH_SETTING, width === null ? "" : String(width));
 
 /** The tree's width as the divider holds it: its columns, or null for the tree's own share. */
 const dividerOf = (view: DiffView): Divider => ({ width: view.treeWidth, dragging: view.dragging });
