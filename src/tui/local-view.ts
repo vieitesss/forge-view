@@ -488,13 +488,13 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
   };
 
   const diffHelp = (wide: boolean, column = false): readonly HelpSection[] => [
-    { name: EVERYWHERE, entries: everywhere("move in the tree, scroll the diff", "first / last row or line", { back: "q esc" }) },
+    { name: EVERYWHERE, entries: everywhere("move in the tree, scroll the diff", "first / last row or line", { back: "q esc", reload: "reload the branch's clone" }) },
     pageKeys(wide, column),
     ...DIFF_SECTIONS,
   ];
 
   const historyHelp = (wide: boolean, column = false): readonly HelpSection[] => [
-    { name: EVERYWHERE, entries: everywhere("move between entries", "first / last entry", { back: "q esc" }) },
+    { name: EVERYWHERE, entries: everywhere("move between entries", "first / last entry", { back: "q esc", reload: "reload the branch's clone" }) },
     pageKeys(wide, column),
     {
       name: "History",
