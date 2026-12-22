@@ -587,7 +587,10 @@ export function openStore(
   });
 
   /** A cached listing already decoded, so one repository's items are read once for many lookups. */
-  type DecodedListing = { fetchedAt: Date; items: Item[] };
+  type DecodedListing<Row extends Item = Item> = { fetchedAt: Date; items: Row[] };
+
+  /** Which of an Item's two cache rows was fetched last. */
+  type FresherRow<Row extends Item> = { from: "listing"; item: Row } | { from: "detail"; detail: ItemDetail };
 
   /** The fresher of an Item's two cache rows: the Item to show, and every Link it carries. */
   type FreshestItem = { item: Item; links: Item["links"] };
@@ -607,15 +610,26 @@ export function openStore(
   // brought — an Issue the page cached open and the listing since saw close. A tie goes to the
   // listing: it is the row a poll keeps current, and the one the pin rule is judged against. A
   // listing that does not carry the Item says nothing about it (open issues stop at 100), so it
-  // never takes the detail's place. A listing carries only the Links its body writes, never those
-  // a comment writes — those come with the detail — so a listing that wins keeps its detail's too.
+  // never takes the detail's place.
+  const fresherRow = <Row extends Item>(
+    detail: Cached<ItemDetail> | null,
+    listing: DecodedListing<Row> | null,
+    number: number,
+  ): FresherRow<Row> | null => {
+    const item = listing?.items.find((each) => each.number === number) ?? null;
+    if (listing !== null && item !== null && (detail === null || listing.fetchedAt.getTime() >= detail.fetchedAt.getTime())) {
+      return { from: "listing", item };
+    }
+    return detail === null ? null : { from: "detail", detail: detail.value };
+  };
+
+  // A listing carries only the Links its body writes, never those a comment writes — those come with
+  // the detail — so a listing that wins keeps its detail's too.
   const fresherItem = (detail: Cached<ItemDetail> | null, listing: DecodedListing | null, number: number): FreshestItem | null => {
-    const listedItem = listing === null ? null : (listing.items.find((item) => item.number === number) ?? null);
-    const listingFetchedLast =
-      listing !== null && listedItem !== null && (detail === null || listing.fetchedAt.getTime() >= detail.fetchedAt.getTime());
-    if (listingFetchedLast) return { item: listedItem, links: [...listedItem.links, ...(detail?.value.item.links ?? [])] };
-    if (detail !== null) return { item: detail.value.item, links: detail.value.item.links };
-    return listedItem === null ? null : { item: listedItem, links: listedItem.links };
+    const fresher = fresherRow(detail, listing, number);
+    if (fresher === null) return null;
+    if (fresher.from === "detail") return { item: fresher.detail.item, links: fresher.detail.item.links };
+    return { item: fresher.item, links: [...fresher.item.links, ...(detail?.value.item.links ?? [])] };
   };
 
   const itemSummary = (repo: string, number: number): Item | null => {
