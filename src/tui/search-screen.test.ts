@@ -534,7 +534,9 @@ test("Search finds a Local branch by part of its name, and enter opens its page"
   expect(text.split("\n")[0]).toContain(`Home › ${repo.remote} › ${repo.branch}`);
 });
 
-test("a Local branch page under another shows the History choice made on the one above it", async () => {
+/** A TUI of `columns` with two Local branches, `first` and `second`, and `openBranch` to open one of
+ * them through Search, over the page on screen. */
+const twoBranches = (columns: number): { tui: Tui; openBranch: (name: string) => Promise<string> } => {
   // The worktree is not there: the page draws its panes without a git read to wait for.
   const branch: LocalBranch = {
     repository: "acme/busy",
@@ -552,13 +554,20 @@ test("a Local branch page under another shows the History choice made on the one
     prunable: false,
   };
   const branches = [branch, { ...branch, branch: "second" }];
-  const tui = build({ local: () => [{ repo: "acme/busy", branches, lastError: null }] });
+  const tui = build({ columns, local: () => [{ repo: "acme/busy", branches, lastError: null }] });
   tui.store.track("acme/busy");
-  const openBranch = async (name: string): Promise<string> => {
-    await tui.press("/");
-    await tui.type(name);
-    return tui.press("enter");
+  return {
+    tui,
+    openBranch: async (name) => {
+      await tui.press("/");
+      await tui.type(name);
+      return tui.press("enter");
+    },
   };
+};
+
+test("a Local branch page under another shows the History choice made on the one above it", async () => {
+  const { tui, openBranch } = twoBranches(160);
   await openBranch("first");
   expect(await tui.press("2")).toContain("┏ 2 History");
 
