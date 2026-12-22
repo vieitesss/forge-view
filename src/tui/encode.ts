@@ -52,10 +52,14 @@ export interface EncodedPane {
   keys?: string;
 }
 
+/** Every kind of Screen the app has. A new Screen adds its kind here, and src/tui/keymap-doc.test.ts
+ * then does not compile until it draws that Screen's `?` and names its whole-screen snapshot. */
+type ScreenKind = "home" | "repo" | "item" | "local" | "search";
+
 /** What one Screen gives a Debug comment: its entry in the `stack` — the kind it is, `s`, and the
  * fields that differ from their defaults — and the panes the last draw put on screen. */
 export interface ScreenEncoding {
-  stack: { s: string } & Record<string, unknown>;
+  stack: { s: ScreenKind } & Record<string, unknown>;
   panes: readonly EncodedPane[];
 }
 

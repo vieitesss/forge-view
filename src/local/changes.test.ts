@@ -10,7 +10,6 @@ import {
   commitChanges,
   commitCount,
   commitsSince,
-  dirtyState,
   githubRemote,
   mainCheckout,
   mergeBase,
@@ -18,25 +17,26 @@ import {
   resolveCommit,
   worktrees,
 } from "./index.ts";
+import { readStatus } from "./changes.ts";
 import { cloneRefs } from "./repo.ts";
 import { throwawayRepo } from "./throwaway.ts";
 
 const repo = throwawayRepo();
 afterAll(() => repo.cleanup());
 
-test("dirtyState separates staged, unstaged and untracked, and ignores what .gitignore excludes", async () => {
-  expect(await dirtyState(repo.worktree)).toEqual({
+test("readStatus separates staged, unstaged and untracked, and ignores what .gitignore excludes", async () => {
+  expect(await readStatus(repo.worktree)).toMatchObject({
     ok: true,
-    value: { staged: true, unstaged: true, untracked: true, dirty: true },
+    value: { state: { staged: true, unstaged: true, untracked: true, dirty: true } },
   });
-  expect(await dirtyState(repo.main)).toEqual({
+  expect(await readStatus(repo.main)).toEqual({
     ok: true,
-    value: { staged: false, unstaged: false, untracked: false, dirty: false },
+    value: { state: { staged: false, unstaged: false, untracked: false, dirty: false }, output: "" },
   });
   writeFileSync(join(repo.main, "ignored.txt"), "ignored\n");
-  expect(await dirtyState(repo.main)).toEqual({
+  expect(await readStatus(repo.main)).toEqual({
     ok: true,
-    value: { staged: false, unstaged: false, untracked: false, dirty: false },
+    value: { state: { staged: false, unstaged: false, untracked: false, dirty: false }, output: "" },
   });
 });
 
@@ -188,7 +188,7 @@ test("every read leaves refs, index and working trees byte-for-byte unchanged", 
     await resolveCommit(repo.worktree, repo.headSha),
     await mergeBase(repo.worktree, "origin/main", "HEAD"),
     await commitCount(repo.worktree, repo.pushedSha, "HEAD"),
-    await dirtyState(repo.worktree),
+    await readStatus(repo.worktree),
     await commitsSince(repo.worktree, repo.pushedSha),
     await changedFiles(repo.worktree, repo.baseSha, "HEAD"),
     await changedFiles(repo.worktree, "HEAD", null),

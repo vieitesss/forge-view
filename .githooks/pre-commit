@@ -1,3 +1,5 @@
 #!/bin/sh
 # Installed by `bun install` (the prepare script sets core.hooksPath to .githooks).
-exec bun run check
+bun run check || exit
+# Last, so the warning is the line the author reads. It never blocks, not even by failing.
+bun scripts/commit-size.ts || :

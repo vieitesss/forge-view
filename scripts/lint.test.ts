@@ -7,6 +7,7 @@ import {
   reExportRule,
   sqliteExecRule,
   timingRule,
+  unusedExports,
   violationsFor,
 } from "./lint.ts";
 
@@ -196,4 +197,54 @@ test("a template-literal ghost is a literal too, and a comment that names the lo
       ].join("\n"),
     ),
   ).toEqual([4]);
+});
+
+/** The exports the unused-export rule reports in a repo of these files, as `path:line name`. */
+const unusedIn = (files: Record<string, string>, kept: Array<{ path: string; name: string }> = []): string[] =>
+  unusedExports(new Map(Object.entries(files)), kept).map(({ path, line, message }) => `${path}:${line} ${message.split(":")[0]}`);
+
+test("an export only tests use is reported, a value or a type, and one the app imports is not", () => {
+  const files = {
+    "src/a.ts": "export const used = 1;\nexport const tested = 2;\nexport interface Shape {}\nexport type { Other };\n",
+    "src/a.test.ts": 'import { used, tested, type Shape } from "./a.ts";\n',
+    "src/main.ts": 'import { used as one } from "./a.ts";\n',
+  };
+  expect(unusedIn(files)).toEqual(["src/a.ts:2 tested", "src/a.ts:3 Shape"]);
+  // A script is a caller as good as the app, and a module that serves tests is not one.
+  expect(unusedIn({ ...files, "scripts/try.ts": 'import { tested, type Shape } from "../src/a.ts";\n' })).toEqual([]);
+  expect(unusedIn({ ...files, "src/a-testing.ts": 'import { tested } from "./a.ts";\nexport const helper = tested;\n' })).toHaveLength(2);
+});
+
+test("a folder's index.ts is a use only when the app takes the name from it", () => {
+  const files = {
+    "src/f/x.ts": "export const x = 1;\nexport const y = 2;\nexport type Z = 3;\n",
+    "src/f/index.ts": 'export { x, y as why, type Z } from "./x.ts";\n',
+    "src/f/x.test.ts": 'import { x, why } from "./index.ts";\n',
+    "src/main.ts": 'import { why, type Z } from "./f/index.ts";\n',
+  };
+  expect(unusedIn(files)).toEqual(["src/f/x.ts:1 x"]);
+  expect(unusedIn({ ...files, "src/f/index.ts": 'export * from "./x.ts";\n', "src/main.ts": 'import { x } from "./f/index.ts";\n' })).toEqual([
+    "src/f/x.ts:2 y",
+    "src/f/x.ts:3 Z",
+  ]);
+});
+
+test("an export its own module uses is let through, but not one only named or calling itself", () => {
+  expect(unusedIn({ "src/a.ts": "export const LIMIT = 1;\nexport const run = (): number => LIMIT;\nconsole.log({ run });\n" })).toEqual([]);
+  expect(
+    unusedIn({ "src/a.ts": "export function again(): void { again(); }\n// again\nconst box = { again: 1 };\nconsole.log(box.again);\n" }),
+  ).toEqual(["src/a.ts:1 again"]);
+});
+
+test("a module taken whole has every export used", () => {
+  const module = { "src/a.ts": "export const x = 1;\n" };
+  expect(unusedIn({ ...module, "src/main.ts": 'import * as a from "./a.ts";\n' })).toEqual([]);
+  expect(unusedIn({ ...module, "src/main.ts": 'const a = await import("./a.ts");\n' })).toEqual([]);
+  expect(unusedIn({ ...module, "src/main.ts": 'type A = import("./a.ts").A;\n' })).toEqual([]);
+});
+
+test("a kept export is let through, and an entry nothing needs any more is reported", () => {
+  const kept = [{ path: "src/a.ts", name: "count" }];
+  expect(unusedIn({ "src/a.ts": "export const count = 1;\n" }, kept)).toEqual([]);
+  expect(unusedIn({ "src/a.ts": "export const other = 1;\n" }, kept)).toEqual(["src/a.ts:1 other", "scripts/lint.ts:1 remove src/a.ts#count from KEPT_FOR_TESTS"]);
 });

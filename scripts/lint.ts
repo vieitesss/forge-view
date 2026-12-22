@@ -3,6 +3,7 @@
 // Output: one `path:line: message` per violation; exit code 1 when there is any.
 
 import { Glob } from "bun";
+import { posix } from "node:path";
 import ts from "typescript";
 
 export type Rule = {
@@ -202,6 +203,140 @@ export const sqliteExecRule: Rule = {
   check: (line) => (/\bdb\.exec\(/.test(line) ? SQLITE_EXEC : null),
 };
 
+/** Modules that serve the tests under a name that does not say so (`*.test.ts` and `*-testing.ts` do). */
+const TEST_SUPPORT: ReadonlySet<string> = new Set([
+  "src/counting-store.ts",
+  "src/fake-clock.ts",
+  "src/fixtures.ts",
+  "src/local/throwaway.ts",
+  "src/settle.ts",
+  "src/tui/keymap-doc.ts",
+  "src/tui/printable.ts",
+]);
+
+/** Whether a module is a test or serves only tests: its exports are theirs, and its imports are no use. */
+const servesTests = (path: string): boolean => /(?:\.test|-testing)\.ts$/.test(path) || TEST_SUPPORT.has(path);
+
+/** Exports the app never uses, kept on purpose. An entry the app starts to use, or that is gone, fails. */
+const KEPT_FOR_TESTS: ReadonlyArray<{ path: string; name: string }> = [
+  // Counters: a test counts the work a module did, as the timing rule asks.
+  { path: "src/diff-ink.ts", name: "tokenisedLines" },
+  { path: "src/highlight.ts", name: "highlighterBuilds" },
+  { path: "src/tui/body.ts", name: "tagScanReads" },
+  { path: "src/tui/diff-view.ts", name: "builtLineLists" },
+  { path: "src/tui/diff-view.ts", name: "measuredBreaks" },
+  { path: "src/tui/diff-view.ts", name: "measuredHeights" },
+  { path: "src/tui/markdown.ts", name: "fencedLinesRead" },
+];
+
+/** What an export the app never uses is told. */
+const UNUSED = "nothing outside the tests uses this export: delete it, or move it to a *-testing.ts module";
+
+/** One module as the unused-export rule reads it. A `*` name stands for every export of a module. */
+interface ModuleLinks {
+  /** What it declares and exports, but for the names its own code uses. */
+  unusedHere: Array<{ name: string; line: number }>;
+  /** What it imports, by the module that hands it over. */
+  imports: Array<{ path: string; name: string }>;
+  /** What it re-exports: the name it gives, and the module and name it comes from. */
+  handsOn: Array<{ as: string; path: string; name: string }>;
+}
+
+/** Whether an identifier reads the name it spells, rather than declaring it or naming a property. */
+const readsName = (node: ts.Identifier): boolean =>
+  ts.isShorthandPropertyAssignment(node.parent) || (node.parent as { name?: ts.Node }).name !== node;
+
+/** The names a statement exports by its own `export` keyword, each with the node that declares it. */
+const declaredExports = (statement: ts.Statement): Array<{ name: string; node: ts.Node }> => {
+  if (!ts.canHaveModifiers(statement)) return [];
+  if (!ts.getModifiers(statement)?.some((each) => each.kind === ts.SyntaxKind.ExportKeyword)) return [];
+  const nodes = ts.isVariableStatement(statement) ? statement.declarationList.declarations : [statement];
+  return nodes.flatMap((node) => {
+    const name = (node as { name?: ts.Node }).name;
+    return name !== undefined && ts.isIdentifier(name) ? [{ name: name.text, node }] : [];
+  });
+};
+
+const linksOf = (path: string, text: string): ModuleLinks => {
+  const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+  const links: ModuleLinks = { unusedHere: [], imports: [], handsOn: [] };
+  /** The repo file a relative specifier names, or null for a package's. */
+  const target = (specifier: ts.Node | undefined): string | null =>
+    specifier !== undefined && ts.isStringLiteral(specifier) && specifier.text.startsWith(".")
+      ? posix.join(posix.dirname(path), specifier.text)
+      : null;
+  const reads = new Map<string, number[]>();
+  const walk = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
+    if (ts.isIdentifier(node) && readsName(node)) reads.set(node.text, [...(reads.get(node.text) ?? []), node.pos]);
+    // `import("…")` as a call or in a type hands over the whole module.
+    const whole =
+      ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
+        ? target(node.arguments[0])
+        : ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)
+          ? target(node.argument.literal)
+          : null;
+    if (whole !== null) links.imports.push({ path: whole, name: "*" });
+    ts.forEachChild(node, walk);
+  };
+  walk(file);
+  for (const statement of file.statements) {
+    if (ts.isImportDeclaration(statement)) {
+      const from = target(statement.moduleSpecifier);
+      const bindings = statement.importClause?.namedBindings;
+      if (from === null || bindings === undefined) continue;
+      if (ts.isNamespaceImport(bindings)) links.imports.push({ path: from, name: "*" });
+      else for (const each of bindings.elements) links.imports.push({ path: from, name: (each.propertyName ?? each.name).text });
+    } else if (ts.isExportDeclaration(statement)) {
+      const from = target(statement.moduleSpecifier);
+      if (from === null) continue;
+      const clause = statement.exportClause;
+      if (clause === undefined) links.handsOn.push({ as: "*", path: from, name: "*" });
+      else if (ts.isNamespaceExport(clause)) links.handsOn.push({ as: clause.name.text, path: from, name: "*" });
+      else for (const each of clause.elements) links.handsOn.push({ as: each.name.text, path: from, name: (each.propertyName ?? each.name).text });
+    } else {
+      for (const { name, node } of declaredExports(statement)) {
+        // A function that calls itself is no use of it.
+        if (reads.get(name)?.some((at) => at < node.pos || at >= node.end)) continue;
+        links.unusedHere.push({ name, line: file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1 });
+      }
+    }
+  }
+  return links;
+};
+
+/**
+ * The exports no code but a test's uses, across the whole repo: `files` is every module's text by its
+ * path. A re-export is no use by itself, so a name only a folder's `index.ts` hands on is unused too.
+ * An export its own module uses is let through: the app runs it, and the test reaches it by name.
+ */
+export const unusedExports = (
+  files: ReadonlyMap<string, string>,
+  kept: ReadonlyArray<{ path: string; name: string }> = KEPT_FOR_TESTS,
+): Array<{ path: string; line: number; message: string }> => {
+  const modules = new Map([...files].filter(([path]) => !servesTests(path)).map(([path, text]) => [path, linksOf(path, text)]));
+  const used = new Set<string>();
+  const use = (path: string, name: string): void => {
+    if (used.has(`${path}#${name}`)) return;
+    used.add(`${path}#${name}`);
+    for (const hand of modules.get(path)?.handsOn ?? []) {
+      if (hand.as === "*") use(hand.path, name);
+      else if (name === "*" || hand.as === name) use(hand.path, hand.name);
+    }
+  };
+  for (const { imports } of modules.values()) for (const { path, name } of imports) use(path, name);
+  const waived = new Set(kept.map(({ path, name }) => `${path}#${name}`));
+  const found = [...modules].flatMap(([path, { unusedHere }]) =>
+    unusedHere
+      .filter(({ name }) => !used.has(`${path}#${name}`) && !used.has(`${path}#*`))
+      .filter(({ name }) => !waived.delete(`${path}#${name}`))
+      .map(({ name, line }) => ({ path, line, message: `${name}: ${UNUSED}` })),
+  );
+  // A waiver nothing needs any more hides the next finding of its name.
+  const stale = [...waived].map((entry) => ({ path: "scripts/lint.ts", line: 1, message: `remove ${entry} from KEPT_FOR_TESTS: it is used or gone` }));
+  return [...found, ...stale];
+};
+
 const rules: Rule[] = [
   timingRule,
   reExportRule,
@@ -244,6 +379,14 @@ if (import.meta.main) {
         }
       }
     }
+  }
+  const files = new Map<string, string>();
+  for (const pattern of ["src/**/*.ts", "scripts/**/*.ts", ".claude/skills/**/*.ts"]) {
+    for await (const path of new Glob(pattern).scan({ cwd: ".", dot: true })) files.set(path, await Bun.file(path).text());
+  }
+  for (const found of unusedExports(files)) {
+    console.log(`${found.path}:${found.line}: ${found.message}`);
+    violations++;
   }
   if (violations) {
     console.log(`lint: ${violations} violation(s)`);
