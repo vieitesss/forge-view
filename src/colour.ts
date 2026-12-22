@@ -1,6 +1,5 @@
-// WCAG's colour maths in one place: how light a `#rrggbb` reads, how far apart two of them are, and a
-// shade of the way from one to another. The TUI's palette (src/tui/palette.ts) picks its tones by
-// this measure.
+// WCAG's colour maths in one place: how light a colour reads, and how far apart two of them are. The
+// TUI's palette (src/tui/palette.ts) picks its tones by this measure.
 
 /** A colour's three channels, each 0–255. */
 export type Rgb = readonly [number, number, number];
@@ -35,16 +34,4 @@ export const contrastOf = (one: Rgb, other: Rgb): number => {
   const [lighter, darker] =
     luminanceOf(one) >= luminanceOf(other) ? [luminanceOf(one), luminanceOf(other)] : [luminanceOf(other), luminanceOf(one)];
   return (lighter + 0.05) / (darker + 0.05);
-};
-
-/** How light a `#rrggbb` colour reads, as WCAG measures it. */
-export const luminance = (colour: string): number => luminanceOf(channelsOf(colour));
-
-/** WCAG's contrast ratio of two `#rrggbb` colours: 1 at the same colour, 21 for black on white. */
-export const contrast = (one: string, other: string): number => contrastOf(channelsOf(one), channelsOf(other));
-
-/** `share` of the way from `one` to `other`, on whole channels: a shade between the two colours. */
-export const blend = (one: string, other: string, share: number): string => {
-  const [from, to] = [channelsOf(one), channelsOf(other)];
-  return hexOf(from.map((channel, at) => channel + ((to[at] ?? channel) - channel) * share));
 };
