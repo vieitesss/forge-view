@@ -239,7 +239,7 @@ test("narrowing carries the left column's width into the Diff's own tree", () =>
 test("the wide column owns its panes' visibility, focus and keys", () => {
   const store = settingsOf();
   const historySetting = "tui.test.history";
-  const view = createDiffView({ kind: "all" }, []);
+  const view = createDiffView({ kind: "all" }, [], { settings: store });
   let hasFiles = true;
   let forgotten = 0;
   const column = createWideColumn({
@@ -295,7 +295,7 @@ test("the wide column owns its panes' visibility, focus and keys", () => {
 test("the wide column settles the keys off hidden panes and lays out its panes", () => {
   const historySetting = "tui.test.history";
   const store = settingsOf({ [historySetting]: "hidden" });
-  const view = createDiffView({ kind: "all" }, []);
+  const view = createDiffView({ kind: "all" }, [], { settings: store });
   let hasFiles = true;
   const column = createWideColumn({
     store,
@@ -309,7 +309,7 @@ test("the wide column settles the keys off hidden panes and lays out its panes",
   expect(column.focus).toBe("diff");
 
   column.setFocus("files");
-  view.treeShown = false;
+  store.putSetting(DIFF_TREE_SETTING, "hidden");
   column.settleFocus();
   expect(column.focus).toBe("diff");
 
@@ -340,7 +340,7 @@ test("the wide column settles the keys off hidden panes and lays out its panes",
 test("the wide column's own keys flip panes, walk them with Tab and move the width", () => {
   const store = settingsOf();
   const historySetting = "tui.test.history";
-  const view = createDiffView({ kind: "all" }, []);
+  const view = createDiffView({ kind: "all" }, [], { settings: store });
   let forgotten = 0;
   const column = createWideColumn({
     store,

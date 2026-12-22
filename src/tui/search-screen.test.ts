@@ -581,6 +581,22 @@ test("a Local branch page under another shows the History choice made on the one
   expect(back).toContain("┏ 3 Diff");
 });
 
+for (const columns of [160, 120]) {
+  test(`at ${columns} columns a Local branch page under another shows the Files choice made on the one above it`, async () => {
+    const { tui, openBranch } = twoBranches(columns);
+    await openBranch("first");
+    expect(await tui.press("4")).toContain("┏ 4 Files");
+
+    expect((await openBranch("second")).split("\n")[0]).toContain("› second");
+    await tui.press("F");
+    const back = await tui.press("q");
+
+    expect(back.split("\n")[0]).toContain("Home › acme/busy › first");
+    expect(back).not.toMatch(/[┌┏] 4 Files/u);
+    expect(back).toMatch(/┏ 3 /u);
+  });
+}
+
 test("`enter` on a prunable Local branch result opens nothing, so no git runs in it", async () => {
   const branch: LocalBranch = {
     repository: "acme/busy",

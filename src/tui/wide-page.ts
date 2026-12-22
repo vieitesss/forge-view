@@ -3,7 +3,7 @@
 
 import type { Frame, Key, Rect } from "tui";
 
-import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, showTree, treeColumnsFor, type DiffView } from "./diff-view.ts";
+import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, showTree, treeColumnsFor, treeShownIn, type DiffView } from "./diff-view.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerEdge } from "./divider.ts";
 
 /** The terminal columns from which a page sets its panes side by side. */
@@ -230,13 +230,9 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
    * time, since a page pushed over this one can change it. */
   const historyShown = (): boolean => options.store.setting(options.historySetting) !== "hidden";
 
-  /** Whether the Files pane exists and shows: a page's, and the store's choice unless the owner
-   * toggled the tree's own key, which shares the setting. */
-  const filesShown = (): boolean => {
-    if (!options.hasFiles()) return false;
-    const view = options.diffView();
-    return view !== null ? view.treeShown : options.store.setting(DIFF_TREE_SETTING) !== "hidden";
-  };
+  /** Whether the Files pane exists and shows: a page's, and the store's choice, which the Diff's own
+   * tree shares. */
+  const filesShown = (): boolean => options.hasFiles() && treeShownIn(options.store);
 
   /** Whether the left column shows a pane or a fold rather than the rail. */
   const columnShown = (): boolean => historyShown() || filesShown();
@@ -276,7 +272,6 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     const view = options.diffView();
     if (!options.hasFiles() || filesShown() === shown) return;
     options.store.putSetting(DIFF_TREE_SETTING, shown ? "shown" : "hidden");
-    if (view !== null) view.treeShown = shown;
     if (!shown && focus === "files") setFocus("diff");
     if (!shown && view !== null && view.focus === "tree") view.focus = "diff";
   };

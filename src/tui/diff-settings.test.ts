@@ -32,6 +32,131 @@ const pressAbove = (page: Page, key: string): void => {
   expect(page.screen()[0]).toContain("#8");
 };
 
+/** Leaves the page above with esc and types `keys`, all in one read of the terminal: the first of them
+ * reaches the page under it before that page has drawn. */
+const backTyping = (page: Page, keys: string): void => page.app.input(`\x1b[27u${keys}`);
+
+/** The screen of #7 once `key` was pressed on #8 above it, and the one it draws when `key` is pressed
+ * on it directly: the first must be the second. */
+const bothWays = (columns: number, keys: string[], key: string): { before: string; back: string; direct: string } => {
+  const page = under(columns, keys);
+  const before = page.text();
+  pressAbove(page, key);
+  page.app.press("q");
+  const back = page.text();
+  const other = under(columns, keys);
+  other.app.press(key);
+  return { before, back, direct: other.text() };
+};
+
+/** Keys that leave the patch's cursor well past the first pane of rows. */
+const DEEP = ["3", ...Array<string>(6).fill("d")];
+
+for (const columns of [160, 120]) {
+  test(`at ${columns} columns the page under another comes back with the Files choice made above it`, () => {
+    const { before, back, direct } = bothWays(columns, ["4"], "F");
+    expect(before).toContain("┏ 4 Files");
+    expect(back).not.toMatch(/[┌┏] 4 Files/u);
+    expect(back).toMatch(/┏ .*3 Diff/u);
+    expect(back).toBe(direct);
+  });
+
+  test(`at ${columns} columns the page under another comes back in the Split chosen above it, at its place`, () => {
+    const { before, back, direct } = bothWays(columns, DEEP, "s");
+    expect(before).not.toMatch(/old \d+ +│/u);
+    expect(back).toMatch(/old \d+ +│/u);
+    expect(back).toBe(direct);
+  });
+
+  test(`at ${columns} columns the page under another comes back with the wrap chosen above it, at its place`, () => {
+    // Stepped sideways first: a wrapped line shows every column, so the step goes with the cut.
+    const { before, back, direct } = bothWays(columns, [...DEEP, "l"], "w");
+    expect(before).not.toContain("↳");
+    expect(back).toContain("↳");
+    expect(back).toBe(direct);
+  });
+
+  test(`at ${columns} columns the first key back acts on the patch when the page above hid Files`, () => {
+    const page = under(columns, ["3", "4"]);
+    pressAbove(page, "F");
+    backTyping(page, "j");
+    const direct = under(columns, ["3", "4", "F", "j"]);
+    expect(page.text()).toMatch(/┏ .*3 Diff/u);
+    expect(page.text()).toBe(direct.text());
+  });
+
+  test(`at ${columns} columns the first gg back goes to the patch's top when the page above hid Files`, () => {
+    const page = under(columns, [...DEEP, "4"]);
+    pressAbove(page, "F");
+    backTyping(page, "gg");
+    const direct = under(columns, [...DEEP, "4", "F", "g", "g"]);
+    expect(page.text()).toBe(direct.text());
+  });
+
+  for (const [key, setting, value] of [["s", "tui.diff.view", "stacked"], ["w", "tui.diff.wrap", "off"]] as const) {
+    test(`at ${columns} columns the first ${key} back turns off what the page above turned on`, () => {
+      const page = under(columns, ["3"]);
+      const before = page.text();
+      pressAbove(page, key);
+      backTyping(page, key);
+      expect(page.store.setting(setting)).toBe(value);
+      expect(page.text()).toBe(before);
+    });
+  }
+
+  test(`at ${columns} columns the first F back shows the Files the page above hid`, () => {
+    const page = under(columns, ["3"]);
+    const before = page.text();
+    pressAbove(page, "F");
+    page.app.press("q");
+    page.app.press("F");
+    expect(page.store.setting("tui.diff.tree")).toBe("shown");
+    expect(page.text()).toBe(before);
+  });
+}
+
+for (const key of ["s", "w"]) {
+  test(`${key} on the page above ends the selection of the page under it, whose rows it moved`, () => {
+    const page = under(160, ["3", "j", "j", "V", "j", "j"]);
+    pressAbove(page, key);
+    backTyping(page, "c");
+    expect(page.text()).toMatch(/Note on src\/claims\.ts line \d/u);
+  });
+}
+
+test("one draw reads the settings as often for a long patch as for a short one", () => {
+  // Reading a setting is a query: the draw takes each choice once and hands it to its rows.
+  const reads = (lines: number): number => {
+    const page = show({ columns: 160, rows: 30 });
+    page.store.track("acme/busy");
+    page.store.putSetting("tui.diff.wrap", "on");
+    page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files: [changed("src/long.unknownext", context(lines))], commits: [commit(HEAD)] }));
+    page.app.press("3");
+    page.text();
+    const { setting } = page.store;
+    let count = 0;
+    page.store.setting = (key) => {
+      count += 1;
+      return setting(key);
+    };
+    page.text();
+    return count;
+  };
+  const short = reads(2);
+  expect(short).toBeGreaterThan(0);
+  expect(reads(2000)).toBe(short);
+});
+
+test("Files hidden above widens the patch into Split, which ends the selection of the page under it", () => {
+  // No view was ever chosen: the patch follows its width, 110 columns beside Files and 156 without.
+  const page = under(160, ["3", "j", "j", "V", "j", "j"]);
+  for (const each of ["L", "enter", "H", "F", "q"]) page.app.press(each);
+  expect(page.text()).toMatch(/same \d+ .*│/u);
+  expect(page.store.setting("tui.diff.view")).toBeNull();
+  page.app.press("c");
+  expect(page.text()).toMatch(/Note on src\/claims\.ts line \d/u);
+});
+
 test("a page whose files changed while it was under another is built again with the choice made above it", () => {
   const page = under(160, ["3"]);
   pressAbove(page, "w");
