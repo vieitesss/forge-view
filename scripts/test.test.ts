@@ -327,8 +327,12 @@ const processRuns = (): {
   start: (run: string, call: string, args?: string[]) => Bun.Subprocess<"ignore", "ignore", "pipe">;
   /** The next suite to start, in the order they do. */
   started: () => Promise<StartedSuite>;
+  /** The most suites that have waited here at the same time. */
+  mostAtOnce: () => number;
   stop: () => void;
 } => {
+  let waiting = 0;
+  let most = 0;
   let server!: Bun.Server<undefined>;
   const suites = new ReadableStream<StartedSuite>({
     start: (controller) => {
@@ -338,7 +342,9 @@ const processRuns = (): {
         fetch: async (request) => {
           const { promise, resolve } = Promise.withResolvers<void>();
           controller.enqueue({ ...((await request.json()) as { run: string; pid: number }), finish: resolve });
+          most = Math.max(most, ++waiting);
           await promise;
+          waiting--;
           return new Response();
         },
       });
@@ -373,6 +379,7 @@ const processRuns = (): {
       if (value === undefined) throw new Error("no suite started");
       return value;
     },
+    mostAtOnce: () => most,
     stop: () => {
       for (const child of children) child.kill("SIGKILL");
       // Ends the request of a suite whose wrapper is gone, which ends the suite.
@@ -408,3 +415,76 @@ test.each([
     runs.stop();
   }
 }, 15_000);
+
+/** The call a queued run of the tests below makes, on a lock of their own beside its script. */
+const queued = (limitSeconds: number): string =>
+  `runQueued(args, ${limitSeconds}, import.meta.dir + "/gate.lock")`;
+
+/** What a run writes to stderr from here to its end, or to the end of a line it has started. */
+const readStderr = async (run: Bun.Subprocess<"ignore", "ignore", "pipe">, to: "line" | "end"): Promise<string> => {
+  const reader = run.stderr.getReader();
+  let output = "";
+  while (to === "end" || !output.includes("\n")) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    output += new TextDecoder().decode(value);
+  }
+  reader.releaseLock();
+  return output;
+};
+
+test("a full run waits for the one before it, and the wait uses none of its limit", async () => {
+  const runs = processRuns();
+  try {
+    const limit = 3;
+    const first = runs.start("first", queued(60));
+    const firstSuite = await runs.started();
+    const second = runs.start("second", queued(limit));
+    expect(await readStderr(second, "line")).toContain(`waiting for the full run of process ${first.pid} in `);
+
+    // A run of a named file starts beside the holder. Left stuck, its kill marks `limit` seconds of waiting.
+    const named = runs.start("named", queued(limit), ["x.test.ts"]);
+    expect((await runs.started()).run).toBe("named");
+    expect(await named.exited).toBe(124);
+
+    firstSuite.finish();
+    expect(await first.exited).toBe(0);
+    const secondSuite = await runs.started();
+    expect(secondSuite.run).toBe("second");
+    secondSuite.finish();
+    expect(await second.exited).toBe(0);
+    expect(await readStderr(second, "end")).not.toContain("waiting");
+  } finally {
+    runs.stop();
+  }
+}, 30_000);
+
+test("a killed holder frees the lock for one waiter only", async () => {
+  const runs = processRuns();
+  try {
+    const killed = runs.start("killed", queued(60));
+    const killedSuite = await runs.started();
+    const waiters = new Map(["a", "b"].map((name) => [name, runs.start(name, queued(60))]));
+    for (const waiter of waiters.values()) expect(await readStderr(waiter, "line")).toContain(`waiting for the full run of process ${killed.pid} in `);
+
+    killed.kill("SIGKILL");
+    killedSuite.finish();
+    let suite = await runs.started();
+    // A third run finds the lock held by the waiter that took it over.
+    const late = runs.start("late", queued(60));
+    expect(await readStderr(late, "line")).toContain(`waiting for the full run of process ${waiters.get(suite.run)?.pid} in `);
+
+    const order = [suite.run];
+    while (order.length < 3) {
+      suite.finish();
+      suite = await runs.started();
+      order.push(suite.run);
+    }
+    suite.finish();
+    expect(runs.mostAtOnce()).toBe(1);
+    expect(order.sort()).toEqual(["a", "b", "late"]);
+    expect(await Promise.all([...waiters.values(), late].map((run) => run.exited))).toEqual([0, 0, 0]);
+  } finally {
+    runs.stop();
+  }
+}, 30_000);

@@ -6,6 +6,10 @@
  * Arguments pass through to `bun test`.
  */
 
+import { join } from "node:path";
+
+import { holdingGateLock } from "./gate-lock.ts";
+
 /** The whole suite runs in about 20 seconds on an idle machine and up to 95 on a loaded one; a run past
  * this limit is stuck, not slow. */
 export const LIMIT_SECONDS = 180;
@@ -195,4 +199,30 @@ export const runTests = async (
   return code;
 };
 
-if (import.meta.main) process.exit(await runTests(process.argv.slice(2)));
+/** The lock every worktree of this repository shares: in the git directory, where git never lists it. */
+const gateLock = (): string => {
+  const git = Bun.spawnSync(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], {
+    cwd: import.meta.dir,
+    env: withoutGit(),
+    stderr: "pipe",
+  });
+  if (!git.success) throw new Error(`test: no git directory for the gate's lock: ${git.stderr.toString()}`);
+  return join(git.stdout.toString().trim(), "forge-view-gate.lock");
+};
+
+/**
+ * `runTests`, one full run at a time: several at once load the machine until tests that run real
+ * git pass their own limits. A run of named files starts at once. The limit starts with the run, so
+ * waiting uses none of it. A test passes its own `lock`: the gate that runs it holds the real one.
+ */
+export const runQueued = async (
+  args: string[],
+  limitSeconds = LIMIT_SECONDS,
+  lock?: string,
+): Promise<number> => {
+  const run = (): Promise<number> => runTests(args, limitSeconds);
+  const namesFiles = args.some((arg) => !arg.startsWith("-"));
+  return namesFiles ? run() : holdingGateLock(lock ?? gateLock(), toStderr, run);
+};
+
+if (import.meta.main) process.exit(await runQueued(process.argv.slice(2)));
