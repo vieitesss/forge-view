@@ -21,15 +21,17 @@ export interface WorktreeStatus {
   output: string;
 }
 
-/** Reads `git status --porcelain` once and separates staged, unstaged and untracked;
+const parseZList = (raw: string): string[] => raw.split("\0").filter((entry) => entry !== "");
+
+/** Reads `git status --porcelain -z` once and separates staged, unstaged and untracked;
  * `.gitignore` decides what counts as untracked. */
 export async function readStatus(path: string): Promise<LocalResult<WorktreeStatus>> {
-  const out = await gitText(path, ["status", "--porcelain", "--untracked-files=normal", "--no-renames"]);
+  const out = await gitText(path, ["status", "--porcelain", "-z", "--untracked-files=normal", "--no-renames"]);
   if (!out.ok) return out;
   let staged = false;
   let unstaged = false;
   let untracked = false;
-  for (const line of out.value.split(/\r?\n/)) {
+  for (const line of parseZList(out.value)) {
     if (line.length < 2) continue;
     const index = line[0];
     const worktree = line[1];
@@ -175,8 +177,6 @@ const untrackedFile = (root: string, path: string): ChangedFile => {
     return noPatch;
   }
 };
-
-const parseZList = (raw: string): string[] => raw.split("\0").filter((entry) => entry !== "");
 
 /**
  * Changed files with GitHub-shaped patches. `to` names the second ref, or null for the working tree;
