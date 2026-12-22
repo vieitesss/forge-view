@@ -199,10 +199,11 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     return scopes;
   };
 
-  /** The Diff's title for a scope: All changes, the Local scopes' own words, or a commit's. */
-  const titleWords = (branch: LocalBranch | null): string => {
+  /** The Diff's title for a scope: the Local scopes' own words, a commit's, or for All changes
+   * `Diff` on the wide page, as on the Item page, and `All changes` below that. */
+  const titleWords = (branch: LocalBranch | null, wide: boolean): string => {
     const unpushed = branch?.lastPushedFallback === true ? `vs origin/${branch.branch} (PR head not fetched)` : "Unpushed";
-    return scopeWords(scope, "All changes", { unpushed, uncommitted: "Uncommitted" });
+    return scopeWords(scope, wide ? "Diff" : "All changes", { unpushed, uncommitted: "Uncommitted" });
   };
 
   /** The changed files of one scope, read through the local git module. */
@@ -462,9 +463,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       words:
         which === "history"
           ? `History · ${scopesOf(branch).length + commits.length}`
-          : wide
-            ? "Diff"
-            : titleWords(branch),
+          : titleWords(branch, wide),
     };
   };
 

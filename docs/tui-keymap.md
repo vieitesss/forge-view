@@ -260,17 +260,18 @@ pane at 150 columns or wider (one tab below, with the other folded to its line),
 branch to the poller's faster loop while open.
 
 At 150 columns or wider the left column holds `2 History` over `4 Files` in an even split, and the
-right pane is `3 Diff` alone. A hidden pane folds to its title line in its place and the pane beside
-it takes the room; with both hidden the left column is a one-cell rail holding `H` at its top and
-`F` at its middle, with no divider. `H` and `F` hide or show their pane (remembered); hiding the
-pane with the keys hands them to the right pane. `1`/`go` and `3`/`gd` focus the right Diff without
-moving the left column; `2`/`gh` and `4`/`gf` focus the History or the Files tree, showing it when
-hidden, without changing the Diff. `enter` or `l` on a file in Files opens the Diff at that file
-with the keys on it. The left column's width is `tui.diff.treeWidth` (shared with the Diff tree):
-`<`, `>` and `=` or dragging the divider resize it whenever the column shows, whatever the Diff
-shows, and the rail has no divider. With fewer than six rows one left pane opens — the one with the
-keys, or History when the right pane has them — and nothing is written to the settings until there
-is room.
+right pane is the Diff alone. Its title is `3 Diff` for All changes, and otherwise names the scope
+it shows: `3 commit <sha> · <subject>`, `3 Unpushed` or `3 Uncommitted`. A hidden pane folds to its
+title line in its place and the pane beside it takes the room; with both hidden the left column is a
+one-cell rail holding `H` at its top and `F` at its middle, with no divider. `H` and `F` hide or
+show their pane (remembered); hiding the pane with the keys hands them to the right pane. `1`/`go`
+and `3`/`gd` focus the right Diff without moving the left column; `2`/`gh` and `4`/`gf` focus the
+History or the Files tree, showing it when hidden, without changing the Diff. `enter` or `l` on a
+file in Files opens the Diff at that file with the keys on it. The left column's width is
+`tui.diff.treeWidth` (shared with the Diff tree): `<`, `>` and `=` or dragging the divider resize it
+whenever the column shows, whatever the Diff shows, and the rail has no divider. With fewer than six
+rows one left pane opens — the one with the keys, or History when the right pane has them — and
+nothing is written to the settings until there is room.
 
 | Key | Action |
 |---|---|

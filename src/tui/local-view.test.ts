@@ -678,13 +678,13 @@ test("H, F, 2, 4 and the chords move the keys and show panes without changing th
 
   // `1` and `3` put the keys on the right pane without changing its scope or the left column.
   tui.app.press("1");
-  expect(holdsKeys(await tui.text(), "3 Diff")).toBe(true);
+  expect(holdsKeys(await tui.text(), "3 Unpushed")).toBe(true);
   expect(showsPane(await tui.text(), "2 History")).toBe(true);
   expect(showsPane(await tui.text(), "4 Files")).toBe(true);
   expect(await tui.text()).not.toContain("one.txt");
   tui.app.press("2");
   tui.app.press("3");
-  expect(holdsKeys(await tui.text(), "3 Diff")).toBe(true);
+  expect(holdsKeys(await tui.text(), "3 Unpushed")).toBe(true);
   expect(await tui.text()).not.toContain("one.txt");
 
   // `F` hides Files from the Diff, leaving the keys on the right; `4` shows Files and focuses it.
@@ -692,7 +692,7 @@ test("H, F, 2, 4 and the chords move the keys and show panes without changing th
   const filesHidden = await tui.text();
   expect(showsPane(filesHidden, "4 Files")).toBe(false);
   expect(filesHidden).toContain("4 Files");
-  expect(holdsKeys(filesHidden, "3 Diff")).toBe(true);
+  expect(holdsKeys(filesHidden, "3 Unpushed")).toBe(true);
   expect(store.setting(DIFF_TREE_SETTING)).toBe("hidden");
   tui.app.press("4");
   expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
@@ -705,7 +705,7 @@ test("H, F, 2, 4 and the chords move the keys and show panes without changing th
   expect(showsPane(historyHidden, "2 History")).toBe(false);
   expect(holdsKeys(historyHidden, "4 Files")).toBe(true);
   expect(store.setting(LOCAL_HISTORY_SETTING)).toBe("hidden");
-  expect(historyHidden).not.toContain("Unpushed");
+  expect(historyHidden).not.toContain("Unpushed · 2 commits");
   tui.app.press("2");
   expect(holdsKeys(await tui.text(), "2 History")).toBe(true);
   expect(store.setting(LOCAL_HISTORY_SETTING)).toBe("shown");
@@ -713,7 +713,7 @@ test("H, F, 2, 4 and the chords move the keys and show panes without changing th
 
   // `H` hides History from History, and the keys move to the right pane.
   tui.app.press("H");
-  expect(holdsKeys(await tui.text(), "3 Diff")).toBe(true);
+  expect(holdsKeys(await tui.text(), "3 Unpushed")).toBe(true);
   expect(store.setting(LOCAL_HISTORY_SETTING)).toBe("hidden");
 
   // `gh`, `gf`, `go` and `gd` match 2, 4, 1 and 3 from the right pane, showing hidden panes.
@@ -726,11 +726,52 @@ test("H, F, 2, 4 and the chords move the keys and show panes without changing th
   expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
   tui.app.press("g");
   tui.app.press("o");
-  expect(holdsKeys(await tui.text(), "3 Diff")).toBe(true);
+  expect(holdsKeys(await tui.text(), "3 Unpushed")).toBe(true);
   tui.app.press("g");
   tui.app.press("d");
-  expect(holdsKeys(await tui.text(), "3 Diff")).toBe(true);
+  expect(holdsKeys(await tui.text(), "3 Unpushed")).toBe(true);
   expect(await tui.text()).not.toContain("one.txt");
+});
+
+test("the wide page's Diff title names the scope it shows, with History hidden too", async () => {
+  const tui = show({ columns: 160, rows: 40 });
+  await tui.waitFor("README.md");
+  expect(holdsKeys(await loaded(tui), "3 Diff ━")).toBe(true);
+
+  // Each History entry under All changes, and the title its Diff takes.
+  const picks = [
+    "3 Unpushed ━",
+    "3 Uncommitted ━",
+    `3 commit ${tui.repo.localShas[0]!.slice(0, 7)} · three ━`,
+    `3 commit ${tui.repo.localShas[1]!.slice(0, 7)} · two ━`,
+  ];
+  for (const title of picks) {
+    tui.app.press("2");
+    tui.app.press("j");
+    tui.app.press("enter");
+    tui.app.press("H");
+    const shown = await loaded(tui);
+    expect(shown).not.toContain("┌ 2 History");
+    expect(holdsKeys(shown, title)).toBe(true);
+  }
+
+  tui.app.press("a");
+  expect(holdsKeys(await loaded(tui), "3 Diff ━")).toBe(true);
+});
+
+test("a commit subject wider than the Diff pane is cut inside the pane's border", async () => {
+  const repo = copyRepo();
+  gitIn(repo.worktree, ["commit", "-q", "--no-verify", "-m", `Start ${"long ".repeat(40)}end`]);
+  const head = gitIn(repo.worktree, ["rev-parse", "HEAD"]);
+  const tui = show({ repo, columns: 150, rows: 30, snapshot: branchSnapshot(repo.worktree, { head }) });
+  await tui.waitFor("README.md");
+  await tui.press("2", head.slice(0, 7));
+  for (let entry = 0; entry < 3; entry += 1) tui.app.press("j");
+  tui.app.press("enter");
+  const shown = await loaded(tui);
+  const title = shown.split("\n").find((line) => line.includes("3 commit"));
+  expect(title).toContain(`┌ 3 commit ${head.slice(0, 7)} · Start long long`);
+  expect(title).toMatch(/… ┐$/);
 });
 
 test("the rail has no divider: width keys and a drag there move nothing", async () => {
@@ -1058,7 +1099,7 @@ test("the Diff shows All changes with untracked files, and History picks each sc
   tui.app.press("enter");
   let after = await loaded(tui);
   expect(after).not.toContain("one.txt");
-  expect(after).toContain("3 Diff");
+  expect(after).toContain("3 Unpushed");
   for (const file of ["README.md", "assets/logo.bin", "three.txt", "staged.txt", "untracked.txt"]) {
     expect(after).toContain(file);
   }
@@ -1121,7 +1162,7 @@ test("a fallback Unpushed says which origin ref it compares against", async () =
   tui.app.press("enter");
   const picked = await loaded(tui);
   expect(picked).not.toContain("one.txt");
-  expect(picked).toContain("3 Diff");
+  expect(picked).toContain("3 vs origin/feature (PR head not fetched)");
   expect(picked).toContain("staged.txt");
 });
 
@@ -1265,7 +1306,7 @@ test("a Note written on Uncommitted anchors to the working tree and shows on All
   tui.app.press("enter");
   await loaded(tui);
   const unpushed = await tui.press("3", "Does this retry?");
-  expect(unpushed).toContain("3 Diff");
+  expect(unpushed).toContain("3 Unpushed");
   expect(unpushed).toContain("Does this retry?");
   expect(unpushed).not.toContain("Outdated");
 });
