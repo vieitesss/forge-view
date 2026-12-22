@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { runTests } from "./test.ts";
 
@@ -314,3 +314,97 @@ test("the quiet-mode tests hold whatever VERBOSE the caller set", async () => {
   expect(code).toBe(0);
   expect(output).toContain(" 1 pass");
 }, 30_000);
+
+/** A suite that has started and waits for the test to end it. */
+type StartedSuite = { run: string; pid: number; finish: () => void };
+
+/**
+ * Runs of the wrapper as processes of their own, over a suite whose one test reports here when it
+ * starts and passes when told to finish. The tests await those reports, never a delay.
+ */
+const processRuns = (): {
+  /** Starts a run called `run`; `call` is the expression its process exits with. */
+  start: (run: string, call: string, args?: string[]) => Bun.Subprocess<"ignore", "ignore", "pipe">;
+  /** The next suite to start, in the order they do. */
+  started: () => Promise<StartedSuite>;
+  stop: () => void;
+} => {
+  let server!: Bun.Server<undefined>;
+  const suites = new ReadableStream<StartedSuite>({
+    start: (controller) => {
+      server = Bun.serve({
+        port: 0,
+        idleTimeout: 0,
+        fetch: async (request) => {
+          const { promise, resolve } = Promise.withResolvers<void>();
+          controller.enqueue({ ...((await request.json()) as { run: string; pid: number }), finish: resolve });
+          await promise;
+          return new Response();
+        },
+      });
+    },
+  }).getReader();
+  const children: Bun.Subprocess[] = [];
+  const file = testFile(`test("waits", async () => {
+    await fetch(process.env.SUITE_URL, {
+      method: "POST",
+      body: JSON.stringify({ run: process.env.SUITE_RUN, pid: process.pid }),
+    });
+  }, 60_000);`);
+  const dir = dirname(file);
+  return {
+    start: (run, call, args = []) => {
+      const script = join(dir, `${run}.ts`);
+      writeFileSync(
+        script,
+        `import * as wrapper from ${JSON.stringify(join(import.meta.dir, "test.ts"))};\n` +
+          `const args = process.argv.slice(2);\nprocess.exit(await wrapper.${call});\n`,
+      );
+      const child = Bun.spawn([process.execPath, script, ...args], {
+        cwd: dir,
+        env: { ...process.env, SUITE_URL: server.url.href, SUITE_RUN: run },
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+      children.push(child);
+      return child;
+    },
+    started: async () => {
+      const { value } = await suites.read();
+      if (value === undefined) throw new Error("no suite started");
+      return value;
+    },
+    stop: () => {
+      for (const child of children) child.kill("SIGKILL");
+      // Ends the request of a suite whose wrapper is gone, which ends the suite.
+      void server.stop(true);
+    },
+  };
+};
+
+/** Whether the process `pid` is still there. */
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test.each([
+  ["SIGINT", 130],
+  ["SIGTERM", 143],
+  ["SIGHUP", 129],
+] as const)("%s stops the suite before the wrapper exits %d", async (signal, code) => {
+  const runs = processRuns();
+  try {
+    const wrapper = runs.start("stopped", "runTests(args)");
+    const suite = await runs.started();
+    wrapper.kill(signal);
+    await wrapper.exited;
+    expect(alive(suite.pid)).toBe(false);
+    expect(wrapper.exitCode).toBe(code);
+  } finally {
+    runs.stop();
+  }
+}, 15_000);

@@ -142,8 +142,12 @@ const failureOutput = (output: string): string => {
  */
 const DRAIN_MS = 1000;
 
+/** The signals that ask this process to stop, and the exit code a shell reads for each. */
+const STOPS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 } as const;
+
 /**
- * Runs `bun test` with `args`, killing it after `limitSeconds`, and resolves to the exit code. Its
+ * Runs `bun test` with `args`, killing it after `limitSeconds`, and resolves to the exit code. A
+ * signal that stops this process kills the run first, so no suite outlives its wrapper. Its
  * output and the closing lines go to `write`; the suite's own test of this wrapper collects them,
  * since its fixtures fail on purpose and would read as a failure in the gate's log.
  */
@@ -158,12 +162,23 @@ export const runTests = async (
     timeout: limitSeconds * 1000,
     killSignal: "SIGKILL",
   });
+  let stopped: number | null = null;
+  const stops = Object.entries(STOPS).map(([signal, code]) => {
+    const stop = (): void => {
+      stopped = code;
+      child.kill("SIGKILL");
+    };
+    process.on(signal, stop);
+    return () => process.off(signal, stop);
+  });
   let output = "";
   const collect: Write = (text) => {
     output += text;
   };
   const drained = Promise.all([relay(child.stdout, collect), relay(child.stderr, collect)]);
   const code = await child.exited;
+  for (const unlisten of stops) unlisten();
+  if (stopped !== null) return stopped;
   await Promise.race([drained, Bun.sleep(DRAIN_MS)]);
   if (child.signalCode === "SIGKILL") {
     write(output);
