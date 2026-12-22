@@ -29,9 +29,6 @@ export interface Chunk {
   readonly state: GrammarState | null;
 }
 
-/** Which file a block of a patch is: the old file's lines, or the new one's. */
-export type Side = "old" | "new";
-
 /**
  * The languages this module highlights, by the name Shiki gives each, and each a module of its own
  * so only the languages on screen are ever parsed. `languageOf` maps a path to one of these.
@@ -161,9 +158,8 @@ const FENCES = new Map<string, Language>([
  * row's added band, and its orange 3.30:1, under the 4.5:1 code text needs. */
 const THEME = { light: "github-light-default", dark: "github-dark-default" } as const;
 
-/** How many blocks one cache keeps, as the Markdown cache keeps its bodies: a Diff of a large PR
- * asks for every hunk of every file it has shown, and the frames after it ask for them again. It is
- * bounded all the same, so a run cannot grow it without end. */
+/** How many fenced blocks the cache keeps, as the Markdown cache keeps its bodies: bounded, so a run
+ * cannot grow it without end. */
 const KEEP = 256;
 
 /** The path's language, from its extension: null for a path nothing here highlights, and for a
@@ -239,7 +235,7 @@ function plainColours(): { light: string; dark: string } | null {
   return plainInk;
 }
 
-/** The block cache, by the text it was made from and the path it belongs to. */
+/** The fenced blocks read whole, by the fence's info string and the text. */
 const cache = new Map<string, Highlighted>();
 
 /** What to call once the tokens are there: a draw cannot wait for them, so it asks to be drawn
@@ -423,39 +419,20 @@ function readRun(at: HighlighterCore, language: Language, text: string, state: G
   return { tokens, state: after };
 }
 
-/** A block of `language`, cached under `key`: the one place a whole block is tokenised and kept.
- * Null while the highlighter is loading, and for a language nothing here highlights, or one whose
- * grammar would not load. */
-function block(language: Language | null, key: string, text: string): Highlighted | null {
-  if (language === null || unusable || broken.has(language)) return null;
-  const known = cache.get(key);
-  if (known !== undefined) return known;
-  const at = highlighter;
-  if (at === null || !loaded.has(language)) {
-    ask(language);
-    return null;
-  }
-  const block = tokenise(at, language, text, null).tokens;
-  keep(key, block);
-  return block;
-}
-
-/**
- * `text` — one hunk's old lines or its new ones — highlighted as one block of `path`'s language, one
- * array of tokens per line. Null while the highlighter is still loading, and null for a path nothing
- * here highlights: either way the caller draws what it draws today.
- */
-export function highlight(path: string, side: Side, text: string): Highlighted | null {
-  return block(languageOf(path), `${path}\u0000${side}\u0000${text}`, text);
-}
-
 /**
  * `text` — a Markdown body's fenced block, its lines between the fences — highlighted as the language
- * the fence's `info` names, one array of tokens per line. Null as `highlight` is: while the
- * highlighter loads, and for a fence whose language nothing here highlights.
+ * the fence's `info` names, one array of tokens per line, and kept for every body that shows the same
+ * block. Null while the highlighter is loading, for a fence whose language nothing here highlights,
+ * and for one whose grammar would not load.
  */
 export function highlightFence(info: string, text: string): Highlighted | null {
-  return block(fenceLanguage(info), `\u0000fence\u0000${info}\u0000${text}`, text);
+  const key = `${info}\u0000${text}`;
+  const known = cache.get(key);
+  if (known !== undefined) return known;
+  const chunk = highlightFenceChunk(info, text, null);
+  if (chunk === null) return null;
+  keep(key, chunk.tokens);
+  return chunk.tokens;
 }
 
 /**

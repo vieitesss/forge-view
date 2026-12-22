@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 
 import { parsePatch, type Row } from "./diff.ts";
 import { whenHighlighted } from "./highlight.ts";
-import { inkFor, type Ink } from "./diff-ink.ts";
+import { inkFor, tokenisedLines, type Ink } from "./diff-ink.ts";
 
 /** Asks to be told when the highlighter next has something new: false when nothing is loading, so
  * nothing will land. */
@@ -91,6 +91,13 @@ test("every row's tokens put the row's own text back together", async () => {
       expect(tokens.map((token) => token.text).join("")).toBe(row.text);
     }
   }
+});
+
+test("a hunk is tokenised once, however many frames ask for it", async () => {
+  await inkReady();
+  const before = tokenisedLines();
+  await inkReady();
+  expect(tokenisedLines()).toBe(before);
 });
 
 test("a file whose path nothing highlights has no ink", () => {

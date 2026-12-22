@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { highlight, highlighterBuilds, fenceLanguage, languageOf, whenHighlighted, type Highlighted } from "./highlight.ts";
+import { fenceLanguage, highlightChunk, highlightFence, highlighterBuilds, languageOf, whenHighlighted, type Highlighted } from "./highlight.ts";
 
 /** A promise that settles once the highlighter has landed, whether it already had or not: the draw
  * cannot wait for it, so a test waits instead. */
@@ -8,6 +8,17 @@ const highlighted = (): Promise<void> =>
   new Promise((resolve) => {
     if (!whenHighlighted(resolve)) resolve();
   });
+
+/** What `read` answers once the language it asks for has landed. */
+const ready = async <T>(read: () => T | null): Promise<T> => {
+  const now = read();
+  if (now !== null) return now;
+  await highlighted();
+  return read()!;
+};
+
+/** `text` as the Diff reads a piece of `path` from the grammar's start. */
+const chunkOf = async (path: string, text: string): Promise<Highlighted> => (await ready(() => highlightChunk(path, text, null))).tokens;
 
 /** The colours `#rrggbb` a scheme gave a block, in order. */
 const colours = (block: Highlighted, scheme: "light" | "dark"): string[] => block.flatMap((line) => line.map((token) => token[scheme]));
@@ -31,51 +42,48 @@ test("a caller that asks before the highlighter is built is given nothing, not a
   // which file reaches the highlighter first is not this file's to say.
   const highlight = new URL("./highlight.ts", import.meta.url).href;
   const probe = [
-    `const { highlight } = await import(${JSON.stringify(highlight)});`,
-    'if (highlight("src/greeting.ts", "new", "const count = 1;") !== null) process.exit(1);',
+    `const { highlightChunk, highlightFence } = await import(${JSON.stringify(highlight)});`,
+    'if (highlightChunk("src/greeting.ts", "const count = 1;", null) !== null) process.exit(1);',
+    'if (highlightFence("ts", "const count = 1;") !== null) process.exit(2);',
   ].join("\n");
   const child = Bun.spawnSync([process.execPath, "-e", probe], { cwd: import.meta.dir, stderr: "pipe" });
   expect(child.exitCode, child.stderr.toString()).toBe(0);
 });
 
 test("a TypeScript block comes back as the same text, one colour per scheme", async () => {
-  highlight("src/greeting.ts", "new", SNIPPET.join("\n")); // asks for the language this path is written in
-  await highlighted();
-  const block = highlight("src/greeting.ts", "new", SNIPPET.join("\n"));
+  const block = await chunkOf("src/greeting.ts", SNIPPET.join("\n"));
 
   // Every line's tokens put the line back together, so the draw can place them by their text.
-  expect(block?.map((line) => line.map((token) => token.text).join(""))).toEqual(SNIPPET);
+  expect(block.map((line) => line.map((token) => token.text).join(""))).toEqual(SNIPPET);
   // The two schemes disagree about the keyword, a colour each from the themes Shiki was given.
   for (const scheme of ["light", "dark"] as const) {
-    for (const colour of colours(block!, scheme)) expect(colour).toMatch(/^#[0-9a-f]{6}$/i);
+    for (const colour of colours(block, scheme)) expect(colour).toMatch(/^#[0-9a-f]{6}$/i);
   }
-  expect(colours(block!, "light")).not.toEqual(colours(block!, "dark"));
+  expect(colours(block, "light")).not.toEqual(colours(block, "dark"));
 });
 
-test("a block is tokenised once, however many frames ask for it", async () => {
-  await highlighted();
-  const first = highlight("src/repeat.ts", "old", SNIPPET.join("\n"));
-  const again = highlight("src/repeat.ts", "old", SNIPPET.join("\n"));
+test("a fenced block is tokenised once, however many frames ask for it", async () => {
+  const text = SNIPPET.join("\n");
+  const first = await ready(() => highlightFence("ts", text));
 
   // The same block is the same tokens, not a second tokenisation of the same text.
-  expect(first).toBe(again);
-  // The other side is its own block: the key says which file's side the text is.
-  expect(highlight("src/repeat.ts", "new", SNIPPET.join("\n"))).not.toBe(first);
+  expect(highlightFence("ts", text)).toBe(first);
+  // The same text under another fence is its own block: the key says which language it is read in.
+  const python = await ready(() => highlightFence("python", text));
+  expect(colours(python, "light")).not.toEqual(colours(first, "light"));
 });
 
 test("a path nothing highlights has no tokens, and asks Shiki for nothing", () => {
   const before = highlighterBuilds();
-  expect(highlight("src/data.unknownext", "new", SNIPPET.join("\n"))).toBeNull();
-  expect(highlight("Makefile", "new", "all:\n\ttrue\n")).toBeNull();
+  expect(highlightChunk("src/data.unknownext", SNIPPET.join("\n"), null)).toBeNull();
+  expect(highlightChunk("Makefile", "all:\n\ttrue\n", null)).toBeNull();
+  expect(highlightFence("console", "$ true")).toBeNull();
   // The path is answered before anything is built: a plain file costs a run nothing at all.
   expect(highlighterBuilds()).toBe(before);
 });
 
 test("a block is coloured with the themes GitHub draws today, not the legacy pair", async () => {
-  const text = SNIPPET.join("\n");
-  highlight("src/scheme.ts", "new", text); // asks for the language this path is written in
-  await highlighted();
-  const block = highlight("src/scheme.ts", "new", text)!;
+  const block = await chunkOf("src/scheme.ts", SNIPPET.join("\n"));
   /** The colour one scheme gives the token holding `word`. */
   const colourOf = (word: string, scheme: "light" | "dark"): string =>
     block.flatMap((line) => line).find((token) => token.text.includes(word))![scheme];
@@ -93,9 +101,7 @@ test("a line too long to read comes back plain, and the lines around it keep the
   // tokens, and the draw keeps it in the code's own colour.
   const minified = "var a=1,b=function(c){return c+1};".repeat(6_000);
   const lines = ["export const first = 1; // note", minified, "export const last = 2; // note"];
-  highlight("src/bundle.js", "new", lines.join("\n")); // asks for the language this path is written in
-  await highlighted();
-  const block = highlight("src/bundle.js", "new", lines.join("\n"))!;
+  const block = await chunkOf("src/bundle.js", lines.join("\n"));
 
   // One line of tokens per line of the text: the short lines put their own text back together, so the
   // draw places what it reads the way it always does, and the long line holds no tokens at all.
@@ -125,10 +131,7 @@ test("a block that nests generics across thousands of lines is read no further, 
   // only say how fast the machine is.
   const read = async (depth: number): Promise<number> => {
     const rows = nested(depth);
-    const text = rows.join("\n");
-    highlight(`src/deep-${depth}.ts`, "new", text); // asks for the language this path is written in
-    await highlighted();
-    const block = highlight(`src/deep-${depth}.ts`, "new", text)!;
+    const block = await chunkOf("src/deep.ts", rows.join("\n"));
 
     // Every line is still one array of tokens, and the lines it read put their own text back together.
     expect(block).toHaveLength(rows.length);
@@ -155,10 +158,7 @@ test("a block that nests generics across thousands of lines is read no further, 
 test("a block nested no deeper than a line is read at comes back coloured whole", async () => {
   // Nesting is what a hunk of real code does: a chain this deep is read for every line it has.
   const lines = nested(40);
-  const text = lines.join("\n");
-  highlight("src/shallow.ts", "new", text); // asks for the language this path is written in
-  await highlighted();
-  const block = highlight("src/shallow.ts", "new", text)!;
+  const block = await chunkOf("src/shallow.ts", lines.join("\n"));
 
   expect(block).toHaveLength(lines.length);
   for (const line of block) expect(line.length).toBeGreaterThan(0);

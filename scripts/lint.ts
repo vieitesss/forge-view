@@ -229,7 +229,6 @@ const KEPT_FOR_TESTS: ReadonlyArray<{ path: string; name: string }> = [
   { path: "src/tui/markdown.ts", name: "fencedLinesRead" },
   // Tested functions the app stopped using, found when this rule came in (#98): the owner has yet to
   // choose between deleting each one and its tests, and moving the tests to what the app calls.
-  { path: "src/highlight.ts", name: "highlight" },
   { path: "src/local/changes.ts", name: "dirtyState" },
 ];
 
