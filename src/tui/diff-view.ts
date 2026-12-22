@@ -829,7 +829,7 @@ export function drawDiffTree(frame: Frame, rect: Rect, view: DiffView, log?: Pan
  * author, with the Comment mark on a row a box covers as `note`. A row the pane cuts at its edge
  * carries its whole text beside it, so what the cut took is not lost.
  */
-function patchLineOf(line: Line, view: DiffView, boxes: readonly Box[], columns: readonly number[]): { row: PaneRow; cut?: string } {
+function patchLineOf(line: Line, view: DiffView, wrap: boolean, boxes: readonly Box[], columns: readonly number[]): { row: PaneRow; cut?: string } {
   if (line.kind === "file") {
     const file = line.entry.file;
     return { row: [file.path, `+${file.additions} −${file.deletions}`, ...(view.folded.has(file.path) ? ["folded"] : [])] };
@@ -843,7 +843,7 @@ function patchLineOf(line: Line, view: DiffView, boxes: readonly Box[], columns:
   // cut to the side's own column otherwise.
   const shown = (cell: Row | null, slot: number): { text: string; cut?: string } => {
     if (cell === null) return { text: "" };
-    if (view.wrap) return { text: cell.text };
+    if (wrap) return { text: cell.text };
     const text = cutCells(cell.text, view.left, columns[slot] ?? 0).text;
     return text === cell.text ? { text } : { text, cut: cell.text };
   };
@@ -878,9 +878,11 @@ function drawPatch(
   // any tab does, and the tree beside it keeps its own name.
   const words = paneTitleWords(title);
   const hint = "number" in title ? title.number : null;
+  // One read of the choice a draw, handed to everything it draws: a row never asks for it again.
+  const { wrap } = view;
   const inner = drawPane(frame, rect, { title: hint === null ? title : words, ...(hint === null ? {} : { hint }), focused });
   // The pane a Debug comment reads: its box and the tab's title over it, the rows under them.
-  log?.open("patch", rect, { bd: "s", t: words, wrap: view.wrap });
+  log?.open("patch", rect, { bd: "s", t: words, wrap });
   if (inner.columns <= 0 || inner.rows <= 0) return;
 
   // The owner's choice wins; with none, the pane's own width decides, and `s` then flips what the
@@ -900,18 +902,18 @@ function drawPatch(
   keepWraps(codes);
   // A wrapped line shows every column it has, so there is nothing left to scroll to, and nothing
   // to measure the scroll's limit against.
-  if (view.wrap) view.left = 0;
+  if (wrap) view.left = 0;
   // A line's rows are asked for as the draw needs them — from the top until the pane fills, and the
   // ones settle's range adds up — so a width change measures the pane and not the whole patch.
   const heightOf = (at: number): number => {
     heights++;
     const line = lines[at]!;
-    if (line.kind === "box") return boxHeight(line, frame, inner.columns, view.wrap, now);
-    if (line.kind === "quote") return view.wrap ? wrappedRows(line.row, quotes.columns).length : 1;
-    return view.wrap ? wrappedHeight(line, codes) : 1;
+    if (line.kind === "box") return boxHeight(line, frame, inner.columns, wrap, now);
+    if (line.kind === "quote") return wrap ? wrappedRows(line.row, quotes.columns).length : 1;
+    return wrap ? wrappedHeight(line, codes) : 1;
   };
   settle(view.diff, heightOf, lines.length, inner.rows);
-  if (!view.wrap) view.left = clamp(view.left, leftLimit(lines, heightOf, view.diff.top, inner.rows, codes[0]?.columns ?? 0));
+  if (!wrap) view.left = clamp(view.left, leftLimit(lines, heightOf, view.diff.top, inner.rows, codes[0]?.columns ?? 0));
 
   const bottom = inner.y + inner.rows;
   const { focusBg, noteMark, selectBg, selectCursorBg, selectCursorInk, selectCursorNoteMark } = palette();
@@ -965,18 +967,19 @@ function drawPatch(
     const markInk = band === selectCursorBg ? selectCursorNoteMark : noteMark;
     const tone = (input: StyleInput): number =>
       styles.style({ ...input, ...(band === null ? {} : { bg: band }), ...(ink === null ? {} : { fg: ink }) });
-    const codeDraw: CodeDraw = { codes, numberColumns, muted: theme.muted, bottom, tone, markInk };
+    const codeDraw: CodeDraw = { codes, wrap, numberColumns, muted: theme.muted, bottom, tone, markInk };
     if (line.kind === "file") {
       entry = line.entry;
       drawFileHeader(frame, inner, line.entry, view.folded.has(line.entry.file.path), y, tone);
-    } else if (line.kind === "box") drawBox(frame, inner, line, y, now, view.wrap, tone);
-    else if (line.kind === "quote") drawQuote(frame, inner, line.row, view, y, tone, theme.muted, numberColumns);
+    } else if (line.kind === "box") drawBox(frame, inner, line, y, now, wrap, tone);
+    else if (line.kind === "quote") drawQuote(frame, inner, line.row, view, y, codeDraw);
     else if (line.kind === "row" && (line.row.kind === "hunk" || line.row.kind === "note")) text(frame, inner.x, y, line.row.text, tone(theme.muted), inner);
     else drawCode(frame, inner, line, view, entry === null ? null : inkAt(entry), entry === null ? [] : boxesAt(entry), y, codeDraw);
     // The line as a Debug comment reads it, with the whole text of a row the pane cut at its edge.
     const encoded = patchLineOf(
       line,
       view,
+      wrap,
       line.kind === "quote" || entry === null ? [] : boxesAt(entry),
       line.kind === "quote" ? [quotes.columns] : codes.map((code) => code.columns),
     );
@@ -1282,11 +1285,12 @@ function drawCut(frame: Frame, code: Code, row: Row, tokens: readonly Token[] | 
  * was written for, the other side's column blank, in the pane's muted ink. It scrolls and wraps with the
  * patch's own code, so a long line never runs off its section.
  */
-function drawQuote(frame: Frame, inner: Rect, row: Row, view: DiffView, y: number, tone: (input: StyleInput) => number, muted: StyleInput, numberColumns: number): void {
+function drawQuote(frame: Frame, inner: Rect, row: Row, view: DiffView, y: number, codeDraw: CodeDraw): void {
+  const { wrap, numberColumns, muted, tone } = codeDraw;
   const code = quotedCode(inner, numberColumns);
   const figures = `${String(row.old ?? "").padStart(numberColumns)} ${String(row.new ?? "").padStart(numberColumns)} `;
   text(frame, inner.x, y, figures, tone(muted), inner);
-  if (!view.wrap) {
+  if (!wrap) {
     drawCut(frame, code, row, null, view.left, y, muted, tone, muted, inner);
     return;
   }
@@ -1296,10 +1300,11 @@ function drawQuote(frame: Frame, inner: Rect, row: Row, view: DiffView, y: numbe
   });
 }
 
-/** The per-draw layout and per-row style a code line draws with: the code columns and number gutter
- * of this draw, its muted ink and bottom bound, and the tone and mark ink of the row it is on. */
+/** The per-draw layout and per-row style a code line draws with: the code columns, the wrap and the
+ * number gutter of this draw, its muted ink and bottom bound, and the tone and mark ink of the row it is on. */
 interface CodeDraw {
   codes: readonly Code[];
+  wrap: boolean;
   numberColumns: number;
   muted: StyleInput;
   bottom: number;
@@ -1315,11 +1320,11 @@ interface CodeDraw {
  * `noted` covers carries its mark in the gutter, between the numbers and the sign.
  */
 function drawCode(frame: Frame, inner: Rect, line: PatchLine, view: DiffView, ink: Ink | null, noted: readonly Box[], y: number, codeDraw: CodeDraw): void {
-  const { codes, numberColumns, muted, bottom, tone, markInk } = codeDraw;
+  const { codes, wrap, numberColumns, muted, bottom, tone, markInk } = codeDraw;
   const halves = line.kind === "pair" ? split(inner, "columns", [-50, -50], 1) : [inner];
   const sides = line.kind === "row" ? [line.row] : line.kind === "pair" ? [line.left, line.right] : [];
   // Each side wraps on its own width, so the line is as tall as its tallest side.
-  const pieces = sides.map((row, slot) => (row ? (view.wrap ? wrappedRows(row, codes[slot]?.columns ?? 0) : [{ text: row.text, at: 0 }]) : []));
+  const pieces = sides.map((row, slot) => (row ? (wrap ? wrappedRows(row, codes[slot]?.columns ?? 0) : [{ text: row.text, at: 0 }]) : []));
   const tall = Math.max(1, ...pieces.map((stretches) => stretches.length));
 
   for (let k = 0; k < tall; k++) {
@@ -1371,7 +1376,7 @@ function drawCode(frame: Frame, inner: Rect, line: PatchLine, view: DiffView, in
         // plain band rather than a replacement for it.
         text(frame, markX, at, NOTE_MARK, tone({ fg: markInk, bg: base.bg }), clip);
       }
-      if (view.wrap) drawInked(frame, code.x, at, stretch, tokens, tone, base, muted, clip);
+      if (wrap) drawInked(frame, code.x, at, stretch, tokens, tone, base, muted, clip);
       else drawCut(frame, code, row, tokens, view.left, at, base, tone, muted, clip);
     });
   }
