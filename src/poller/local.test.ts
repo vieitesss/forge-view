@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
-import { renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { fakeClock, type FakeClock } from "../fake-clock.ts";
@@ -62,7 +62,8 @@ const fakeTimer = () => {
 };
 
 const harness = (target: ThrowawayRepo = repo): { store: Store; poller: Poller; timer: ReturnType<typeof fakeTimer>; clock: FakeClock } => {
-  const clock = fakeClock();
+  // On the time the test's own files carry: the poller compares the two.
+  const clock = fakeClock(Date.now());
   const store = openStore(":memory:", clock);
   stores.push(store);
   store.track(target.remote);
@@ -271,6 +272,74 @@ test("the 2s open-branch refresh re-reads only the open worktree, not its siblin
   expect(after.branches.find((each) => each.worktreePath === siblingClone)).toMatchObject({ dirty: true });
   expect(after.branches).toHaveLength(3);
   await poller.stop();
+});
+
+/** A started poller with `feature` open. Each pass is one 2s refresh then one poll of every clone, as
+ * the 10s loop runs it, and answers what the two signalled. */
+const openFeature = async (): Promise<{ pass: () => Promise<string[]> }> => {
+  const { poller, timer, clock } = harness();
+  poller.start();
+  await poller.refreshLocal();
+  clock.advance(60_000);
+  poller.watchLocalBranch({ repo: repo.remote, branch: repo.branch });
+  const seen: string[] = [];
+  poller.subscribeLocalChanges((each) => seen.push(each));
+  const pass = async (): Promise<string[]> => {
+    seen.length = 0;
+    timer.tickEvery(OPEN_LOCAL_REFRESH_EVERY_MS);
+    await poller.refreshLocal();
+    return [...seen];
+  };
+  return { pass };
+};
+
+for (const { file, was, now } of [
+  { file: "README.md", was: "hello\ntwo\nunstaged\n", now: "hello\ntwo\nsecond edit\n" },
+  { file: "untracked.txt", was: "untracked\n", now: "second edit, longer\n" },
+  { file: "notes/deep/plan.md", was: "plan\n", now: "second edit, longer\n" },
+  { file: "staged.txt", was: "staged\nonce\n", now: "staged\nsecond edit\n" },
+  { file: "untracked.txt", was: "untracked\n", now: "same size\n" },
+]) {
+  test(`the 2s refresh signals a second edit to ${file}${was.length === now.length ? " that keeps its size" : ""}, once`, async () => {
+    mkdirSync(join(repo.worktree, "notes/deep"), { recursive: true });
+    writeFileSync(join(repo.worktree, file), was);
+    const { pass } = await openFeature();
+    expect(await pass()).toEqual([]);
+
+    writeFileSync(join(repo.worktree, file), now);
+    expect(await pass()).toEqual([repo.remote]);
+    expect(await pass()).toEqual([]);
+  });
+}
+
+test("an edit made after the page opened and before its first 2s read is signalled", async () => {
+  const { poller, timer } = harness();
+  poller.start();
+  await poller.refreshLocal();
+  const seen: string[] = [];
+  poller.subscribeLocalChanges((each) => seen.push(each));
+  poller.watchLocalBranch({ repo: repo.remote, branch: repo.branch });
+  appendFileSync(join(repo.worktree, "untracked.txt"), "second edit\n");
+  timer.tickEvery(OPEN_LOCAL_REFRESH_EVERY_MS);
+  await poller.refreshLocal();
+  expect(seen).toEqual([repo.remote]);
+});
+
+test("an unchanged worktree signals nothing over many passes of both loops", async () => {
+  mkdirSync(join(repo.worktree, "notes"));
+  writeFileSync(join(repo.worktree, "notes/plan.md"), "plan\n");
+  const { pass } = await openFeature();
+  const signals: string[] = [];
+  for (let round = 0; round < 3; round += 1) signals.push(...(await pass()));
+  expect(signals).toEqual([]);
+});
+
+test("a second edit in a worktree no page has open signals nothing", async () => {
+  writeFileSync(join(repo.detached, "sibling.txt"), "sibling\n");
+  const { pass } = await openFeature();
+  expect(await pass()).toEqual([]);
+  writeFileSync(join(repo.detached, "sibling.txt"), "sibling, edited again\n");
+  expect(await pass()).toEqual([]);
 });
 
 test("a vanished open worktree falls back to a full poll: prunable while listed, then gone", async () => {

@@ -6,7 +6,7 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 
-import { readStatus } from "./changes.ts";
+import { contentsStamp, readStatus, type ContentsStamp } from "./changes.ts";
 import type { LocalResult } from "./git.ts";
 import { commitGraphFor, type CommitGraph } from "./graph.ts";
 import {
@@ -90,6 +90,8 @@ export interface LocalWorktreeSnapshot {
   worktreePaths: string[];
   branch: LocalBranch | null;
   status: string;
+  /** Kept out of every fingerprint: only the open branch's page shows file contents. */
+  contents: ContentsStamp;
   refsFingerprint: string;
 }
 
@@ -324,9 +326,12 @@ export async function localWorktreeSnapshot(
   if (!refs.ok) return refs;
   const worktree = list.value.find((each) => each.path === worktreePath);
   const base = { clonePath, worktreePaths: list.value.map((each) => each.path), refsFingerprint: refs.value.fingerprint };
-  if (worktree === undefined) return { ok: true, value: { ...base, branch: null, status: "" } };
+  if (worktree === undefined) return { ok: true, value: { ...base, branch: null, status: "", contents: { text: "", changedAt: 0 } } };
   const defaultName = refs.value.defaultBranch ?? context.cachedDefaultBranch;
   const read = await readBranch(worktree, defaultName, context, refs.value, commitGraphFor(clonePath));
   if (!read.ok) return read;
-  return { ok: true, value: { ...base, branch: read.value.branch, status: read.value.status } };
+  const { branch, status } = read.value;
+  const contents = await contentsStamp(worktreePath, status);
+  if (!contents.ok) return contents;
+  return { ok: true, value: { ...base, branch, status, contents: contents.value } };
 }

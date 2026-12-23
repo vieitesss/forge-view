@@ -18,6 +18,7 @@ export {
   changedFiles,
   commitChanges,
   commitsSince,
+  type ContentsStamp,
 } from "./changes.ts";
 export { type LocalError, type LocalErrorKind, type LocalResult } from "./git.ts";
 export { LOCAL_CONCURRENCY, mapPool } from "./pool.ts";
