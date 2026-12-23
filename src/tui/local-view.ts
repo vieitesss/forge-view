@@ -33,6 +33,7 @@ import {
   drawDiff,
   drawDiffPanes,
   forgetDiff,
+  keepPlace,
   placeBoxes,
   type DiffView,
 } from "./diff-view.ts";
@@ -166,10 +167,21 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     loadId += 1;
   };
 
+  /** Asks for a fresh read and keeps what is drawn until it lands: only files changed on disk, so the
+   * page has no reason to go blank under the owner. */
+  const expire = (): void => {
+    filesFor = "";
+    historyFor = "";
+    loadingFor = null;
+    loadId += 1;
+  };
+
   const unwatch = deps.poller.watchLocalBranch({ repo: repoId, branch: branchName });
   const unsubscribe = deps.poller.subscribeLocalChanges((changed) => {
     if (stopped || changed !== repoId) return;
-    invalidate();
+    const branch = findBranch();
+    if (branch !== null && stampOfBranch(branch) === branchStamp) expire();
+    else invalidate();
     deps.redraw();
   });
 
@@ -339,7 +351,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
   const diffNotes = noteActions(store, subject, () => store.trackedRepositories().includes(repoId));
 
   /** The Diff's view of this scope's files, rebuilt only when the scope, the head, the anchors or the
-   * files move; its own choices are remembered the way the Item page remembers them. */
+   * files move, and then with the owner's place in it kept; its own choices are remembered the way the Item page remembers them. */
   function diffFor(branch: LocalBranch, shown: readonly ChangedFile[]): DiffView {
     const parent = scope.kind === "commit" ? parentSha : null;
     const head = headAnchorFor();
@@ -355,6 +367,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       }
       return diffView;
     }
+    const last = diffView;
     diffView = createDiffView(scope, shown, {
       settings: store,
       repo: branch.repository,
@@ -364,6 +377,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       oldAnchor,
       notes: diffNotes,
     });
+    if (last !== null && scopeKey(last.scope) === scopeKey(scope)) keepPlace(diffView, last);
     diffStamp = stamp;
     boxesRevision = revision;
     return diffView;
