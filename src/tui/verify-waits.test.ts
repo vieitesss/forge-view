@@ -158,7 +158,7 @@ const build = (options: { columns?: number; rows?: number } = {}): Tui => {
       refreshItem: async () => false,
       start: () => {},
       refreshLocal: async () => {},
-      setOpenLocalBranch: () => {},
+      watchLocalBranch: () => () => {},
       localStatus: () => [],
       subscribeLocalChanges: () => () => {},
     },

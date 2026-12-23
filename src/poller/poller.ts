@@ -82,7 +82,7 @@ export interface LocalRepoStatus {
   lastError: string | null;
 }
 
-/** The one Local branch a screen has open, which the faster loop follows. */
+/** A Local branch a screen has open, which the faster loop can follow. */
 export interface OpenLocalBranch {
   repo: string;
   branch: string;
@@ -145,8 +145,12 @@ export interface Poller {
   /** Stops every GitHub call until the limit resets, for a write that met it outside a fetch. */
   backOff(error: RateLimited): void;
   status(): PollerStatus;
-  /** Names the open Local branch to refresh every OPEN_LOCAL_REFRESH_EVERY_MS; null stops that loop. */
-  setOpenLocalBranch(branch: OpenLocalBranch | null): void;
+  /**
+   * Refreshes an open Local branch every OPEN_LOCAL_REFRESH_EVERY_MS until the returned release is
+   * called. Of several open at once only the last one opened is refreshed; releasing it goes back to
+   * the one opened before it.
+   */
+  watchLocalBranch(branch: OpenLocalBranch): () => void;
   /** The in-memory Local branches and clone errors, in Allowlist order. Never in SQLite. */
   localStatus(): LocalRepoStatus[];
   /** Polls every Tracked Clone's Local branches now, outside the schedule. Never rejects. */
@@ -242,7 +246,8 @@ export function createPoller(deps: PollerDeps): Poller {
   let cancels: Array<() => void> = [];
   let cycling = false;
   let localRun: Promise<void> | null = null;
-  let openLocal: OpenLocalBranch | null = null;
+  /** The Local branches screens have open, in the order they opened: the faster loop follows the last. */
+  const openLocals: OpenLocalBranch[] = [];
   let backedOffUntil: number | null = null;
 
   // Reading the clock once per question keeps a caller's fake clock coherent.
@@ -504,13 +509,14 @@ export function createPoller(deps: PollerDeps): Poller {
 
   const refreshLocal = (): Promise<void> => runLocal(pollLocalAll);
 
-  const setOpenLocalBranch = (branch: OpenLocalBranch | null): void => {
-    if (branch === null) {
-      openLocal = null;
-      return;
-    }
-    const repo = parseRepo(branch.repo)?.id;
-    openLocal = repo === undefined ? null : { repo, branch: branch.branch };
+  const watchLocalBranch = (branch: OpenLocalBranch): (() => void) => {
+    // An entry of its own per call, so the same branch opened twice is released once per screen.
+    const open = { repo: parseRepo(branch.repo)?.id ?? branch.repo, branch: branch.branch };
+    openLocals.push(open);
+    return () => {
+      const at = openLocals.indexOf(open);
+      if (at !== -1) openLocals.splice(at, 1);
+    };
   };
 
   /**
@@ -561,8 +567,8 @@ export function createPoller(deps: PollerDeps): Poller {
   };
 
   const refreshOpenLocal = (): void => {
-    const open = openLocal;
-    if (open === null || localRun !== null) return;
+    const open = openLocals.at(-1);
+    if (open === undefined || localRun !== null) return;
     void runLocal(async () => {
       if (!isTracked(open.repo)) return;
       const scoped = await scopedLocalSnapshot(open);
@@ -660,7 +666,7 @@ export function createPoller(deps: PollerDeps): Poller {
     refreshItem,
     backOff,
     status,
-    setOpenLocalBranch,
+    watchLocalBranch,
     localStatus,
     refreshLocal,
     subscribeLocalChanges,

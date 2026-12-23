@@ -63,7 +63,7 @@ const drawnHelp = async (): Promise<{ screens: Record<ScreenKind, Screen>; boxes
     refreshItem: async (): Promise<boolean> => false,
     localStatus: () => [],
     refreshLocal: async (): Promise<void> => {},
-    setOpenLocalBranch: (): void => {},
+    watchLocalBranch: () => () => {},
     subscribeLocalChanges: (): (() => void) => () => {},
   };
   const deps = { store, poller, clock, open: () => {}, redraw: () => {} };

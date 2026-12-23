@@ -70,7 +70,7 @@ type Tab = "history" | "diff";
 /** The poller methods the Local branch page reads: the shared ones plus the Local snapshot and the
  * open branch's fast loop. */
 export interface LocalViewDeps extends Omit<ScreenDeps, "poller"> {
-  poller: Pick<Poller, "status" | "refreshRepo" | "setOpenLocalBranch" | "localStatus" | "subscribeLocalChanges" | "refreshLocal">;
+  poller: Pick<Poller, "status" | "refreshRepo" | "watchLocalBranch" | "localStatus" | "subscribeLocalChanges" | "refreshLocal">;
 }
 
 /** One Local branch's page, opened from Home later: the worktree's history, tree and Diff. */
@@ -166,7 +166,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     loadId += 1;
   };
 
-  deps.poller.setOpenLocalBranch({ repo: repoId, branch: branchName });
+  const unwatch = deps.poller.watchLocalBranch({ repo: repoId, branch: branchName });
   const unsubscribe = deps.poller.subscribeLocalChanges((changed) => {
     if (stopped || changed !== repoId) return;
     invalidate();
@@ -195,10 +195,11 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     return scopes;
   };
 
-  /** The Diff's title for a scope: All changes, the Local scopes' own words, or a commit's. */
-  const titleWords = (branch: LocalBranch | null): string => {
+  /** The Diff's title for a scope: the Local scopes' own words, a commit's, or for All changes
+   * `Diff` on the wide page, as on the Item page, and `All changes` below that. */
+  const titleWords = (branch: LocalBranch | null, wide: boolean): string => {
     const unpushed = branch?.lastPushedFallback === true ? `vs origin/${branch.branch} (PR head not fetched)` : "Unpushed";
-    return scopeWords(scope, "All changes", { unpushed, uncommitted: "Uncommitted" });
+    return scopeWords(scope, wide ? "Diff" : "All changes", { unpushed, uncommitted: "Uncommitted" });
   };
 
   /** The changed files of one scope, read through the local git module. */
@@ -442,9 +443,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       words:
         which === "history"
           ? `History · ${scopesOf(branch).length + commits.length}`
-          : wide
-            ? "Diff"
-            : titleWords(branch),
+          : titleWords(branch, wide),
     };
   };
 
@@ -802,7 +801,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       if (stopped) return;
       stopped = true;
       unsubscribe();
-      deps.poller.setOpenLocalBranch(null);
+      unwatch();
     },
   };
 }

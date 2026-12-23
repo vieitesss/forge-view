@@ -6,6 +6,7 @@ import { fakeClock, type FakeClock } from "../fake-clock.ts";
 import { fullPR, listing, pr } from "../fixtures.ts";
 import type { ItemDetail } from "../github/index.ts";
 import { copyThrowawayRepo, gitIn, throwawayRepo, type ThrowawayRepo } from "../local/throwaway.ts";
+import { settle } from "../settle.ts";
 import { openStore, type Store } from "../store/index.ts";
 import {
   LOCAL_POLL_EVERY_MS,
@@ -176,7 +177,7 @@ test("the open Local branch is refreshed every 2 seconds", async () => {
   const { poller, timer } = harness();
   poller.start();
   await poller.refreshLocal();
-  poller.setOpenLocalBranch({ repo: repo.remote, branch: "feature" });
+  poller.watchLocalBranch({ repo: repo.remote, branch: "feature" });
 
   const changed = new Promise<string>((resolve) => poller.subscribeLocalChanges(resolve));
   const next = commitFile(repo.worktree, "five.txt", "five\n");
@@ -184,6 +185,55 @@ test("the open Local branch is refreshed every 2 seconds", async () => {
   expect(await changed).toBe(repo.remote);
   expect(poller.localStatus()[0]?.branches[0]?.head).toBe(next);
   await poller.stop();
+});
+
+test("the 2s refresh follows the last open Local branch still open, whichever order they close in", async () => {
+  const store = openStore(":memory:", fakeClock());
+  stores.push(store);
+  for (const each of ["acme/first", "acme/second", "acme/third"]) store.track(each);
+  const timer = fakeTimer();
+  let reads: string[] = [];
+  const poller = makePoller({
+    store,
+    fetchRepo: async (each) => listing(each),
+    fetchProbe: async (_each, etag) => ({ changed: false, etag }),
+    viewer: async () => "owner",
+    setTimer: timer.setTimer,
+    localSnapshot: async (_store, each) => {
+      reads.push(each);
+      return { branches: [], lastError: null, fingerprint: "" };
+    },
+  });
+  poller.start();
+  /** Passes 2 seconds and answers which repositories the poller read in them. */
+  const twoSeconds = async (): Promise<string[]> => {
+    await settle();
+    reads = [];
+    timer.tickEvery(OPEN_LOCAL_REFRESH_EVERY_MS);
+    await settle();
+    return reads;
+  };
+  const open = (each: string): (() => void) => poller.watchLocalBranch({ repo: each, branch: "feature" });
+
+  // Three deep, closed from the top.
+  const closeFirst = open("acme/first");
+  const closeSecond = open("acme/second");
+  const closeThird = open("acme/third");
+  expect(await twoSeconds()).toEqual(["acme/third"]);
+  closeThird();
+  expect(await twoSeconds()).toEqual(["acme/second"]);
+
+  // The same branch opened twice: closing one leaves the other open, and closing it again does nothing.
+  const closeAgain = open("acme/second");
+  closeAgain();
+  closeAgain();
+  expect(await twoSeconds()).toEqual(["acme/second"]);
+
+  // Closing one under the last leaves the last refreshed, and closing the last stops the loop.
+  closeFirst();
+  expect(await twoSeconds()).toEqual(["acme/second"]);
+  closeSecond();
+  expect(await twoSeconds()).toEqual([]);
 });
 
 test("the 2s open-branch refresh re-reads only the open worktree, not its siblings or other clones", async () => {
@@ -201,7 +251,7 @@ test("the 2s open-branch refresh re-reads only the open worktree, not its siblin
   expect(cached.branches.find((each) => each.worktreePath === repo.worktree)?.head).toBe(repo.headSha);
   expect(cached.branches.find((each) => each.worktreePath === repo.detached)).toMatchObject({ prunable: false, dirty: true });
   expect(cached.branches.find((each) => each.worktreePath === siblingClone)).toMatchObject({ dirty: true });
-  poller.setOpenLocalBranch({ repo: repo.remote, branch: repo.branch });
+  poller.watchLocalBranch({ repo: repo.remote, branch: repo.branch });
 
   rmSync(repo.detached, { recursive: true, force: true });
   rmSync(siblingClone, { recursive: true, force: true });
@@ -227,7 +277,7 @@ test("a vanished open worktree falls back to a full poll: prunable while listed,
   const { poller, timer } = harness();
   poller.start();
   await poller.refreshLocal();
-  poller.setOpenLocalBranch({ repo: repo.remote, branch: repo.branch });
+  poller.watchLocalBranch({ repo: repo.remote, branch: repo.branch });
 
   rmSync(repo.worktree, { recursive: true, force: true });
   const prunable = new Promise<string>((resolve) => poller.subscribeLocalChanges(resolve));
