@@ -22,6 +22,7 @@ import {
   localCloneFingerprint,
   localWorktreeSnapshot,
   mapPool,
+  type ContentsStamp,
   type LocalBranch,
   type LocalCloneSnapshot,
   type LocalPullRequest,
@@ -86,6 +87,13 @@ export interface LocalRepoStatus {
 export interface OpenLocalBranch {
   repo: string;
   branch: string;
+}
+
+/** An open Local branch and what its files looked like when the faster loop last read them. */
+interface WatchedLocalBranch extends OpenLocalBranch {
+  openedAt: number;
+  /** The last ContentsStamp's text; null until the first read. */
+  contents: string | null;
 }
 
 /** One Tracked Clone's read inside a repository snapshot: its snapshot, or the error that failed it. */
@@ -247,7 +255,7 @@ export function createPoller(deps: PollerDeps): Poller {
   let cycling = false;
   let localRun: Promise<void> | null = null;
   /** The Local branches screens have open, in the order they opened: the faster loop follows the last. */
-  const openLocals: OpenLocalBranch[] = [];
+  const openLocals: WatchedLocalBranch[] = [];
   let backedOffUntil: number | null = null;
 
   // Reading the clock once per question keeps a caller's fake clock coherent.
@@ -474,15 +482,28 @@ export function createPoller(deps: PollerDeps): Poller {
     for (const listener of localListeners) listener(repo);
   };
 
-  /** Keeps the latest snapshot and speaks only when it moved. */
-  const storeLocal = (repo: string, next: LocalRepoSnapshot): void => {
+  /** Keeps the latest snapshot and speaks only when it moved, or when `contentsMoved` says the open
+   * branch's files did. */
+  const storeLocal = (repo: string, next: LocalRepoSnapshot, contentsMoved = false): void => {
     const previous = localStates.get(repo);
     const empty = next.branches.length === 0 && next.lastError === null;
-    if (previous === undefined && empty) return;
-    if (previous !== undefined && sameLocalState(previous, next)) return;
-    if (empty) localStates.delete(repo);
-    else localStates.set(repo, next);
-    signalLocal(repo);
+    const same = previous === undefined ? empty : sameLocalState(previous, next);
+    if (!same) {
+      if (empty) localStates.delete(repo);
+      else localStates.set(repo, next);
+    }
+    if (!same || contentsMoved) signalLocal(repo);
+  };
+
+  /**
+   * Keeps the open branch's latest stamp and answers whether its files changed since the last one, or
+   * since its page opened when there is none. The stamp stays out of the snapshot's fingerprint, which
+   * both loops compare: only this loop reads it, so each would find the other's fingerprint changed.
+   */
+  const takeContents = (open: WatchedLocalBranch, next: ContentsStamp): boolean => {
+    const moved = open.contents === null ? next.changedAt >= open.openedAt : next.text !== open.contents;
+    open.contents = next.text;
+    return moved;
   };
 
   const pollLocalRepo = async (repo: string): Promise<void> => {
@@ -511,7 +532,7 @@ export function createPoller(deps: PollerDeps): Poller {
 
   const watchLocalBranch = (branch: OpenLocalBranch): (() => void) => {
     // An entry of its own per call, so the same branch opened twice is released once per screen.
-    const open = { repo: parseRepo(branch.repo)?.id ?? branch.repo, branch: branch.branch };
+    const open = { repo: parseRepo(branch.repo)?.id ?? branch.repo, branch: branch.branch, openedAt: clock(), contents: null };
     openLocals.push(open);
     return () => {
       const at = openLocals.indexOf(open);
@@ -524,7 +545,9 @@ export function createPoller(deps: PollerDeps): Poller {
    * repository snapshot. Answers null when the cached snapshot cannot be scoped to that worktree, so
    * the caller falls back to a full poll of the repository.
    */
-  const scopedLocalSnapshot = async (open: OpenLocalBranch): Promise<LocalRepoSnapshot | null> => {
+  const scopedLocalSnapshot = async (
+    open: OpenLocalBranch,
+  ): Promise<{ snapshot: LocalRepoSnapshot; contents: ContentsStamp } | null> => {
     const cached = localStates.get(open.repo);
     if (cached?.clones === undefined) return null;
     if (JSON.stringify(store.clones(open.repo)) !== JSON.stringify(cached.clones.map((each) => each.path))) return null;
@@ -541,7 +564,7 @@ export function createPoller(deps: PollerDeps): Poller {
       cachedDefaultBranch: null,
     });
     if (!read.ok) return null;
-    const { clonePath, worktreePaths, branch: fresh, status, refsFingerprint } = read.value;
+    const { clonePath, worktreePaths, branch: fresh, status, contents, refsFingerprint } = read.value;
     if (clonePath !== clone.path || !worktreePaths.includes(branch.worktreePath)) return null;
 
     // Keep sibling worktrees' cached entries in worktree order, dropping any the clone no longer lists.
@@ -563,7 +586,8 @@ export function createPoller(deps: PollerDeps): Poller {
       statuses,
     };
     const updated: LocalCloneRead = { path: clone.path, error: null, snapshot };
-    return composeLocalSnapshot(cached.clones.map((each, index) => (index === cloneIndex ? updated : each)));
+    const clones = cached.clones.map((each, index) => (index === cloneIndex ? updated : each));
+    return { snapshot: composeLocalSnapshot(clones), contents };
   };
 
   const refreshOpenLocal = (): void => {
@@ -574,7 +598,7 @@ export function createPoller(deps: PollerDeps): Poller {
       const scoped = await scopedLocalSnapshot(open);
       if (!isTracked(open.repo)) return;
       if (scoped === null) await pollLocalRepo(open.repo);
-      else storeLocal(open.repo, scoped);
+      else storeLocal(open.repo, scoped.snapshot, takeContents(open, scoped.contents));
     });
   };
 

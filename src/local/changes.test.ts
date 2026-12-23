@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { parsePatch } from "../diff.ts";
@@ -17,9 +17,9 @@ import {
   resolveCommit,
   worktrees,
 } from "./index.ts";
-import { readStatus } from "./changes.ts";
+import { contentsStamp, readStatus } from "./changes.ts";
 import { cloneRefs } from "./repo.ts";
-import { throwawayRepo } from "./throwaway.ts";
+import { copyThrowawayRepo, throwawayRepo } from "./throwaway.ts";
 
 const repo = throwawayRepo();
 afterAll(() => repo.cleanup());
@@ -162,6 +162,69 @@ test("changedFiles reads untracked symlinks as links to their target, never thro
   });
 });
 
+test("contentsStamp moves with each file status lists, and only with those", async () => {
+  const own = copyThrowawayRepo(repo);
+  const at = (path: string): string => join(own.worktree, path);
+  try {
+    const outside = join(own.root, "outside");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "logo.bin"), "outside\n");
+    mkdirSync(at("notes/deep"), { recursive: true });
+    writeFileSync(at("notes/deep/plan.md"), "plan\n");
+    writeFileSync(at("ñ a\nb.txt"), "odd name\n");
+    symlinkSync(outside, at("link"));
+    // A tracked folder replaced by a symlink: git lists `assets/logo.bin` as deleted.
+    rmSync(at("assets"), { recursive: true });
+    symlinkSync(outside, at("assets"));
+
+    const stamp = async (): Promise<string> => {
+      const status = await readStatus(own.worktree);
+      if (!status.ok) throw new Error(status.error.message);
+      const read = await contentsStamp(own.worktree, status.value.output);
+      if (!read.ok) throw new Error(read.error.message);
+      return read.value.text;
+    };
+    let last = await stamp();
+    const moves = async (change: () => void): Promise<boolean> => {
+      change();
+      const next = await stamp();
+      const moved = next !== last;
+      last = next;
+      return moved;
+    };
+
+    expect(await moves(() => {})).toBe(false);
+    expect(await moves(() => writeFileSync(join(outside, "logo.bin"), "edited outside\n"))).toBe(false);
+    expect(await moves(() => writeFileSync(at("ignored.txt"), "edited\n"))).toBe(false);
+    expect(await moves(() => writeFileSync(at("ñ a\nb.txt"), "edited\n"))).toBe(true);
+    expect(await moves(() => writeFileSync(at("notes/deep/new.md"), "new\n"))).toBe(true);
+    expect(await moves(() => rmSync(at("notes/deep/new.md")))).toBe(true);
+    // Same size and the old modification time put back, as some tools do.
+    const { atime, mtime } = statSync(at("notes/deep/plan.md"));
+    expect(
+      await moves(() => {
+        writeFileSync(at("notes/deep/plan.md"), "PLAN\n");
+        utimesSync(at("notes/deep/plan.md"), atime, mtime);
+      }),
+    ).toBe(true);
+    // An editor's save: a new file renamed over the old one.
+    expect(
+      await moves(() => {
+        writeFileSync(join(own.root, "swap"), "untracked\n");
+        renameSync(join(own.root, "swap"), at("untracked.txt"));
+      }),
+    ).toBe(true);
+
+    // Deleted between the status read and the stamp.
+    const status = await readStatus(own.worktree);
+    rmSync(at("untracked.txt"));
+    const gone = status.ok ? await contentsStamp(own.worktree, status.value.output) : status;
+    expect(gone).toMatchObject({ ok: true });
+  } finally {
+    own.cleanup();
+  }
+});
+
 const snapshot = (root: string): Record<string, string> => {
   const out: Record<string, string> = {};
   const walk = (dir: string): void => {
@@ -178,6 +241,8 @@ const snapshot = (root: string): Record<string, string> => {
 };
 
 test("every read leaves refs, index and working trees byte-for-byte unchanged", async () => {
+  mkdirSync(join(repo.worktree, "folder"));
+  writeFileSync(join(repo.worktree, "folder/file.txt"), "in a folder\n");
   const before = snapshot(repo.root);
   const results = [
     await mainCheckout(repo.worktree),
@@ -189,6 +254,7 @@ test("every read leaves refs, index and working trees byte-for-byte unchanged", 
     await mergeBase(repo.worktree, "origin/main", "HEAD"),
     await commitCount(repo.worktree, repo.pushedSha, "HEAD"),
     await readStatus(repo.worktree),
+    await contentsStamp(repo.worktree, "?? folder/\0"),
     await commitsSince(repo.worktree, repo.pushedSha),
     await changedFiles(repo.worktree, repo.baseSha, "HEAD"),
     await changedFiles(repo.worktree, "HEAD", null),

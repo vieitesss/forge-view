@@ -1204,6 +1204,63 @@ test("a change on disk redraws the open page, and R reloads its clone and curren
   await tui.ready();
 });
 
+/** Thirty numbered lines, with some of them replaced. */
+const numbered = (changed: Record<number, string> = {}): string =>
+  Array.from({ length: 30 }, (_, at) => `${changed[at + 1] ?? `line ${at + 1}`}\n`).join("");
+
+test("an edit on disk keeps the Diff's rows on screen, its scroll and its folds", async () => {
+  const repo = copyRepo();
+  await Bun.write(`${repo.worktree}/untracked.txt`, numbered());
+  const tui = show({ repo, snapshot: branchSnapshot(repo.worktree), store: storeFor(), rows: 20 });
+  await tui.waitFor("README.md");
+  tui.app.press("space");
+  expect(await tui.text()).not.toContain("+unstaged");
+  tui.app.type("G");
+  expect(await tui.text()).toContain("+line 30");
+
+  // Two lines more above the cursor, and one changed.
+  await Bun.write(`${repo.worktree}/untracked.txt`, `new a\nnew b\n${numbered({ 28: "edited" })}`);
+  await tui.refresh();
+  const during = await tui.text();
+  expect(during).not.toContain("loading…");
+  expect(during).toContain("+line 30");
+  const after = await tui.waitFor("+edited");
+  expect(after).toContain("+line 30");
+
+  tui.app.press("g");
+  tui.app.press("g");
+  const folded = await tui.text();
+  expect(folded).toContain("▸ README.md");
+  expect(folded).not.toContain("+unstaged");
+  await tui.ready();
+});
+
+test("an edit on disk keeps the Note being written, on the lines it was opened on", async () => {
+  const repo = copyRepo();
+  const store = openStore(":memory:", fakeClock());
+  store.putSetting(DIFF_VIEW_SETTING, "stacked");
+  const tui = show({ repo, snapshot: branchSnapshot(repo.worktree), store });
+  await tui.waitFor("README.md");
+  tui.app.press("3");
+  for (let row = 0; row < 4; row += 1) tui.app.press("j");
+  tui.app.press("c");
+  tui.app.type("half a tho");
+
+  await Bun.write(`${repo.worktree}/README.md`, "hello\ntwo\nunstaged\nmore\n");
+  await tui.refresh();
+  tui.app.type("ug");
+  // The composer covers the Diff, so the Files pane says when the new read landed.
+  await tui.waitFor("+3 −0");
+  tui.app.type("ht");
+  expect(await tui.text()).toContain("half a thought");
+  tui.app.press("ctrl+s");
+  await tui.waitFor("half a thought");
+  expect(store.notesOn(localBranchSubject("acme/widgets", "feature"))).toMatchObject([
+    { body: "half a thought", location: { path: "README.md", firstLine: 3, lastLine: 3 } },
+  ]);
+  await tui.ready();
+});
+
 /** The box on screen whose top border names `title`: where its left corner sits and how many
  * columns it spans. */
 const boxOf = (shown: string, title: string): { x: number; width: number } => {

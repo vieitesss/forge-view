@@ -1,10 +1,12 @@
 // Read-only dirty state and local commit history for a worktree.
 
 import { lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { ChangedFile, Commit } from "../github/index.ts";
 import { failed, gitText, type LocalResult } from "./git.ts";
+import { mapPool } from "./pool.ts";
 import { githubRemote, resolveCommit } from "./repo.ts";
 
 /** Whether a worktree has staged changes, unstaged changes or untracked files. */
@@ -21,15 +23,17 @@ export interface WorktreeStatus {
   output: string;
 }
 
-/** Reads `git status --porcelain` once and separates staged, unstaged and untracked;
+const parseZList = (raw: string): string[] => raw.split("\0").filter((entry) => entry !== "");
+
+/** Reads `git status --porcelain -z` once and separates staged, unstaged and untracked;
  * `.gitignore` decides what counts as untracked. */
 export async function readStatus(path: string): Promise<LocalResult<WorktreeStatus>> {
-  const out = await gitText(path, ["status", "--porcelain", "--untracked-files=normal", "--no-renames"]);
+  const out = await gitText(path, ["status", "--porcelain", "-z", "--untracked-files=normal", "--no-renames"]);
   if (!out.ok) return out;
   let staged = false;
   let unstaged = false;
   let untracked = false;
-  for (const line of out.value.split(/\r?\n/)) {
+  for (const line of parseZList(out.value)) {
     if (line.length < 2) continue;
     const index = line[0];
     const worktree = line[1];
@@ -47,6 +51,49 @@ export async function readStatus(path: string): Promise<LocalResult<WorktreeStat
       output: out.value,
     },
   };
+}
+
+/** What the files of a dirty worktree looked like on disk at one read, without their contents. */
+export interface ContentsStamp {
+  /** Moves whenever a file git lists as changed is written, replaced or deleted. */
+  text: string;
+  /** When the last of those files changed, in milliseconds; 0 when there is none. */
+  changedAt: number;
+}
+
+/** Whether a `git status -z` record names a file that is gone from disk. Its path is not read: a
+ * folder above it may have become a symlink that leads out of the worktree. */
+const isDeleted = (record: string): boolean => {
+  const code = record.slice(0, 2);
+  // A conflict (`U`) can leave the file in place though one side deleted it.
+  return code.includes("D") && !code.includes("U");
+};
+
+/**
+ * Stamps the files `status` (the output of `readStatus`) lists as changed, reading their size and
+ * times but never their contents and never through a symlink.
+ */
+export async function contentsStamp(path: string, status: string): Promise<LocalResult<ContentsStamp>> {
+  const records = parseZList(status).filter((record) => !isDeleted(record));
+  let paths = records.map((record) => record.slice(3));
+  // Status names an untracked folder alone; the page shows the files in it.
+  if (paths.some((each) => each.endsWith("/"))) {
+    const untracked = await gitText(path, ["ls-files", "--others", "--exclude-standard", "-z"]);
+    if (!untracked.ok) return untracked;
+    paths = [...paths, ...parseZList(untracked.value)].filter((each) => !each.endsWith("/"));
+  }
+  let changedAt = 0;
+  // Awaited rather than `lstatSync`, so thousands of files do not hold up a key press.
+  const lines = await mapPool(paths, async (each) => {
+    try {
+      const entry = await lstat(join(path, each), { bigint: true });
+      changedAt = Math.max(changedAt, Number(entry.ctimeNs / 1_000_000n));
+      return `${each}\0${entry.ino} ${entry.size} ${entry.mtimeNs} ${entry.ctimeNs}`;
+    } catch {
+      return `${each}\0gone`;
+    }
+  });
+  return { ok: true, value: { text: lines.join("\0"), changedAt } };
 }
 
 const COMMIT_FORMAT = "%H%x00%an%x00%cI%x00%s";
@@ -175,8 +222,6 @@ const untrackedFile = (root: string, path: string): ChangedFile => {
     return noPatch;
   }
 };
-
-const parseZList = (raw: string): string[] => raw.split("\0").filter((entry) => entry !== "");
 
 /**
  * Changed files with GitHub-shaped patches. `to` names the second ref, or null for the working tree;

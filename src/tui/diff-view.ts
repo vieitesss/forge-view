@@ -1875,6 +1875,92 @@ const isDeletion = (line: CodeLine): boolean => (line.kind === "pair" ? line.rig
 const numberOn = (line: CodeLine, side: NoteSide): number | null =>
   line.kind === "pair" ? (side === "old" ? (line.left?.old ?? null) : (line.right?.new ?? null)) : side === "old" ? line.row.old : line.row.new;
 
+/** The words of a code row, the new side's where a pair shows both. */
+const codeText = (line: CodeLine): string => (line.kind === "pair" ? (line.right ?? line.left)!.text : line.row.text);
+
+/**
+ * Where the line `at` of `before` is in `after`: in the same file, the nearest code row with the same
+ * words, else the nearest by number. `same` says the words matched. Null when the file is gone.
+ */
+function heirOf(before: readonly Line[], after: readonly Line[], at: number): { at: number; same: boolean } | null {
+  const path = before.length === 0 ? undefined : entryAt(before, at)?.file.path;
+  const header = after.findIndex((line) => line.kind === "file" && line.entry.file.path === path);
+  if (path === undefined || header < 0) return null;
+  // A hunk's header, a box or a quote is found by the code row or the file's header it follows.
+  let from = at;
+  while (from > 0 && before[from]!.kind !== "file" && !isCode(before[from]!)) from--;
+  const was = before[from]!;
+  let found = header;
+  let same = was.kind === "file";
+  if (isCode(was)) {
+    const side: NoteSide = isDeletion(was) ? "old" : "new";
+    const number = numberOn(was, side) ?? 0;
+    let nearest = Infinity;
+    for (let i = header + 1; i < after.length && after[i]!.kind !== "file"; i++) {
+      const line = after[i]!;
+      const now = isCode(line) ? numberOn(line, side) : null;
+      if (!isCode(line) || now === null) continue;
+      const matches = codeText(line) === codeText(was);
+      const distance = Math.abs(now - number);
+      if (matches === same ? distance >= nearest : same) continue;
+      found = i;
+      same = matches;
+      nearest = distance;
+    }
+  }
+  const below = found + at - from;
+  return { at: after[below]?.kind === before[at]!.kind ? below : found, same };
+}
+
+/**
+ * Gives `view`, a fresh read of the scope `last` showed, what the owner had there: the keys' place in
+ * both panes, the folds, and a Note being written. Files change on disk while the owner reads, so a
+ * read that took these away would do it at every save.
+ */
+export function keepPlace(view: DiffView, last: DiffView): void {
+  view.focus = view.treeShown ? last.focus : "diff";
+  view.left = last.left;
+  view.roomy = last.roomy;
+  view.area = last.area;
+  view.dragging = last.dragging;
+  view.draggedWidth = last.draggedWidth;
+  view.halfZ = last.halfZ;
+  view.composer = last.composer;
+  view.deleting = last.deleting;
+  view.notice = last.notice;
+  view.revealNote = last.revealNote;
+  view.closed = new Set(last.closed);
+  for (const { file } of last.files) {
+    if (last.folded.has(file.path)) view.folded.add(file.path);
+    else view.folded.delete(file.path);
+  }
+  const folds = new Map(last.boxes.map((box) => [box.comment.note, box]));
+  for (const box of view.boxes) {
+    const was = box.comment.note === null ? undefined : folds.get(box.comment.note);
+    if (was !== undefined && was.comment.resolved === box.comment.resolved) box.folded = was.folded;
+  }
+
+  const rowPath = ({ node }: TreeRow): string => (node.kind === "folder" ? node.path : node.entry.file.path);
+  const wasRow = treeRows(last)[last.tree.cursor];
+  const row = wasRow === undefined ? -1 : treeRows(view).findIndex((each) => rowPath(each) === rowPath(wasRow));
+  view.tree = { ...last.tree, cursor: row < 0 ? last.tree.cursor : row };
+  view.tree.top = Math.max(0, last.tree.top + view.tree.cursor - last.tree.cursor);
+
+  const before = diffLines(last);
+  const after = diffLines(view);
+  const cursor = clamp(last.diff.cursor, before.length - 1);
+  const heir = heirOf(before, after, cursor)?.at ?? cursor;
+  view.diff = { ...last.diff, cursor: heir, top: Math.max(0, last.diff.top + heir - cursor) };
+
+  const picked = last.selection;
+  if (picked === null) return;
+  const anchor = heirOf(before, after, picked.anchor);
+  const at = heirOf(before, after, picked.at);
+  // A selection whose rows changed is no longer the one the owner picked.
+  if (!anchor?.same || !at?.same || at.at - anchor.at !== picked.at - picked.anchor) return;
+  view.selection = { ...picked, anchor: anchor.at, at: at.at };
+}
+
 /** Starts a selection at the cursor's code row, if it is on one and the keys are in the patch. */
 function startSelection(view: DiffView): boolean {
   if (view.focus !== "diff") return false;
