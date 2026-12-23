@@ -7,12 +7,12 @@ import { drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Re
 import { GHOST_AUTHOR, linkRows, type Item } from "../github/index.ts";
 import { ago } from "../home.ts";
 import type { LocalBranch } from "../local/index.ts";
-import { itemMark, type Tone } from "../marks.ts";
+import type { Tone } from "../marks.ts";
 import type { Store } from "../store/index.ts";
 import { cutLeft } from "./cells.ts";
 import { drawPane, drawScrollMark } from "./chrome.ts";
 import type { PaneSink } from "./encode.ts";
-import { drawn, flagWords, type Drawn } from "./icons.ts";
+import { stateAndFlags, type Drawn } from "./icons.ts";
 import type { ItemRow } from "./item-list.ts";
 import { rowText, type Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
@@ -25,8 +25,10 @@ export const PREVIEW_MIN_COLUMNS = 100;
 /** The Item the Preview shows, and how many Links it has: its own and the ones pointing at it. */
 export interface PreviewSubject {
   item: Item;
-  /** The PR's flags in the words the Item's header says them in, count included when its detail is
-   * cached; empty for an Issue, which carries none. */
+  /** The Item's state, as its header says it. */
+  mark: Drawn;
+  /** The PR's flags in the words the Item's header says them in, count included when the store
+   * gives its runs; empty for an Issue, which carries none. */
   flags: Drawn[];
   links: number;
 }
@@ -58,25 +60,13 @@ export interface PreviewView extends Wrapped {
 }
 
 /** What the Preview shows for the Item a list has focused, or null when the list has none. */
-export function previewSubject(store: Pick<Store, "incomingLinks" | "getItem">, row: ItemRow | null | undefined): PreviewSubject | null {
+export function previewSubject(store: Pick<Store, "incomingLinks" | "pullRequestFlags">, row: ItemRow | null | undefined): PreviewSubject | null {
   if (!row) return null;
   const { item, pr } = row;
-  // A PR's flags are the Item header's words, from the same function: the cached detail's runs
-  // count the checks, and the listing's state says them when nothing has fetched the detail.
-  const detail = store.getItem(item.repo, item.number)?.value ?? null;
-  const flags = pr
-    ? flagWords(
-        {
-          isDraft: item.isDraft,
-          reviewDecision: detail?.reviewDecision ?? pr.reviewDecision,
-          checks: pr.checks,
-          copilot: detail?.copilot ?? pr.copilot,
-        },
-        detail?.checks ?? null,
-      )
-    : [];
+  // The Item header's words, from the same function. A closed row says no flags.
+  const { mark, flags } = stateAndFlags(store, item);
   // An Item's Links are its own and the ones pointing at it, as its page counts them: one per Item.
-  return { item, flags, links: linkRows(item, store.incomingLinks(item.repo, item.number)).length };
+  return { item, mark, flags: pr ? flags : [], links: linkRows(item, store.incomingLinks(item.repo, item.number)).length };
 }
 
 /**
@@ -222,8 +212,7 @@ export function drawPreview(
     view.max = 0;
     return;
   }
-  const { item } = subject;
-  const mark = drawn(itemMark(item));
+  const { item, mark } = subject;
   const ink = styles.style({ fg: palette().tone[mark.tone] });
 
   let y = inner.y;

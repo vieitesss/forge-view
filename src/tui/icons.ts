@@ -2,8 +2,9 @@
 // src/marks.ts's, which names a mark's octicon and its tone; this module draws it. Each is one Nerd
 // Font glyph, which a terminal with a Nerd Font shows in a single cell.
 
-import type { CheckRun, ListedPR } from "../github/index.ts";
-import { checksMark, copilotMark, reviewMark, type Mark, type MarkKey, type Tone } from "../marks.ts";
+import type { CheckRun, Item, ListedPR } from "../github/index.ts";
+import { checksMark, copilotMark, itemMark, reviewMark, type Mark, type MarkKey, type Tone } from "../marks.ts";
+import type { Store } from "../store/index.ts";
 
 /**
  * The octicons' code points, as the Nerd Fonts project assigns them (`nf-oct-*`). Their glyphs
@@ -79,8 +80,8 @@ export const flagSlots = (
 
 /**
  * A PR's flags in the words every screen says them in — the review, the checks, Copilot's Verdict —
- * in the order a row draws them. `runs` is the PR's checks when the caller holds them, as the Item's
- * page does and a Preview does once the store has cached its detail; null when it holds none.
+ * in the order a row draws them. `runs` is the PR's checks when they may be counted; null when only
+ * their state is said (`PullRequestFlags.runs`).
  */
 export const flagWords = (
   pr: Pick<ListedPR, "isDraft" | "reviewDecision" | "checks" | "copilot">,
@@ -89,3 +90,14 @@ export const flagWords = (
   [reviewMark(pr), checksMark(pr.checks, runs), copilotMark(pr.copilot)]
     .map((mark) => drawn(mark))
     .filter((mark): mark is Drawn => mark !== null);
+
+/**
+ * An Item's state mark and its flag words, as the Preview and the Item page's header say them. A PR's
+ * draft status and flags come together from the cache row fetched last (`Store.pullRequestFlags`),
+ * whichever row `item` was read from. An Issue has no flags.
+ */
+export function stateAndFlags(store: Pick<Store, "pullRequestFlags">, item: Item): { mark: Drawn; flags: Drawn[] } {
+  if (item.kind !== "pr") return { mark: drawn(itemMark(item)), flags: [] };
+  const said = store.pullRequestFlags(item.repo, item.number) ?? { isDraft: item.isDraft, reviewDecision: null, checks: null, copilot: null, runs: null };
+  return { mark: drawn(itemMark({ ...item, isDraft: said.isDraft })), flags: flagWords(said, said.runs) };
+}

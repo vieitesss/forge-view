@@ -14,6 +14,7 @@ import { COPIED_MS } from "./chrome.ts";
 import { tuiSettings } from "./debug.ts";
 import { writeDebugComment } from "./debug-testing.ts";
 import { homeScreen } from "./home.ts";
+import { show as showItem } from "./item-view-testing.ts";
 import { DARK, LIGHT, palette, usePalette } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import { NF } from "./icons.ts";
@@ -611,7 +612,8 @@ test("the Preview says the header's flag words, the checks counted, and ends a t
       links: [{ repo: "acme/busy", number: 12, kind: "mention" }],
     });
     await screen.store.putRepo("acme/busy", listing("acme/busy", [flagged]));
-    // The Item's own page cached its detail, where the runs are: the Preview counts them as it does.
+    // The Item's own page then cached its detail, where the runs are: the Preview counts them as it does.
+    screen.clock.advance(1);
     screen.store.putItem("acme/busy", 7, detail(flagged, [check("build", "SUCCESS")]));
     return screen;
   };
@@ -629,6 +631,76 @@ test("the Preview says the header's flag words, the checks counted, and ends a t
   const wide = (await show120(200)).text();
   expect(wide).toContain("Needs a closer look");
   expect(wide).toContain("1 Link");
+});
+
+/** Every flag word a frame says, in order, and `draft` when the state mark says it. */
+const flagsSaid = (text: string): string[] =>
+  text.match(/draft|review needed|approved|changes requested|(?:\d+\/\d+ )?checks (?:passing|failing|running)|Approval recommended|Needs a closer look/g) ?? [];
+
+/** The flags the Preview and the Item page's header say for one PR, its older cache row written first. */
+const bothScreens = async (
+  older: "listing" | "detail",
+  inListing: Partial<ListedPR>,
+  inDetail: Partial<ItemDetail> & { isDraft?: boolean },
+  runs: CheckRun[] = [check("build", "SUCCESS")],
+): Promise<{ preview: string[]; page: string[] }> => {
+  const home = show({ columns: 200 });
+  home.store.track("acme/busy");
+  const { isDraft = false, ...extra } = inDetail;
+  const write = {
+    listing: () => home.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, inListing)])),
+    detail: async () => home.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { isDraft }), runs, extra)),
+  };
+  await write[older]();
+  home.clock.advance(60_000);
+  await write[older === "listing" ? "detail" : "listing"]();
+  return { preview: flagsSaid(home.text()), page: flagsSaid(showItem({ store: home.store }).text()) };
+};
+
+const APPROVED_ROW: Partial<ListedPR> = { checks: "FAILURE", reviewDecision: "APPROVED", copilot: { verdict: "blue", pending: false } };
+
+test("a listing fetched after the detail gives both screens its flags, with no count from the detail's older runs", async () => {
+  const { preview, page } = await bothScreens("detail", APPROVED_ROW, { reviewDecision: "REVIEW_REQUIRED" });
+
+  expect(preview).toEqual(["approved", "checks failing", "Needs a closer look"]);
+  expect(page).toEqual(preview);
+});
+
+test("both screens keep the detail's count under a newer listing only while both say the checks pass", async () => {
+  const passed = check("build", "SUCCESS");
+  const cases: Array<[ListedPR["checks"], CheckRun[], string[]]> = [
+    ["SUCCESS", [passed], ["1/1 checks passing"]],
+    ["FAILURE", [passed], ["checks failing"]],
+    ["PENDING", [passed], ["checks running"]],
+    [null, [passed], []],
+    ["SUCCESS", [passed, check("lint", "FAILURE")], ["checks passing"]],
+    ["FAILURE", [check("lint", "FAILURE")], ["checks failing"]],
+    ["SUCCESS", [], ["checks passing"]],
+  ];
+  for (const [checks, runs, said] of cases) {
+    const { preview, page } = await bothScreens("detail", { ...APPROVED_ROW, checks }, { reviewDecision: "REVIEW_REQUIRED" }, runs);
+    const label = `listing ${checks}, runs ${runs.map((run) => run.conclusion).join(" ")}`;
+    expect(preview, label).toEqual(["approved", ...said, "Needs a closer look"]);
+    expect(page, label).toEqual(preview);
+  }
+});
+
+test("a detail fetched after the listing gives both screens its flags, so a cleared review stays cleared", async () => {
+  const { preview, page } = await bothScreens("listing", APPROVED_ROW, { reviewDecision: null, copilot: null });
+
+  // No decision reads as a review still needed.
+  expect(preview).toEqual(["review needed", "1/1 checks passing"]);
+  expect(page).toEqual(preview);
+});
+
+test("both screens take a PR's draft status from the row fetched last", async () => {
+  const drafted = await bothScreens("detail", { ...APPROVED_ROW, isDraft: true }, {});
+  expect(drafted.preview).toEqual(["draft", "checks failing", "Needs a closer look"]);
+  expect(drafted.page).toEqual(drafted.preview);
+
+  const readied = await bothScreens("listing", { ...APPROVED_ROW, isDraft: true }, { reviewDecision: "APPROVED", copilot: null });
+  expect(readied.preview).toEqual(["approved", "1/1 checks passing"]);
+  expect(readied.page).toEqual(readied.preview);
 });
 
 test("the Preview counts one Link as one Link", async () => {

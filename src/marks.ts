@@ -81,6 +81,16 @@ const CHECKS_MARK: Record<ChecksState, Mark> = {
   PENDING: { key: "checks", tone: "wait", word: "checks running", label: "Checks: running" },
 };
 
+/** What a PR's check runs say together, and how many of them say it: the runs that fail outrank the
+ * ones still running. Null when there are none. */
+export function groupOfRuns(runs: readonly CheckRun[]): { group: CheckGroup; count: number } | null {
+  if (runs.length === 0) return null;
+  const counts: Record<CheckGroup, number> = { failing: 0, pending: 0, success: 0 };
+  for (const check of runs) counts[groupOfCheck(check)]++;
+  const group: CheckGroup = counts.failing ? "failing" : counts.pending ? "pending" : "success";
+  return { group, count: counts[group] };
+}
+
 /**
  * A PR's checks flag; null when GitHub reported no checks at all. `runs` is the PR's checks when the
  * caller holds them, as the Item's page does and a Preview does once the store has cached its
@@ -91,13 +101,11 @@ const CHECKS_MARK: Record<ChecksState, Mark> = {
  */
 export function checksMark(checks: ChecksState | null, runs: readonly CheckRun[] | null = null): Mark | null {
   if (runs === null) return checks ? (CHECKS_MARK[checks] ?? null) : null;
-  if (runs.length === 0) return null;
-  const counts: Record<CheckGroup, number> = { failing: 0, pending: 0, success: 0 };
-  for (const check of runs) counts[groupOfCheck(check)]++;
-  const overall: CheckGroup = counts.failing ? "failing" : counts.pending ? "pending" : "success";
-  const base = CHECKS_MARK[overall === "failing" ? "FAILURE" : overall === "pending" ? "PENDING" : "SUCCESS"];
-  const wins = overall === "success" ? runs.length : counts[overall];
-  return { ...base, word: `${wins}/${runs.length} ${base.word}`, label: `${wins}/${runs.length} checks ${GROUP_WORD[overall]}` };
+  const overall = groupOfRuns(runs);
+  if (overall === null) return null;
+  const { group, count } = overall;
+  const base = CHECKS_MARK[group === "failing" ? "FAILURE" : group === "pending" ? "PENDING" : "SUCCESS"];
+  return { ...base, word: `${count}/${runs.length} ${base.word}`, label: `${count}/${runs.length} checks ${GROUP_WORD[group]}` };
 }
 
 /** The label's word for a counted group: the Item's header says `1/4 checks pending`, where the

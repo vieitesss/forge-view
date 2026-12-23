@@ -10,7 +10,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { systemClock, type Clock } from "../clock.ts";
-import { CACHE_SCHEMA_VERSION, type CommitFiles, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
+import { CACHE_SCHEMA_VERSION, type CheckRun, type CommitFiles, type Item, type ItemDetail, type ListedPR, type RepoItems } from "../github/index.ts";
+import { groupOfRuns } from "../marks.ts";
 import { BASE_ANCHOR, type NewNote, type Note, type NoteAnchor, type NoteAuthor, type NoteLocation, type NoteReply } from "../notes.ts";
 import { foldRepo, repoId, subjectRepo } from "../repo-id.ts";
 
@@ -21,6 +22,15 @@ import { foldRepo, repoId, subjectRepo } from "../repo-id.ts";
 export interface Cached<T> {
   value: T;
   fetchedAt: Date;
+}
+
+/** What a PR's flags are drawn from: one cache row's fields, and the runs that may count its checks. */
+export interface PullRequestFlags extends Pick<ListedPR, "isDraft" | "reviewDecision" | "checks" | "copilot"> {
+  /**
+   * The detail's check runs, which count the checks. Under a newer listing they are here only when
+   * both rows say the checks pass; otherwise null, and `checks` says the state without a count.
+   */
+  runs: readonly CheckRun[] | null;
 }
 
 export interface Store {
@@ -73,6 +83,13 @@ export interface Store {
   putCommitFiles(repo: string, sha: string, commit: CommitFiles): boolean;
   /** An Item's summary, from whichever of its cached detail and its cached repository listing was fetched last. */
   itemSummary(repo: string, number: number): Item | null;
+  /**
+   * A PR's flags and draft status, all from whichever of its cached detail and its open row in the
+   * listing was fetched last; null when neither is cached. A closed row carries no flags, so it never
+   * takes the detail's place. The one thing an older detail adds to a newer listing is its `runs`,
+   * while both say the checks pass.
+   */
+  pullRequestFlags(repo: string, number: number): PullRequestFlags | null;
   /**
    * Cached Items in Tracked Repositories whose Links point at this Item. Each is read from
    * whichever of its cached detail and its cached repository listing was fetched last, and it is
@@ -587,7 +604,10 @@ export function openStore(
   });
 
   /** A cached listing already decoded, so one repository's items are read once for many lookups. */
-  type DecodedListing = { fetchedAt: Date; items: Item[] };
+  type DecodedListing<Row extends Item = Item> = { fetchedAt: Date; items: Row[] };
+
+  /** Which of an Item's two cache rows was fetched last. */
+  type FresherRow<Row extends Item> = { from: "listing"; item: Row } | { from: "detail"; detail: ItemDetail };
 
   /** The fresher of an Item's two cache rows: the Item to show, and every Link it carries. */
   type FreshestItem = { item: Item; links: Item["links"] };
@@ -607,20 +627,51 @@ export function openStore(
   // brought — an Issue the page cached open and the listing since saw close. A tie goes to the
   // listing: it is the row a poll keeps current, and the one the pin rule is judged against. A
   // listing that does not carry the Item says nothing about it (open issues stop at 100), so it
-  // never takes the detail's place. A listing carries only the Links its body writes, never those
-  // a comment writes — those come with the detail — so a listing that wins keeps its detail's too.
+  // never takes the detail's place.
+  const fresherRow = <Row extends Item>(
+    detail: Cached<ItemDetail> | null,
+    listing: DecodedListing<Row> | null,
+    number: number,
+  ): FresherRow<Row> | null => {
+    const item = listing?.items.find((each) => each.number === number) ?? null;
+    if (listing !== null && item !== null && (detail === null || listing.fetchedAt.getTime() >= detail.fetchedAt.getTime())) {
+      return { from: "listing", item };
+    }
+    return detail === null ? null : { from: "detail", detail: detail.value };
+  };
+
+  // A listing carries only the Links its body writes, never those a comment writes — those come with
+  // the detail — so a listing that wins keeps its detail's too.
   const fresherItem = (detail: Cached<ItemDetail> | null, listing: DecodedListing | null, number: number): FreshestItem | null => {
-    const listedItem = listing === null ? null : (listing.items.find((item) => item.number === number) ?? null);
-    const listingFetchedLast =
-      listing !== null && listedItem !== null && (detail === null || listing.fetchedAt.getTime() >= detail.fetchedAt.getTime());
-    if (listingFetchedLast) return { item: listedItem, links: [...listedItem.links, ...(detail?.value.item.links ?? [])] };
-    if (detail !== null) return { item: detail.value.item, links: detail.value.item.links };
-    return listedItem === null ? null : { item: listedItem, links: listedItem.links };
+    const fresher = fresherRow(detail, listing, number);
+    if (fresher === null) return null;
+    if (fresher.from === "detail") return { item: fresher.detail.item, links: fresher.detail.item.links };
+    return { item: fresher.item, links: [...fresher.item.links, ...(detail?.value.item.links ?? [])] };
   };
 
   const itemSummary = (repo: string, number: number): Item | null => {
     const id = repoId(repo);
     return fresherItem(read<ItemDetail>(itemKey(id, number)), decodeListing(read<RepoItems>(repoKey(id))), number)?.item ?? null;
+  };
+
+  const pullRequestFlags = (repo: string, number: number): PullRequestFlags | null => {
+    const id = repoId(repo);
+    const row = read<RepoItems>(repoKey(id));
+    const open = row === null ? null : { fetchedAt: row.fetchedAt, items: row.value.openPRs };
+    const cached = read<ItemDetail>(itemKey(id, number));
+    const fresher = fresherRow(cached, open, number);
+    if (fresher === null) return null;
+    if (fresher.from === "detail") {
+      const { item, reviewDecision, copilot, checks } = fresher.detail;
+      return { isDraft: item.isDraft, reviewDecision, copilot, checks: null, runs: checks };
+    }
+    const { isDraft, reviewDecision, copilot, checks } = fresher.item;
+    // A listing holds no runs, and every poll makes it the newer row, so without this a passing PR
+    // would lose its count minutes after its page was read. The owner accepts that the total can be
+    // slightly out of date when checks were added since; a count never stands beside another state.
+    const older = cached?.value.checks ?? [];
+    const runs = checks === "SUCCESS" && groupOfRuns(older)?.group === "success" ? older : null;
+    return { isDraft, reviewDecision, copilot, checks, runs };
   };
 
   // The Allowlist check, the Issue lookup and the write share one transaction, as putRepo's do:
@@ -702,6 +753,7 @@ export function openStore(
     putCommitFiles: (repo, sha, commit) =>
       writeCache(repoId(repo), commitKey(repoId(repo), sha), commit, encode(commit), []),
     itemSummary,
+    pullRequestFlags,
     incomingLinks,
     setting: (key) => selectSetting.get(key)?.value ?? null,
     putSetting: (key, value) => {

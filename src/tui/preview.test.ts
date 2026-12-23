@@ -3,7 +3,7 @@ import { createTestApp } from "tui";
 
 import type { CheckRun } from "../github/index.ts";
 import { whenHighlighted } from "../highlight.ts";
-import { flagWords } from "./icons.ts";
+import { NF, flagWords } from "./icons.ts";
 import { markdownLines } from "./markdown.ts";
 import { drawPreview, type PreviewSubject } from "./preview.ts";
 
@@ -25,6 +25,7 @@ const THREE_FLAGS: PreviewSubject = {
     url: "https://example.com/1",
     links: [],
   },
+  mark: { glyph: NF.pullRequest, tone: "ok", word: "open" },
   flags: flagWords(
     { isDraft: false, reviewDecision: "REVIEW_REQUIRED", checks: "SUCCESS", copilot: { verdict: "blue", pending: false } },
     Array.from(

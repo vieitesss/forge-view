@@ -18,12 +18,11 @@ import {
   type GhTransport,
   type Item,
   type ItemDetail,
-  type ListedPR,
   type MergeState,
 } from "../github/index.ts";
 import { commitFiles } from "../commit-files.ts";
 import { ago } from "../home.ts";
-import { itemMark, type Tone } from "../marks.ts";
+import type { Tone } from "../marks.ts";
 import { BASE_ANCHOR, commentsOn, commentsOnCommit, notesOn, openNote, type DiffComment } from "../notes.ts";
 import { pullRequestSubject } from "../repo-id.ts";
 import type { Poller } from "../poller/index.ts";
@@ -77,7 +76,7 @@ import {
   refreshHistory,
   type HistoryTab,
 } from "./history-tab.ts";
-import { NF, drawn, flagWords } from "./icons.ts";
+import { NF, stateAndFlags } from "./icons.ts";
 import { noteActions } from "./note-actions.ts";
 import { createLinksOverlay, type LinksOverlay } from "./links-tab.ts";
 import { markdownLines, rowText, type Lay } from "./markdown.ts";
@@ -641,7 +640,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const { tone } = palette();
     const muted = styles.style(theme.muted);
     const row = (at: number): Rect => ({ x: rect.x, y: at, columns: rect.columns, rows: 1 });
-    const mark = drawn(itemMark(item));
+    const { mark, flags } = stateAndFlags(deps.store, item);
     const ink = styles.style({ fg: tone[mark.tone] });
     const start = y;
     // The rows the header drew, as data: its lines are not a pane's, so the logger takes them once the
@@ -673,23 +672,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
 
     // The flags, in the order the sketch draws them: review, checks, Copilot; then what the base
     // branch says; then the Links. A listing's row carries the three flags too, so a page that opens
-    // from one draws them before the detail lands; what only the detail says, it says later.
-    const listed = detail === null ? inListing(item.repo, item.number) : null;
-    const parts: Part[] = [];
-    if (item.kind === "pr") {
-      // The flags' words are every screen's: the review, the checks and Copilot's Verdict, with the
-      // checks counted when the detail's runs are here to count.
-      const words = flagWords(
-        {
-          isDraft: item.isDraft,
-          reviewDecision: detail?.reviewDecision ?? listed?.reviewDecision ?? null,
-          checks: listed?.checks ?? null,
-          copilot: detail?.copilot ?? listed?.copilot ?? null,
-        },
-        detail?.checks ?? null,
-      );
-      for (const word of words) parts.push({ ...word, ink: word.tone });
-    }
+    // from one draws them before the detail lands, and follows a listing fetched after it.
+    const parts: Part[] = flags.map((flag) => ({ ...flag, ink: flag.tone }));
     const note = noteOf(item, detail?.merge ?? null);
     if (note) parts.push(note);
     if (item.kind === "issue") {
@@ -747,11 +731,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     }
     log.at({ sc: state.top, wrap: state.wrap });
   }
-
-  /** The PR a Link names, as its repository's cached listing carries it: the fields its three flag
-   * slots read. A Link to an Issue, or to a PR only its own page holds, has none. */
-  const inListing = (at: string, n: number): ListedPR | null =>
-    deps.store.getRepo(at)?.value.openPRs.find((pr) => pr.number === n) ?? null;
 
   /** Draws the page and says how old the Item on it is. */
   function draw(frame: Frame, body: Rect): string | null {

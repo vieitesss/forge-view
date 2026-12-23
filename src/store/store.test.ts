@@ -973,6 +973,34 @@ test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
   expect([CACHE_SCHEMA_VERSION, hash]).toEqual([18, "1ubje44ymbxne"]);
 });
 
+test("a PR's flags come whole from the cache row fetched last: a tie is the listing's, a closed row says none", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/a");
+  const row = { ...pullRequest("acme/a", 1), isDraft: true, checks: null, reviewDecision: "APPROVED" as const, copilot: null, inFlight: true };
+  const runs = [{ name: "build", status: "COMPLETED", conclusion: "SUCCESS", url: null }];
+  const fromListing = { isDraft: true, reviewDecision: "APPROVED" as const, checks: null, copilot: null, runs: null };
+  const fromDetail = { isDraft: false, reviewDecision: null, checks: null, copilot: { verdict: "green" as const, pending: false }, runs };
+  const putDetail = () => store.putItem("acme/a", 1, { ...itemDetail("acme/a", 1), copilot: fromDetail.copilot, checks: runs });
+  expect(store.pullRequestFlags("acme/a", 1)).toBeNull();
+
+  putDetail();
+  expect(store.pullRequestFlags("acme/a", 1)).toEqual(fromDetail);
+
+  // Fetched at the same instant.
+  await store.putRepo("acme/a", { ...repoItems("acme/a"), openPRs: [row] });
+  expect(store.pullRequestFlags("ACME/a", 1)).toEqual(fromListing);
+
+  clock.advance(1);
+  putDetail();
+  expect(store.pullRequestFlags("acme/a", 1)).toEqual(fromDetail);
+
+  clock.advance(1);
+  await store.putRepo("acme/a", { ...repoItems("acme/a"), openPRs: [], closedPRsLast30Days: [{ ...pullRequest("acme/a", 1), state: "MERGED" }] });
+  expect(store.pullRequestFlags("acme/a", 1)).toEqual(fromDetail);
+  store.close();
+});
+
 test("incoming Links are the cached Items, in tracked repositories, that point at an Item; a newer detail row beats the listing", async () => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
