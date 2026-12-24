@@ -558,6 +558,45 @@ test("an Issue's header says the Issue it hangs under, whether it is pinned, the
   expect(plain.text()).not.toContain("pinned on Home");
 });
 
+test("the Item page's header draws labels under the flags, in their place without flags, and no row without them", () => {
+  const labels = [
+    { name: "bug", color: "d73a4a" },
+    { name: "documentation", color: "0075ca" },
+  ];
+
+  const flagged = show();
+  flagged.store.track("acme/busy");
+  flagged.store.putItem(
+    "acme/busy",
+    7,
+    detail(fullPR("acme/busy", 7, { title: "Fix the thing", labels }), { reviewDecision: "CHANGES_REQUESTED" }),
+  );
+  const flaggedLines = flagged.screen();
+  const flagsY = flaggedLines.findIndex((line) => line.includes("changes requested"));
+  const labelsY = flaggedLines.findIndex((line) => line.includes("bug") && line.includes("documentation"));
+  expect(labelsY).toBe(flagsY + 1);
+  const labelRow = flaggedLines[labelsY]!;
+  expect(labelRow.indexOf("bug")).toBeLessThan(labelRow.indexOf("documentation"));
+  expect(flagged.app.cell(labelRow.indexOf("bug"), labelsY).bg).toBe("#d73a4a");
+  expect(flagged.app.cell(labelRow.indexOf("bug"), labelsY).fg).toBe("#000000");
+
+  const unflagged = show({ number: 12 });
+  unflagged.store.track("acme/busy");
+  unflagged.store.putItem("acme/busy", 12, detail(fullIssue("acme/busy", 12, { title: "Pin me", labels: [labels[0]!] })));
+  const unflaggedLines = unflagged.screen();
+  const titleY = unflaggedLines.findIndex((line) => line.includes("Pin me"));
+  const aloneY = unflaggedLines.findIndex((line) => line.includes("bug"));
+  expect(aloneY).toBe(titleY + 1);
+  expect(unflaggedLines[aloneY + 1]?.trim()).toBe("");
+
+  const plain = show({ number: 12 });
+  plain.store.track("acme/busy");
+  plain.store.putItem("acme/busy", 12, detail(fullIssue("acme/busy", 12, { title: "No labels here" })));
+  const plainLines = plain.screen();
+  const plainTitleY = plainLines.findIndex((line) => line.includes("No labels here"));
+  expect(plainLines[plainTitleY + 1]?.trim()).toBe("");
+});
+
 test("the footer lists the tabs the Item has, its Links count, and U only where it writes", () => {
   const issuePage = show({ number: 12 });
   issuePage.store.track("acme/busy");
@@ -595,11 +634,22 @@ test("a PR's page draws the whole screen", () => {
   page.store.putItem(
     "acme/busy",
     7,
-    detail(fullPR("acme/busy", 7, { title: "Fix the thing", body: "# Why\n\nBecause it is broken.", links: [link(12, "closing")] }), {
-      reviewDecision: "CHANGES_REQUESTED",
-      checks: [check("unit", "FAILURE"), check("lint", "SUCCESS")],
-      merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: true },
-    }),
+    detail(
+      fullPR("acme/busy", 7, {
+        title: "Fix the thing",
+        body: "# Why\n\nBecause it is broken.",
+        links: [link(12, "closing")],
+        labels: [
+          { name: "bug", color: "d73a4a" },
+          { name: "documentation", color: "0075ca" },
+        ],
+      }),
+      {
+        reviewDecision: "CHANGES_REQUESTED",
+        checks: [check("unit", "FAILURE"), check("lint", "SUCCESS")],
+        merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: true },
+      },
+    ),
   );
 
   expect(page.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
@@ -607,12 +657,12 @@ test("a PR's page draws the whole screen", () => {
       open  acme/busy#7                                                                             owner · updated 6m ago
      Fix the thing
       changes requested ·  1/2 checks failing ·  behind base · 1 Link
+      bug   documentation
 
      ┏ 1 Overview ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
      ┃Why                                                                                                                 ┃
      ┃                                                                                                                    ┃
      ┃Because it is broken.                                                                                               ┃
-     ┃                                                                                                                    ┃
      ┃                                                                                                                    ┃
      ┃                                                                                                                    ┃
      ┃                                                                                                                    ┃

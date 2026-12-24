@@ -77,6 +77,7 @@ import {
   type HistoryTab,
 } from "./history-tab.ts";
 import { NF, stateAndFlags } from "./icons.ts";
+import { drawLabelRow } from "./label-row.ts";
 import { noteActions } from "./note-actions.ts";
 import { createLinksOverlay, type LinksOverlay } from "./links-tab.ts";
 import { markdownLines, rowText, type Lay } from "./markdown.ts";
@@ -683,20 +684,28 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       if (deps.store.isPinned(item.repo, item.number)) parts.push({ glyph: null, ink: null, word: "pinned on Home", tone: "muted" });
     }
     if (links) parts.push({ glyph: null, ink: null, word: `${links} ${links === 1 ? "Link" : "Links"}`, tone: "muted" });
-    if (!parts.length) return done(y);
+    if (!parts.length && !item.labels.length) return done(y);
 
-    let x = rect.x;
-    for (const [i, part] of parts.entries()) {
-      if (i) x = text(frame, x, y, " · ", muted, row(y));
-      // A glyph keeps a space before its word, as the Preview's flags row draws it.
-      if (part.glyph) {
-        text(frame, x, y, part.glyph, styles.style(part.ink ? { fg: tone[part.ink] } : {}), row(y));
-        x += 2;
+    if (parts.length) {
+      let x = rect.x;
+      for (const [i, part] of parts.entries()) {
+        if (i) x = text(frame, x, y, " · ", muted, row(y));
+        // A glyph keeps a space before its word, as the Preview's flags row draws it.
+        if (part.glyph) {
+          text(frame, x, y, part.glyph, styles.style(part.ink ? { fg: tone[part.ink] } : {}), row(y));
+          x += 2;
+        }
+        x = text(frame, x, y, truncate(part.word, Math.max(0, rect.x + rect.columns - x)), styles.style({ fg: tone[part.tone] }), row(y));
       }
-      x = text(frame, x, y, truncate(part.word, Math.max(0, rect.x + rect.columns - x)), styles.style({ fg: tone[part.tone] }), row(y));
+      if (y < bottom) said.push(parts.map((part) => part.word).join(" · "));
+      y += 1;
     }
-    if (y < bottom) said.push(parts.map((part) => part.word).join(" · "));
-    return done(y + 1);
+    if (item.labels.length) {
+      const words = drawLabelRow(frame, row(y), item.labels);
+      if (y < bottom) said.push(words);
+      y += 1;
+    }
+    return done(y);
   }
 
   /** Draws the Overview's body into `pane`, laid out in `columns`: the body from `state.top`, and the
