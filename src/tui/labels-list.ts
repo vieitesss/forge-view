@@ -10,7 +10,7 @@ import type { Item, Label } from "../github/index.ts";
 import { drawFloatingBox } from "./chrome.ts";
 import { gChord, type GChord } from "./chord.ts";
 import type { PaneSink } from "./encode.ts";
-import { createFloatingWindow, type FloatingWindow } from "./floating-window.ts";
+import { boxColumns, createFloatingWindow, type FloatingWindow } from "./floating-window.ts";
 import { CHIP_PADDING, chipStyle } from "./label-row.ts";
 import { pageOf } from "./page.ts";
 import type { HelpSection } from "./screen.ts";
@@ -74,20 +74,16 @@ export interface LabelsBox {
  * The Item's Labels list as its box stands over `pane`, under the header and the tabs: one Label per
  * line in GitHub's order, its full name wrapped when wider than the box, on its own colour. The box
  * is as wide as the widest Label's name or its own title with the count, never wider than the page
- * leaves and never narrower than `LEAST_COLUMNS`. Null with no Label to list, or no room for even a
- * row inside its border.
+ * leaves and never narrower than a floating box draws. Null with no Label to list, or no room for
+ * even a row inside its border.
  */
-function labelsBox(inside: Rect, bottom: number, item: Item): LabelsBox | null {
+function labelsBox(inside: Rect, item: Item): LabelsBox | null {
   const labels = item.labels;
   if (!labels.length) return null;
   const label = `Labels of ${item.repo}#${item.number}`;
   const count = `${labels.length} ${labels.length === 1 ? "Label" : "Labels"}`;
-  const content = Math.max(
-    widthOf(` ${label} `) + widthOf(count) + 4,
-    ...labels.map((each) => widthOf(` ${each.name} `)),
-  );
-  const columns = Math.min(Math.max(content + 2, LEAST_COLUMNS), Math.max(0, inside.columns - 4));
-  if (columns < LEAST_COLUMNS) return null;
+  const columns = boxColumns(inside, label, count, labels.map((each) => widthOf(` ${each.name} `)));
+  if (columns === null) return null;
   const room = columns - 2 - CHIP_PADDING;
   const lines: LabelLine[] = [];
   for (const each of labels) {
@@ -95,7 +91,7 @@ function labelsBox(inside: Rect, bottom: number, item: Item): LabelsBox | null {
     if (!parts.length) parts.push("");
     for (const part of parts) lines.push({ label: each, part });
   }
-  const rows = Math.min(lines.length + 2, Math.max(0, bottom - inside.y));
+  const rows = Math.min(lines.length + 2, Math.max(0, inside.rows));
   if (rows < 3) return null;
   const box: Rect = { x: inside.x + 2, y: inside.y, columns, rows };
   return { item, box, over: inside, lines, label, count };
@@ -146,25 +142,15 @@ function keyLabels(tab: LabelsList, input: Key, close: () => void): boolean {
   return false;
 }
 
-/** The Labels list as a screen uses it: the shared floating window, with how many Labels `item` has. */
-export interface LabelsOverlay extends FloatingWindow<LabelsBox> {
-  /** How many Labels the list draws for `item`, as the Item page's count names it. */
-  count(item: Item): number;
-}
-
-export function createLabelsOverlay(): LabelsOverlay {
+/** The Labels list as a screen uses it: the shared floating window. */
+export function createLabelsOverlay(): FloatingWindow<LabelsBox> {
   const tab = createLabelsList();
-  const window = createFloatingWindow<LabelsBox>({
+  return createFloatingWindow<LabelsBox>({
     begin: (item) => openLabels(tab, item),
-    layout: (inside, bottom, item) => labelsBox(inside, bottom, item),
+    layout: (inside, item) => labelsBox(inside, item),
     draw: (frame, boxed, log) => drawLabels(tab, frame, boxed, log),
     key: (input, _frame, _item, close) => keyLabels(tab, input, close),
     footer: LABELS_KEYS,
     help: LABELS_HELP,
   });
-  return { ...window, count: (item) => item.labels.length };
 }
-
-/** The narrowest the Labels box draws: under this the page leaves no room for a Label, so it draws
- * none. */
-const LEAST_COLUMNS = 24;

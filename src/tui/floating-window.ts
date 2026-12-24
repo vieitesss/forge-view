@@ -4,7 +4,7 @@
 // `?` section it owns while it holds the keys. The Links list and the Labels list answer their own
 // keys and draw their own boxes through this one.
 
-import { inset, type Frame, type Key, type Rect } from "tui";
+import { inset, widthOf, type Frame, type Key, type Rect } from "tui";
 
 import type { Item } from "../github/index.ts";
 import { coverPanes } from "./chrome.ts";
@@ -16,9 +16,8 @@ export interface FloatingWindowSpec<Boxed> {
   /** Puts the list's own state at its start for `item`: false, opening nothing, when it has
    * nothing to list. */
   begin(item: Item): boolean;
-  /** Lays the box out inside the pane's border, with the pane's foot at `bottom`: null where there
-   * is no room for it. */
-  layout(inside: Rect, bottom: number, item: Item): Boxed | null;
+  /** Lays the box out inside the pane's border: null where there is no room for it. */
+  layout(inside: Rect, item: Item): Boxed | null;
   /** Draws a box `layout` made, recording its rows when a log is given. */
   draw(frame: Frame, boxed: Boxed, log?: PaneSink): void;
   /** One key while the window holds the keys: `close` closes it for a key that does. */
@@ -51,6 +50,22 @@ export interface FloatingWindow<Boxed> {
   help(): readonly HelpSection[];
 }
 
+/** The narrowest a floating box draws: under this the page leaves no room for what it lists, so
+ * it draws none. */
+const LEAST_COLUMNS = 24;
+
+/**
+ * The width a floating box takes inside `inside`, the pane's border: wide enough for `label` with
+ * `count` on its border and a space around each, and for each of `lines` inside its borders, at
+ * least `LEAST_COLUMNS` and never wider than `inside` leaves a margin of two each side. Null where
+ * `inside` leaves no room for `LEAST_COLUMNS`.
+ */
+export function boxColumns(inside: Rect, label: string, count: string, lines: readonly number[]): number | null {
+  const content = Math.max(widthOf(` ${label} `) + widthOf(count) + 4, ...lines);
+  const columns = Math.min(Math.max(content + 2, LEAST_COLUMNS), Math.max(0, inside.columns - 4));
+  return columns < LEAST_COLUMNS ? null : columns;
+}
+
 export function createFloatingWindow<Boxed>(spec: FloatingWindowSpec<Boxed>): FloatingWindow<Boxed> {
   let open = false;
   /** The Item the window was opened on: a refresh can move the keys to another row, or take this
@@ -79,7 +94,7 @@ export function createFloatingWindow<Boxed>(spec: FloatingWindowSpec<Boxed>): Fl
       if (item === null) return null;
       // The box stands inside the pane's border, and no taller than the pane's foot.
       const inside = inset(pane, 1);
-      const boxed = spec.layout(inside, inside.y + inside.rows, item);
+      const boxed = spec.layout(inside, item);
       if (boxed === null) {
         close();
         return null;

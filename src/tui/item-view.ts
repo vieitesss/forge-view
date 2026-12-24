@@ -65,6 +65,7 @@ import {
 import { boxesOf } from "./diff-notes.ts";
 import { ALL_CHANGES, scopeKey, scopeWords, type DiffScope } from "./diff-scope.ts";
 import { paneLog, type PaneRow, type PaneSink } from "./encode.ts";
+import type { FloatingWindow } from "./floating-window.ts";
 import {
   createHistoryTab,
   cursorEntry,
@@ -79,7 +80,7 @@ import {
 import { NF, stateAndFlags } from "./icons.ts";
 import { drawLabelRow } from "./label-row.ts";
 import { noteActions } from "./note-actions.ts";
-import { createLabelsOverlay, type LabelsOverlay } from "./labels-list.ts";
+import { createLabelsOverlay, type LabelsBox } from "./labels-list.ts";
 import { createLinksOverlay, type LinksOverlay } from "./links-tab.ts";
 import { markdownLines, rowText, type Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
@@ -498,7 +499,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     if (wide && column.columnShown()) parts.push("< > = width");
     parts.push("w wrap");
     parts.push(`L Links (${item ? links.count(item) : 0})`);
-    const labelCount = item ? labels.count(item) : 0;
+    const labelCount = item?.labels.length ?? 0;
     if (labelCount > 0) parts.push(`t Labels (${labelCount})`);
     if (item !== null && behindBase(item, detail?.merge ?? null)) parts.push("U update branch");
     return parts.join(" · ");
@@ -1364,7 +1365,7 @@ export interface PageActions {
   /** The Links list `L` opens over the page. */
   links: LinksOverlay;
   /** The Labels list `t` opens over the page. */
-  labels: LabelsOverlay;
+  labels: FloatingWindow<LabelsBox>;
   /** The Item's pin, as the store keeps it. */
   pins: Pick<Store, "isPinned" | "pin" | "unpin">;
   /** GitHub's page for the Item, on `o`; the page's redraw after `p` wrote the pin; and its `R`. */

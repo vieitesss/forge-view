@@ -10,7 +10,7 @@ import { itemMark } from "../marks.ts";
 import type { Store } from "../store/index.ts";
 import { drawFloatingBox } from "./chrome.ts";
 import { markCodes, type PaneSink } from "./encode.ts";
-import { createFloatingWindow, type FloatingWindow } from "./floating-window.ts";
+import { boxColumns, createFloatingWindow, type FloatingWindow } from "./floating-window.ts";
 import { drawn, flagSlots } from "./icons.ts";
 import { FLAGS_COLUMNS, clampListTop } from "./item-list.ts";
 import { palette } from "./palette.ts";
@@ -87,11 +87,11 @@ export interface LinksBox {
  * The Item's Links list as its box stands over `pane`, under the header and the tabs: one Link takes
  * two rows — its title, then the row under it naming it and how it reads from here — under its
  * group's heading. The box is as wide as the widest of those rows, its heading or its own title,
- * never wider than the page leaves and never narrower than `LEAST_COLUMNS`: its left edge stays
+ * never wider than the page leaves and never narrower than a floating box draws: its left edge stays
  * where it is. Null with no Link to list, or no room for one whole Link — its two rows — so the page
  * draws no box at all.
  */
-function linksBox(pane: Rect, bottom: number, rows: readonly LinkRow[], item: Item, cache: LinksCache): LinksBox | null {
+function linksBox(pane: Rect, rows: readonly LinkRow[], item: Item, cache: LinksCache): LinksBox | null {
   if (!rows.length) return null;
   const listed = ordered(rows);
   const lines = linesOf(listed);
@@ -99,17 +99,16 @@ function linksBox(pane: Rect, bottom: number, rows: readonly LinkRow[], item: It
   const count = `${listed.length} ${listed.length === 1 ? "Link" : "Links"}`;
   // What the box is as wide as, past its borders: each Link's title row and the row under it, a
   // group's heading, and its own title with the count at its right end, a space either side of each.
-  const content = Math.max(
-    widthOf(` ${label} `) + widthOf(count) + 4,
+  const columns = boxColumns(pane, label, count, [
     ...GROUPS.map((group) => widthOf(group.title)),
     ...rows.flatMap((row) => [
       TITLE_COLUMN + widthOf(cache.item(row.repo, row.number)?.title ?? ""),
       TITLE_COLUMN + widthOf(`${row.repo}#${row.number}`) + widthOf(REF_SEPARATOR) + widthOf(relationOf(row, item)),
     ]),
-  );
-  const columns = Math.min(Math.max(content + 2, LEAST_COLUMNS), Math.max(0, pane.columns - 4));
-  const box: Rect = { x: pane.x + 2, y: pane.y, columns, rows: Math.min(lines.length + 2, Math.max(0, bottom - pane.y)) };
-  if (columns < LEAST_COLUMNS || box.rows < 4) return null;
+  ]);
+  if (columns === null) return null;
+  const box: Rect = { x: pane.x + 2, y: pane.y, columns, rows: Math.min(lines.length + 2, Math.max(0, pane.rows)) };
+  if (box.rows < 4) return null;
   return { item, box, over: pane, rows: listed, lines, label, count };
 }
 
@@ -311,9 +310,6 @@ const TITLE_COLUMN = SLOTS_COLUMN + FLAGS_COLUMNS + 2;
 /** What stands between a Link's ref and how it reads from this Item, on the row under its title. */
 const REF_SEPARATOR = " · ";
 
-/** The narrowest the Links box draws: under this the page leaves no room for a Link, so it draws none. */
-const LEAST_COLUMNS = 24;
-
 /** The Links list's lines as it draws them: each group's title over its Links, empty groups left out. */
 function linesOf(rows: readonly LinkRow[]): ListLine[] {
   const lines: ListLine[] = [];
@@ -364,7 +360,7 @@ export function createLinksOverlay(deps: LinksOverlayDeps): LinksOverlay {
   };
   const window = createFloatingWindow<LinksBox>({
     begin: (item) => openLinks(tab, rowsOf(item)),
-    layout: (inside, bottom, item) => linksBox(inside, bottom, rowsOf(item), item, cache),
+    layout: (inside, item) => linksBox(inside, rowsOf(item), item, cache),
     draw: (frame, boxed, log) => drawLinks(tab, frame, boxed, cache, log),
     key: (input, frame, item, close) => {
       const rows = rowsOf(item);

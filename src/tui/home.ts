@@ -397,8 +397,8 @@ export function homeScreen(deps: HomeDeps): Screen {
       // where it draws: a terminal with no room for one whole entry leaves the panes the border that
       // marks them.
       const paneBox = columns.preview ?? columns.list;
-      const boxed = links.box(frame, paneBox, itemOf(pane.focusedStop(model.rows).stop));
-      const labelsBoxed = labels.box(frame, paneBox, itemOf(pane.focusedStop(model.rows).stop));
+      const boxed = links.box(frame, paneBox, stop);
+      const labelsBoxed = labels.box(frame, paneBox, stop);
       pane.draw(frame, columns, model.rows, now, LIST_TITLE, log);
       links.draw(frame, boxed, log);
       labels.draw(frame, labelsBoxed, log);
