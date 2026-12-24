@@ -52,8 +52,8 @@ export interface RawItem {
   subIssues?: { nodes: Array<RawLinkNode | null> };
   /** Only an Issue that is itself a sub-issue has a parent. */
   parent?: RawLinkNode | null;
-  /** At most 100 labels per Item, so one page is never cut. */
-  labels?: { nodes: RawLabel[] };
+  /** At most 100 labels per Item, so one page is never cut; GitHub answers a null node for a label the viewer cannot see. */
+  labels?: { nodes: Array<RawLabel | null> };
   /** Only a PR is a draft. */
   isDraft?: boolean;
   mergedAt?: string | null;
@@ -202,7 +202,7 @@ function shape(raw: RawItem, repo: string, kind: ItemKind): Item {
     isDraft: raw.isDraft ?? false,
     mergedAt: raw.mergedAt ?? null,
     closedAt: raw.closedAt ?? null,
-    labels: (raw.labels?.nodes ?? []).map(({ name, color }) => ({ name, color })),
+    labels: (raw.labels?.nodes ?? []).flatMap((label) => (label === null ? [] : [{ name: label.name, color: label.color }])),
     links: linksOf(body, repo, raw.number, recordedLinks(raw)),
   };
 }

@@ -123,6 +123,33 @@ test("a recorded Link target the viewer cannot see is skipped, not a crash", () 
   expect(items.openPRs[0]?.links).toEqual([]);
 });
 
+test("a listing skips a null label node the viewer cannot see, not a crash", () => {
+  const pageInfo = { hasNextPage: false, endCursor: null };
+  const raw = (number: number, extra: Partial<RawItem>): RawItem => ({
+    ...item(number, null),
+    state: "OPEN",
+    url: `https://github.com/acme/widgets/issues/${number}`,
+    ...extra,
+  });
+
+  const items = mapRepo(
+    {
+      repository: {
+        ...repo,
+        openIssues: {
+          pageInfo,
+          nodes: [raw(1, { labels: { nodes: [null, { name: "bug", color: "d73a4a" }] } })],
+        },
+        openPRs: { pageInfo, nodes: [] },
+      },
+    },
+    "vieitesss",
+    NOW,
+  );
+
+  expect(items.openIssues.map((entry) => entry.labels)).toEqual([[{ name: "bug", color: "d73a4a" }]]);
+});
+
 test("a listing carries each Item's labels in GitHub's order, and none when an Item has no labels", () => {
   const pageInfo = { hasNextPage: false, endCursor: null };
   const raw = (number: number, extra: Partial<RawItem>): RawItem => ({
