@@ -30,6 +30,7 @@ const pr = (): ListedPR => ({
   isDraft: false,
   mergedAt: null,
   closedAt: null,
+  labels: [],
   links: [],
   checks: null,
   reviewDecision: null,

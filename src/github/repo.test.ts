@@ -3,7 +3,15 @@ import fixture from "../../test/fixtures/repo.json" with { type: "json" };
 import { fakeClock } from "../fake-clock.ts";
 import { RateLimited, viewer, type GhRequest, type GhResponse, type GhTransport } from "./gh.ts";
 import { copilotVerdict, mapRepo, toCommit, type RawItem, type RawLatestReview, type RawRepo } from "./map.ts";
-import { OPEN_PRS_PAGE, CLOSED_PRS_PAGE, COPILOT_QUERY, PR_QUERY, REPO_QUERY } from "./queries.ts";
+import {
+  CLOSED_ISSUES_PAGE,
+  CLOSED_PRS_PAGE,
+  COPILOT_QUERY,
+  OPEN_ISSUES_PAGE,
+  OPEN_PRS_PAGE,
+  PR_QUERY,
+  REPO_QUERY,
+} from "./queries.ts";
 import { checkRepo, fetchRepo, probeRepo } from "./repo.ts";
 
 const repo = (fixture as unknown as { data: { repository: RawRepo } }).data.repository;
@@ -113,6 +121,49 @@ test("a recorded Link target the viewer cannot see is skipped, not a crash", () 
 
   expect(items.openIssues.map((entry) => entry.links)).toEqual([[{ repo: "acme/widgets", number: 2, kind: "sub-issue" }]]);
   expect(items.openPRs[0]?.links).toEqual([]);
+});
+
+test("a listing carries each Item's labels in GitHub's order, and none when an Item has no labels", () => {
+  const pageInfo = { hasNextPage: false, endCursor: null };
+  const raw = (number: number, extra: Partial<RawItem>): RawItem => ({
+    ...item(number, null),
+    state: "OPEN",
+    url: `https://github.com/acme/widgets/issues/${number}`,
+    ...extra,
+  });
+  const labels = [
+    { name: "bug", color: "d73a4a" },
+    { name: "good first issue", color: "7057ff" },
+    { name: "help wanted", color: "008672" },
+  ];
+
+  const items = mapRepo(
+    {
+      repository: {
+        ...repo,
+        openIssues: {
+          pageInfo,
+          nodes: [raw(1, { labels: { nodes: labels } }), raw(2, { labels: { nodes: [] } }), raw(3, {})],
+        },
+        openPRs: {
+          pageInfo,
+          nodes: [{ ...repo.openPRs.nodes[0]!, labels: { nodes: [{ name: "enhancement", color: "a2eeef" }] } }],
+        },
+      },
+    },
+    "vieitesss",
+    NOW,
+  );
+
+  expect(items.openIssues.map((entry) => entry.labels)).toEqual([labels, [], []]);
+  expect(items.openPRs[0]?.labels).toEqual([{ name: "enhancement", color: "a2eeef" }]);
+});
+
+test("the repository listing and its page queries all ask for each Item's labels up to GitHub's cap", () => {
+  const field = "labels(first: 100) { nodes { name color } }";
+  for (const query of [REPO_QUERY, OPEN_PRS_PAGE, OPEN_ISSUES_PAGE, CLOSED_PRS_PAGE, CLOSED_ISSUES_PAGE]) {
+    expect(query).toContain(field);
+  }
 });
 
 test("a listing keeps each Item's whole body, so a Preview can show all of it", () => {

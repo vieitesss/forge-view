@@ -41,8 +41,8 @@ const prPage = (extra: Record<string, unknown>): GhTransport => async (request) 
   });
 };
 
-/** An issue page with no comments. */
-const issuePage: GhTransport = async () =>
+/** An issue page with no comments; `extra` adds fields to the issue node. */
+const issuePage = (extra: Record<string, unknown> = {}): GhTransport => async () =>
   json({
     data: {
       repository: {
@@ -56,6 +56,7 @@ const issuePage: GhTransport = async () =>
           body: "b",
           author: { login: "reporter" },
           comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+          ...extra,
         },
       },
     },
@@ -693,6 +694,24 @@ test("a PR's reviews are fetched with the PR, paginated, and mapped (author, bod
   ]);
 });
 
+test("a single Item's page carries its labels in GitHub's order, and none when it has no labels", async () => {
+  const labels = [
+    { name: "bug", color: "d73a4a" },
+    { name: "triage", color: "fbca04" },
+  ];
+
+  expect((await fetchItem("acme/widgets", "pr", 7, prPage({ labels: { nodes: labels } }))).item.labels).toEqual(labels);
+  expect((await fetchItem("acme/widgets", "issue", 3, issuePage({ labels: { nodes: labels } }))).item.labels).toEqual(labels);
+  expect((await fetchItem("acme/widgets", "pr", 7, prPage({ labels: { nodes: [] } }))).item.labels).toEqual([]);
+  expect((await fetchItem("acme/widgets", "issue", 3, issuePage())).item.labels).toEqual([]);
+});
+
+test("both single-Item queries ask for labels up to GitHub's cap", () => {
+  const field = "labels(first: 100) { nodes { name color } }";
+  expect(PR_QUERY).toContain(field);
+  expect(ISSUE_QUERY).toContain(field);
+});
+
 test("a PR page carries Copilot's status, and an issue page has none", async () => {
   const prTransport = prPage({
     copilotReviews: { nodes: [{ body: "### \u{1F7E2} Approval recommended" }] },
@@ -702,7 +721,7 @@ test("a PR page carries Copilot's status, and an issue page has none", async () 
   });
 
   expect((await fetchItem("acme/widgets", "pr", 7, prTransport)).copilot).toEqual({ verdict: "green", pending: true });
-  expect((await fetchItem("acme/widgets", "issue", 3, issuePage)).copilot).toBeNull();
+  expect((await fetchItem("acme/widgets", "issue", 3, issuePage())).copilot).toBeNull();
 });
 
 test("a PR page carries its merge state and whether the owner may update its branch; an issue page has none", async () => {
@@ -721,7 +740,7 @@ test("a PR page carries its merge state and whether the owner may update its bra
     viewerCanUpdateBranch: true,
   });
 
-  expect((await fetchItem("acme/widgets", "issue", 3, issuePage)).merge).toBeNull();
+  expect((await fetchItem("acme/widgets", "issue", 3, issuePage())).merge).toBeNull();
   // The listing's query stays as it is: its cost limit is tight on big repositories.
   expect(PR_QUERY).toContain("mergeable");
   expect(PR_QUERY).toContain("mergeStateStatus");

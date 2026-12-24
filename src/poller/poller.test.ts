@@ -28,6 +28,7 @@ const item = (repo: string, kind: ItemKind, number: number, state: ItemState = "
   isDraft: false,
   mergedAt: state === "MERGED" ? "2026-05-02T09:00:00Z" : null,
   closedAt: state === "CLOSED" ? "2026-05-02T09:00:00Z" : null,
+  labels: [],
   links: [],
 });
 

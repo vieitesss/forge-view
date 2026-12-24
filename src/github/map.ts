@@ -52,6 +52,8 @@ export interface RawItem {
   subIssues?: { nodes: Array<RawLinkNode | null> };
   /** Only an Issue that is itself a sub-issue has a parent. */
   parent?: RawLinkNode | null;
+  /** At most 100 labels per Item, so one page is never cut. */
+  labels?: { nodes: RawLabel[] };
   /** Only a PR is a draft. */
   isDraft?: boolean;
   mergedAt?: string | null;
@@ -70,6 +72,11 @@ export interface RawItem {
   mergeable?: string;
   mergeStateStatus?: string;
   viewerCanUpdateBranch?: boolean;
+}
+
+export interface RawLabel {
+  name: string;
+  color: string;
 }
 
 /** One of Copilot's reviews; its body is where the heading lives. */
@@ -195,6 +202,7 @@ function shape(raw: RawItem, repo: string, kind: ItemKind): Item {
     isDraft: raw.isDraft ?? false,
     mergedAt: raw.mergedAt ?? null,
     closedAt: raw.closedAt ?? null,
+    labels: (raw.labels?.nodes ?? []).map(({ name, color }) => ({ name, color })),
     links: linksOf(body, repo, raw.number, recordedLinks(raw)),
   };
 }

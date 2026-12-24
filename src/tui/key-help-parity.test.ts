@@ -51,6 +51,7 @@ const item = (): FullItem => ({
   isDraft: false,
   mergedAt: null,
   closedAt: null,
+  labels: [],
   links: [{ repo: "acme/busy", number: 8, kind: "closing" }],
   bodyHTML: "",
 });

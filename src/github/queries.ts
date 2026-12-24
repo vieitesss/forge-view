@@ -15,6 +15,7 @@ const ITEM_FIELDS = `
   body
   closedAt
   author { login }
+  labels(first: 100) { nodes { name color } }
 `;
 
 /**

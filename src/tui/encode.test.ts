@@ -23,6 +23,7 @@ const rowOf = (changes: Partial<ListedPR> = {}): ItemRow => {
     isDraft: false,
     mergedAt: null,
     closedAt: null,
+    labels: [],
     links: [],
     checks: null,
     reviewDecision: null,
@@ -30,8 +31,8 @@ const rowOf = (changes: Partial<ListedPR> = {}): ItemRow => {
     inFlight: false,
     ...changes,
   };
-  const { repo, number, kind, title, state, author, url, updatedAt, body, isDraft, mergedAt, closedAt } = pr;
-  return { item: { repo, number, kind, title, state, author, url, updatedAt, body, isDraft, mergedAt, closedAt, links: [] }, pr };
+  const { repo, number, kind, title, state, author, url, updatedAt, body, isDraft, mergedAt, closedAt, labels } = pr;
+  return { item: { repo, number, kind, title, state, author, url, updatedAt, body, isDraft, mergedAt, closedAt, labels, links: [] }, pr };
 };
 
 /** An Issue as a list row holds it: no PR behind it, so no review, checks or Verdict to say. */

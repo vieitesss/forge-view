@@ -18,6 +18,7 @@ const THREE_FLAGS: PreviewSubject = {
     isDraft: false,
     mergedAt: null,
     closedAt: null,
+    labels: [],
     title: "A PR title",
     body: "body",
     author: "alice",

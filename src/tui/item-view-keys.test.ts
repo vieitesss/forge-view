@@ -28,6 +28,7 @@ const pr = (number: number, extra: Partial<FullItem> = {}): FullItem => ({
   isDraft: false,
   mergedAt: null,
   closedAt: null,
+  labels: [],
   links: [],
   bodyHTML: "",
   ...extra,
