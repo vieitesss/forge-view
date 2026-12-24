@@ -88,6 +88,7 @@ here and nowhere in the box.
 | `enter`, `l` on a Local branch row | open its Local branch page |
 | `r` | open the focused row's repository |
 | `L` | open the focused Item's Links list, over the Preview |
+| `t` | open the focused Item's Labels list, over the Preview |
 | `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
 | `w` | wrap the Preview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, the setting the Overview shares; on by default) |
 | `←` / `→` | step the Preview's code sideways by 4 columns while wrapping is off, with the keys in the Preview; the prose around it stays put |
@@ -108,6 +109,7 @@ Repository is watched — and the footer says the same.
 | `enter`, `l` | open the Item |
 | `1`/`2`, `gp`/`gi` | switch between the PRs and Issues tabs |
 | `L` | open the focused Item's Links list, over the Preview |
+| `t` | open the focused Item's Labels list, over the Preview |
 | `tab` / `shift+tab` | switch focus between the list and the Preview |
 | `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
 | `w` | wrap the Preview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, the setting the Overview shares; on by default) |
@@ -142,6 +144,7 @@ column. `enter` or `l` in Files opens that file in the right Diff.
 | `←` / `→` | step the Overview's code sideways by 4 columns while wrapping is off; the prose around it stays put |
 | mouse drag on the divider | at 150 columns or wider, press the left button on the blank column between the left column and the right pane and drag to resize the left column (remembered; only while the left column shows); below 150 columns, drag the Diff tree's edge as the Diff section says |
 | `L` | open the Links list (every Item tab, Diff included) |
+| `t` | open the Labels list (every Item tab, Diff included) |
 | `U` | update the branch when behind its base, after `Update branch? y/n` |
 | `p` | pin or unpin the Issue |
 | `o` | open on GitHub |
@@ -181,6 +184,15 @@ not yet pushed carry a `local` mark. `enter` shows the entry's Diff; `gd` does n
 | `o`/`y` | open or copy the Link's Item on GitHub |
 | `enter`, `l` | open the Link, pushing the current Item onto the navigation stack |
 | `h`, `esc`, `L`, `q` | close the Links list |
+
+### Labels list
+
+| Key | Action |
+|---|---|
+| `j`/`k`, `↑`/`↓` | scroll one line |
+| `d`/`u` | scroll half a page |
+| `gg` / `G` | first / last Label |
+| `t`, `esc`, `h`, `q` | close the Labels list |
 
 ### Diff
 

@@ -1,8 +1,8 @@
-// The Item page in the terminal: a header with the state, the flags and the Links, the tabs over
-// one body, and the Links list drawn over them. This module draws what a terminal can hold, and owns what the keys do to what is
-// drawn. The chrome, the paging, the Markdown layout and the Link rows are every screen's, and live
-// in the modules that own them; the History tab's body is history-tab.ts's, and the Links list's is
-// links-tab.ts's.
+// The Item page in the terminal: a header with the state, the flags and the Labels, the tabs over
+// one body, and the Links or Labels list drawn over them. This module draws what a terminal can
+// hold, and owns what the keys do to what is drawn. The chrome, the paging, the Markdown layout and
+// the Link rows are every screen's, and live in the modules that own them; the History tab's body
+// is history-tab.ts's, and the lists' are links-tab.ts's and labels-list.ts's.
 
 import { text, truncate, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
 
@@ -65,6 +65,7 @@ import {
 import { boxesOf } from "./diff-notes.ts";
 import { ALL_CHANGES, scopeKey, scopeWords, type DiffScope } from "./diff-scope.ts";
 import { paneLog, type PaneRow, type PaneSink } from "./encode.ts";
+import type { FloatingWindow } from "./floating-window.ts";
 import {
   createHistoryTab,
   cursorEntry,
@@ -77,7 +78,9 @@ import {
   type HistoryTab,
 } from "./history-tab.ts";
 import { NF, stateAndFlags } from "./icons.ts";
+import { drawLabelRow } from "./label-row.ts";
 import { noteActions } from "./note-actions.ts";
+import { createLabelsOverlay, type LabelsBox } from "./labels-list.ts";
 import { createLinksOverlay, type LinksOverlay } from "./links-tab.ts";
 import { markdownLines, rowText, type Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
@@ -118,7 +121,7 @@ const NOT_FOUND = "not found";
 /** What a region says while the Item's own read, which only it needs, is in flight. */
 const LOADING = "loading…";
 
-/** The keys the page keeps on every tab: the tabs themselves, the Links list and the branch write.
+/** The keys the page keeps on every tab: the tabs themselves, the two lists and the branch write.
  * The Diff and the History list these under the rest. */
 const tabKeys = (wide: boolean, issue: boolean): readonly HelpEntry[] => [
   [
@@ -126,7 +129,7 @@ const tabKeys = (wide: boolean, issue: boolean): readonly HelpEntry[] => [
     wide ? (issue ? "right pane 1, left pane 2" : "right pane 1/3, left pane 2/4") : issue ? "Overview / History" : "Overview / History / Diff / Files",
   ],
   ["go gh gd gf", wide ? "the same panes" : "the same tabs"],
-  ["L", "the Links list"],
+  ["L t", "the Links and Labels lists"],
   ["U", "update the branch when it is behind its base"],
 ];
 
@@ -496,6 +499,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     if (wide && column.columnShown()) parts.push("< > = width");
     parts.push("w wrap");
     parts.push(`L Links (${item ? links.count(item) : 0})`);
+    const labelCount = item?.labels.length ?? 0;
+    if (labelCount > 0) parts.push(`t Labels (${labelCount})`);
     if (item !== null && behindBase(item, detail?.merge ?? null)) parts.push("U update branch");
     return parts.join(" · ");
   };
@@ -539,7 +544,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   const lay = markdownLines();
 
   /** What the last draw put on screen, as a Debug comment's file writes it: the header, the tabs' panes
-   * and the Links list over them, recorded as they were drawn. */
+   * and the Links or Labels list over them, recorded as they were drawn. */
   const log = paneLog();
 
   /** The History's bodies on the panel, in a lay of its own: a laid-out Markdown keeps the styles it
@@ -559,6 +564,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     open: deps.open,
     item: (repo, number) => itemScreen(deps, repo, number),
   });
+
+  /** The Labels list `t` opens over the page. */
+  const labels = createLabelsOverlay();
 
   /**
    * The History tab's entries for this detail: the adapter that carries the cursor onto the entry it
@@ -683,20 +691,28 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       if (deps.store.isPinned(item.repo, item.number)) parts.push({ glyph: null, ink: null, word: "pinned on Home", tone: "muted" });
     }
     if (links) parts.push({ glyph: null, ink: null, word: `${links} ${links === 1 ? "Link" : "Links"}`, tone: "muted" });
-    if (!parts.length) return done(y);
+    if (!parts.length && !item.labels.length) return done(y);
 
-    let x = rect.x;
-    for (const [i, part] of parts.entries()) {
-      if (i) x = text(frame, x, y, " · ", muted, row(y));
-      // A glyph keeps a space before its word, as the Preview's flags row draws it.
-      if (part.glyph) {
-        text(frame, x, y, part.glyph, styles.style(part.ink ? { fg: tone[part.ink] } : {}), row(y));
-        x += 2;
+    if (parts.length) {
+      let x = rect.x;
+      for (const [i, part] of parts.entries()) {
+        if (i) x = text(frame, x, y, " · ", muted, row(y));
+        // A glyph keeps a space before its word, as the Preview's flags row draws it.
+        if (part.glyph) {
+          text(frame, x, y, part.glyph, styles.style(part.ink ? { fg: tone[part.ink] } : {}), row(y));
+          x += 2;
+        }
+        x = text(frame, x, y, truncate(part.word, Math.max(0, rect.x + rect.columns - x)), styles.style({ fg: tone[part.tone] }), row(y));
       }
-      x = text(frame, x, y, truncate(part.word, Math.max(0, rect.x + rect.columns - x)), styles.style({ fg: tone[part.tone] }), row(y));
+      if (y < bottom) said.push(parts.map((part) => part.word).join(" · "));
+      y += 1;
     }
-    if (y < bottom) said.push(parts.map((part) => part.word).join(" · "));
-    return done(y + 1);
+    if (item.labels.length) {
+      const words = drawLabelRow(frame, row(y), item.labels);
+      if (y < bottom) said.push(words);
+      y += 1;
+    }
+    return done(y);
   }
 
   /** Draws the Overview's body into `pane`, laid out in `columns`: the body from `state.top`, and the
@@ -917,6 +933,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const over: Rect = { ...spot, y: spot.y + 1, rows: Math.max(0, spot.rows - 1) };
     const pane: Rect = { x: over.x - 1, y: over.y - 1, columns: over.columns + 2, rows: Math.max(0, bottom - over.y + 2) };
     const boxed = links.box(frame, pane, detail?.item ?? null);
+    const labelsBoxed = labels.box(frame, pane, item);
     if (!wide) {
       // The narrow page: the tab on screen open, every other one folded to its line in tab order — the
       // ones before it above it, the ones after it below.
@@ -976,6 +993,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     }
 
     links.draw(frame, boxed, log);
+    labels.draw(frame, labelsBoxed, log);
     return corner;
   }
 
@@ -1018,8 +1036,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * what the page and the store do for `o`, `y`, `p` and `R`. */
   const pageActions = (detail: ItemDetail | null): PageActions => ({
     detail,
+    item: itemNow(),
     state,
     links,
+    labels,
     pins: deps.store,
     open: deps.open,
     redraw: deps.redraw,
@@ -1033,6 +1053,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const plain = !input.ctrl && !input.alt;
     const alone = input.alone;
     const detail = detailNow();
+    const item = itemNow();
     const wide = isWide(frame.rect.columns);
     state.columns = frame.rect.columns;
     alignRegime(wide);
@@ -1059,9 +1080,11 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       const files = scopeFilesOf(detail);
       if (files !== null) return answerDiff(diffFor(detail, files), input, frame);
     }
-    // The list holds the page while it is open: its own keys first, then `o` and `y` on the Link the
-    // keys are on, as they answer on Home's list.
+    // The lists hold the page while they are open: their own keys first, and the Links list also
+    // `o` and `y` on the Link the keys are on, as they answer on Home's list. The Labels list needs
+    // only the Item, so it holds the page before the detail lands too.
     if (links.isOpen() && detail) return links.key(input, frame, detail.item);
+    if (labels.isOpen() && item) return labels.key(input, frame, item);
     if (input.name === "mouse") {
       // The wide page's left column owns the divider whenever it shows a pane or a fold; below 150
       // columns the Diff's own tree owns its edge.
@@ -1196,7 +1219,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     }
 
     // On its tab the Diff answers its own keys, and keeps the ones it does nothing with out of the
-    // app's hands. What it does not answer — `L`, `U`, `R` — falls through to the page's below.
+    // app's hands. What it does not answer — `L`, `t`, `U`, `R` — falls through to the page's below.
     if (state.tab === "diff" && detail?.item.kind === "pr") {
       const files = scopeFilesOf(detail);
       if (files !== null) {
@@ -1218,7 +1241,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     if (input.name === "tab") return true;
 
     // The Overview's own keys hear a key on their tab alone; below them the page's actions answer on
-    // every tab, so the Diff's `L`, `U` and `R` reach them after it has passed on them.
+    // every tab, so the Diff's `L`, `t`, `U` and `R` reach them after it has passed on them.
     if (state.tab === "overview" && keyOverview(state, input, rememberWrap)) return true;
     return keyPage(input, frame, pageActions(detail));
   }
@@ -1244,7 +1267,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     encode: () => {
       const wide = isWide(state.columns);
       const tab = wide ? (state.right === "diff" ? "diff" : null) : state.tab === "overview" ? null : state.tab;
-      const focus = links.isOpen() ? "links" : wide && column.focus === "history" ? "history" : wide && column.focus === "files" ? "files" : null;
+      const focus = labels.isOpen() ? "labels" : links.isOpen() ? "links" : wide && column.focus === "history" ? "history" : wide && column.focus === "files" ? "files" : null;
       return {
         stack: {
           s: "item",
@@ -1256,12 +1279,12 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
         panes: log.panes(),
       };
     },
-    // While the Links list or `U`'s question holds the page the footer is that line alone, and an
-    // Item that is not there says its own; otherwise the page's keys are `hints()` and the app adds
-    // the keys every screen answers.
+    // While a list or `U`'s question holds the page the footer is that line alone, and an Item that
+    // is not there says its own; otherwise the page's keys are `hints()` and the app adds the keys
+    // every screen answers.
     footer: () =>
       heldNoticeWords(state.notice) ??
-      (state.confirming ? CONFIRM_LINE : composing() ? COMPOSER_LINE : (links.footer() ?? (state.missing ? MISSING_KEYS : null))),
+      (state.confirming ? CONFIRM_LINE : composing() ? COMPOSER_LINE : (labels.footer() ?? links.footer() ?? (state.missing ? MISSING_KEYS : null))),
     helpTitle: () => `Keys on the ${TAB_LABEL[activeTab()]}`,
     help: () => {
       const wide = isWide(state.columns);
@@ -1275,7 +1298,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
           : tab === "history"
             ? historyHelp(wide, issue, columnKeys)
             : overviewHelp(wide, issue, columnKeys);
-      return [...sections, ...links.help()];
+      return [...sections, ...links.help(), ...labels.help()];
     },
     // Only a screen with an edge to drag takes the mouse: the wide page's left column whenever it
     // shows a pane or a fold (never the rail, and not under the composer), and the Diff's own tree
@@ -1326,11 +1349,13 @@ export function keyOverview(overview: OverviewScroll, input: Key, rememberWrap: 
 }
 
 /** What the page's own actions act on: the Item the page draws, the footer's last words and the two
- * flags `U` guards and sets, the Links list `L` opens and the rows it lists, and what `o`, `y`, `p`
- * and `R` do. */
+ * flags `U` guards and sets, the Links and Labels lists `L` and `t` open and the rows the Links list
+ * lists, and what `o`, `y`, `p` and `R` do. */
 export interface PageActions {
-  /** The Item the page draws: every action but `R` needs one. */
+  /** The Item as its detail draws it: every action but `R` and `t` needs one. */
   detail: ItemDetail | null;
+  /** The Item the page has, before or with its detail: `t` needs only it. */
+  item: Item | null;
   /** The held footer line and the two flags `U` reads and sets. */
   state: { notice: Notice | null; updating: boolean; confirming: boolean };
   /** Reads the time a timed notice is stamped with, for the app's popup to retire it. */
@@ -1339,6 +1364,8 @@ export interface PageActions {
   emitNotice: (notice: Notice) => void;
   /** The Links list `L` opens over the page. */
   links: LinksOverlay;
+  /** The Labels list `t` opens over the page. */
+  labels: FloatingWindow<LabelsBox>;
   /** The Item's pin, as the store keeps it. */
   pins: Pick<Store, "isPinned" | "pin" | "unpin">;
   /** GitHub's page for the Item, on `o`; the page's redraw after `p` wrote the pin; and its `R`. */
@@ -1348,15 +1375,16 @@ export interface PageActions {
 }
 
 /**
- * The page's own actions, which every tab answers: `L` opens the Links list, `U` asks before it
- * writes the branch behind the PR's base, `o` opens the Item on GitHub, `y` copies it, `p` pins the
- * Issue and `R` reloads the page. False when the key is none of them.
+ * The page's own actions, which every tab answers: `L` and `t` open the Links and Labels lists, `U`
+ * asks before it writes the branch behind the PR's base, `o` opens the Item on GitHub, `y` copies
+ * it, `p` pins the Issue and `R` reloads the page. False when the key is none of them.
  */
 export function keyPage(input: Key, frame: Frame, page: PageActions): boolean | Intent {
   const plain = !input.ctrl && !input.alt;
   const alone = input.alone;
   const { detail } = page;
   if (plain && input.text === "L" && alone && detail) return page.links.open(detail.item);
+  if (plain && input.text === "t" && alone && page.item) return page.labels.open(page.item);
   if (plain && input.text === "U" && alone && detail) {
     // Nothing for the branch to catch up on, or no branch at all: the popup says why it wrote
     // nothing, so the key answers on every Item rather than only on the ones it can write.

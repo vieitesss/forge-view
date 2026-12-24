@@ -16,6 +16,7 @@ import { cornerText } from "./chrome.ts";
 import { paneLog, type PaneSink } from "./encode.ts";
 import { drawn } from "./icons.ts";
 import { drawItem, inside } from "./item-list.ts";
+import { createLabelsOverlay } from "./labels-list.ts";
 import { createLinksOverlay } from "./links-tab.ts";
 import { ITEM_ROWS, createListScreen, listColumns, tabHint, type ListSpec, type PaneFocus } from "./list-screen.ts";
 import { markdownLines } from "./markdown.ts";
@@ -39,6 +40,7 @@ const keysLine = (drawn: boolean, scrolls: boolean, focus: PaneFocus): string =>
     ...(preview ? (scrolls ? ["j/k scroll preview"] : []) : ["j/k move"]),
     "enter open",
     "L Links",
+    "t Labels",
     ...(tab === null ? [] : [tab]),
     ...(scrolls && !preview ? ["J/K scroll"] : []),
     // `w` is the Preview's wherever the keys are, as `J`/`K` are.
@@ -282,6 +284,9 @@ export function homeScreen(deps: HomeDeps): Screen {
     item: deps.item,
   });
 
+  /** The Labels list `t` opens over the Preview. */
+  const labels = createLabelsOverlay();
+
   /** Every row Home draws now, from the store and the poller as they stand. */
   function modelOf(): Model {
     const rows: HomeRow[] = [];
@@ -365,7 +370,7 @@ export function homeScreen(deps: HomeDeps): Screen {
     if (ask.length) deps.poller.refreshMissing(ask, () => deps.redraw());
   }
 
-  /** The Item the keys are on, as the Links list needs it: only an Item row has one. */
+  /** The Item the keys are on, as the two lists need it: only an Item row has one. */
   const itemOf = (stop: HomeRow | null): Item | null => (stop?.kind === "item" ? stop.item : null);
 
   /** Draws Home's body and says how old the data the corner ages is. */
@@ -375,22 +380,28 @@ export function homeScreen(deps: HomeDeps): Screen {
     drawn = model;
     // A fresh picture every draw: the panes this frame puts on screen are what a Debug comment keeps.
     log.clear();
-    // Keeps the Links list on the Item it was opened on: once the keys are on another row, or the
-    // Item is off Home, the list closes rather than holding Home's keys for an Item it does not show.
-    links.sync(itemOf(pane.focusedStop(model.rows).stop));
+    // Keeps the lists on the Item they were opened on: once the keys are on another row, or the Item
+    // is off Home, a list closes rather than holding Home's keys for an Item it does not show.
+    const stop = itemOf(pane.focusedStop(model.rows).stop);
+    links.sync(stop);
+    labels.sync(stop);
     fetchMissing(model.awaiting);
     // Until the Preview says otherwise, what stands beside the list is one the keys can scroll.
     state.repoPreview = false;
     if (model.empty) drawEmpty(frame, body, model.empty);
     else {
       const columns = listColumns(body);
-      // `L`'s list stands over the Preview, or over the list when the terminal draws no Preview,
-      // inside that pane's border: the box blanks a gap in the pane's own lines and never splices
-      // the pieces of its border with the box's. It takes the keys where it draws, and only where it
-      // draws: a terminal with no room for one whole Link leaves the panes the border that marks them.
-      const boxed = links.box(frame, columns.preview ?? columns.list, itemOf(pane.focusedStop(model.rows).stop));
+      // A list (`L`, `t`) stands over the Preview, or over the list when the terminal draws no
+      // Preview, inside that pane's border: the box blanks a gap in the pane's own lines and never
+      // splices the pieces of its border with the box's. It takes the keys where it draws, and only
+      // where it draws: a terminal with no room for one whole entry leaves the panes the border that
+      // marks them.
+      const paneBox = columns.preview ?? columns.list;
+      const boxed = links.box(frame, paneBox, stop);
+      const labelsBoxed = labels.box(frame, paneBox, stop);
       pane.draw(frame, columns, model.rows, now, LIST_TITLE, log);
       links.draw(frame, boxed, log);
+      labels.draw(frame, labelsBoxed, log);
     }
     // Nothing on the screen still ages the store's listings; only an empty Allowlist has no age.
     return model.tracked ? cornerText(deps.poller.status(), model.oldest, state.reloading, now) : null;
@@ -412,15 +423,18 @@ export function homeScreen(deps: HomeDeps): Screen {
   /** Applies Home's own keys: the ones every screen answers are the app's. */
   function key(input: Key, frame: Frame): boolean | Intent {
     const model = current();
-    // A key that moved off the Item the list was opened on closes it, before the key reaches Home.
-    links.sync(itemOf(pane.focusedStop(model.rows).stop));
+    // A key that moved off the Item a list was opened on closes it, before the key reaches Home.
+    const focusedItem = itemOf(pane.focusedStop(model.rows).stop);
+    links.sync(focusedItem);
+    labels.sync(focusedItem);
     const { stop, at } = pane.focusedStop(model.rows);
     const focused = stop?.kind === "item" ? stop : null;
     const plain = !input.ctrl && !input.alt;
     // A paste is text, not keys: the keys that reach past the screen need a keystroke of its own.
     const alone = input.alone;
-    // The Links list holds Home's keys while it is over the Preview, as it holds the Item page's.
+    // A list holds Home's keys while it is over the Preview, as it holds the Item page's.
     if (links.isOpen() && focused) return links.key(input, frame, focused.item);
+    if (labels.isOpen() && focused) return labels.key(input, frame, focused.item);
     // An empty Home draws no list and no Preview beside it: `tab` would move the keys into a pane
     // that is not there, and the rows that land later would open with the keys in it.
     const step = input.name === "tab" && model.empty ? false : pane.key(input, frame, model.rows, focused);
@@ -437,9 +451,10 @@ export function homeScreen(deps: HomeDeps): Screen {
       const page = deps.localBranch(stop.branch.repository, stop.branch.branch);
       return page === null ? false : { kind: "push", screen: page };
     }
-    // `L` opens the focused Item's Links list, as it does on the Item page: an Item with no Links
-    // opens nothing, and a group header is not an Item.
+    // `L` and `t` open the focused Item's Links and Labels lists, as they do on the Item page: an
+    // Item with none to list opens nothing, and a group header is not an Item.
     if (plain && input.text === "L" && alone && focused) return links.open(focused.item);
+    if (plain && input.text === "t" && alone && focused) return labels.open(focused.item);
     if (plain && input.text === "p" && alone) {
       if (!focused?.pinned || !deps.store.unpin(focused.item.repo, focused.item.number)) return false;
       // The Item is gone, so the focus is on another one now: its Preview starts at its own top.
@@ -493,7 +508,7 @@ export function homeScreen(deps: HomeDeps): Screen {
         entries: [
           ["enter l", "open Item, repo or Local branch"],
           ["r", "open the focused row's repository"],
-          ["L", "open the focused Item's Links list"],
+          ["L t", "open Links or Labels list"],
           ...(scroll || pane.focus() === "preview" ? [["tab / shift+tab", "switch to the Preview and back"] as HelpEntry] : []),
           ...(scroll ? [["J K, D U", "scroll the Preview"] as HelpEntry] : []),
           ...(scroll ? [["w", "wrap the Preview's code, or cut it"] as HelpEntry] : []),
@@ -504,6 +519,7 @@ export function homeScreen(deps: HomeDeps): Screen {
         ],
       },
       ...links.help(),
+      ...labels.help(),
     ];
   };
 
@@ -522,13 +538,15 @@ export function homeScreen(deps: HomeDeps): Screen {
       const drawn = pane.previewDrawn();
       return keysLine(drawn, drawn && !state.repoPreview, pane.focus());
     },
-    // An empty Home says its whole footer: the app's keys include ones no row here can take. The
-    // Links list says its own while it is over Home, as it does on the Item page.
+    // An empty Home says its whole footer: the app's keys include ones no row here can take. A list
+    // says its own while it is over Home, as it does on the Item page.
     footer: () => {
       const model = current();
-      // The footer says the list's own keys only while it still stands over the Item it was opened on.
-      links.sync(itemOf(pane.focusedStop(model.rows).stop));
-      return model.empty ? emptyKeys(model.tracked) : links.footer();
+      // The footer says a list's own keys only while it still stands over the Item it was opened on.
+      const stop = itemOf(pane.focusedStop(model.rows).stop);
+      links.sync(stop);
+      labels.sync(stop);
+      return model.empty ? emptyKeys(model.tracked) : (labels.footer() ?? links.footer());
     },
     helpTitle: () => "Keys on Home",
     help,

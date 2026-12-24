@@ -34,6 +34,7 @@ export type {
   ItemDetail,
   ItemKind,
   ItemState,
+  Label,
   Link,
   LinkKind,
   LinkTarget,

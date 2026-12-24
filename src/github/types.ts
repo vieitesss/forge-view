@@ -6,7 +6,7 @@
  * Bumped whenever a cached type below (`RepoItems`, `ItemDetail`), the store's key layout or
  * its cache tables change. `store.test.ts` pins a hash of those shapes next to this number.
  */
-export const CACHE_SCHEMA_VERSION = 18;
+export const CACHE_SCHEMA_VERSION = 19;
 
 export type ItemKind = "pr" | "issue";
 export type ItemState = "OPEN" | "CLOSED" | "MERGED";
@@ -31,6 +31,13 @@ export interface Link extends LinkTarget {
   kind: LinkKind;
 }
 
+/** A GitHub label on an Item. */
+export interface Label {
+  name: string;
+  /** Six hex digits, no `#`, as GitHub gives it. */
+  color: string;
+}
+
 export interface Item {
   /** `owner/name` of the Tracked Repository holding this Item. */
   repo: string;
@@ -49,6 +56,8 @@ export interface Item {
   mergedAt: string | null;
   /** When it closed without merging; null otherwise. */
   closedAt: string | null;
+  /** In GitHub's order; empty when it has none. */
+  labels: Label[];
   links: Link[];
 }
 

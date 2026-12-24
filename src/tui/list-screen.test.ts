@@ -26,6 +26,7 @@ const item = (number: number): Item => ({
   isDraft: false,
   mergedAt: null,
   closedAt: null,
+  labels: [],
   links: [],
 });
 

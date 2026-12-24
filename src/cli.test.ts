@@ -305,6 +305,7 @@ const pr = (repo: string, number: number, extra: Partial<ListedPR> = {}): Listed
   isDraft: false,
   mergedAt: null,
   closedAt: null,
+  labels: [],
   links: [],
   checks: null,
   reviewDecision: null,
@@ -326,6 +327,7 @@ const issue = (repo: string, number: number, extra: Partial<Item> = {}): Item =>
   isDraft: false,
   mergedAt: null,
   closedAt: null,
+  labels: [],
   links: [],
   ...extra,
 });

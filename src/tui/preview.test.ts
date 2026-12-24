@@ -18,6 +18,7 @@ const THREE_FLAGS: PreviewSubject = {
     isDraft: false,
     mergedAt: null,
     closedAt: null,
+    labels: [],
     title: "A PR title",
     body: "body",
     author: "alice",
@@ -82,6 +83,90 @@ const highlighted = (): Promise<void> =>
   new Promise((resolve) => {
     if (!whenHighlighted(resolve)) resolve();
   });
+
+test("the Preview draws labels under the flags, in their place without flags, and no row without them", () => {
+  const labels = [
+    { name: "bug", color: "d73a4a" },
+    { name: "documentation", color: "0075ca" },
+  ];
+  const drawn = (subject: PreviewSubject, rows = 20) => {
+    const app = createTestApp({
+      columns: 100,
+      rows,
+      view: (frame) =>
+        drawPreview(
+          frame,
+          { x: 0, y: 0, columns: 100, rows },
+          subject,
+          Date.parse("2026-12-10T12:00:00Z"),
+          markdownLines(),
+          { top: 0, max: 0, page: 5, wrap: true, left: 0, leftmost: 0 },
+          false,
+        ),
+    });
+    return { app, rows: app.screen() };
+  };
+
+  const flagged = drawn({ ...THREE_FLAGS, item: { ...THREE_FLAGS.item, labels } });
+  const flagsY = flagged.rows.findIndex((row) => row.includes("review needed"));
+  const labelsY = flagged.rows.findIndex((row) => row.includes("bug") && row.includes("documentation"));
+  expect(labelsY).toBe(flagsY + 1);
+  const labelRow = flagged.rows[labelsY]!;
+  expect(labelRow.indexOf("bug")).toBeLessThan(labelRow.indexOf("documentation"));
+  expect(flagged.app.cell(labelRow.indexOf("bug"), labelsY).bg).toBe("#d73a4a");
+  const bodyY = flagged.rows.findIndex((row) => row.includes("body"));
+  expect(bodyY - labelsY).toBe(2);
+  expect(flagged.rows[labelsY + 1]!.slice(1, -1).trim()).toBe("");
+
+  const unflagged = drawn({ ...THREE_FLAGS, item: { ...THREE_FLAGS.item, labels }, flags: [], links: 0 });
+  const authorY = unflagged.rows.findIndex((row) => row.includes("alice · updated"));
+  const aloneY = unflagged.rows.findIndex((row) => row.includes("bug") && row.includes("documentation"));
+  expect(aloneY).toBe(authorY + 1);
+  const unflaggedBodyY = unflagged.rows.findIndex((row) => row.includes("body"));
+  expect(unflaggedBodyY - aloneY).toBe(2);
+
+  const plain = drawn({ ...THREE_FLAGS, item: { ...THREE_FLAGS.item, labels: [] }, flags: [], links: 0 });
+  const plainAuthorY = plain.rows.findIndex((row) => row.includes("alice · updated"));
+  const plainBodyY = plain.rows.findIndex((row) => row.includes("body"));
+  expect(plainBodyY - plainAuthorY).toBe(2);
+  expect(plain.rows.join("\n")).not.toContain("bug");
+});
+
+test("the Preview keeps the blank row and its scroll mark between labels and the body", () => {
+  const body = Array.from({ length: 200 }, () => "alpha").join(" ");
+  const subject: PreviewSubject = {
+    ...THREE_FLAGS,
+    item: {
+      ...THREE_FLAGS.item,
+      labels: [{ name: "bug", color: "d73a4a" }],
+      body,
+    },
+    flags: [],
+    links: 0,
+  };
+  const app = createTestApp({
+    columns: 100,
+    rows: 14,
+    view: (frame) =>
+      drawPreview(
+        frame,
+        { x: 0, y: 0, columns: 100, rows: 14 },
+        subject,
+        Date.parse("2026-12-10T12:00:00Z"),
+        markdownLines(),
+        { top: 1, max: 0, page: 5, wrap: true, left: 0, leftmost: 0 },
+        false,
+      ),
+  });
+  const rows = app.screen();
+  const labelsY = rows.findIndex((row) => row.includes("bug"));
+  const markY = rows.findIndex((row) => row.includes("↑"));
+  const firstBodyY = rows.findIndex((row) => row.includes("alpha"));
+  expect(labelsY).toBeGreaterThan(0);
+  expect(markY).toBe(labelsY + 1);
+  expect(rows[markY]).toContain("╌");
+  expect(firstBodyY).toBe(markY + 1);
+});
 
 test("the Preview draws a body's ```ts block in its language's colours", async () => {
   const subject: PreviewSubject = { ...THREE_FLAGS, item: { ...THREE_FLAGS.item, body: TS } };

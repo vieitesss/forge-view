@@ -50,6 +50,7 @@ const pullRequest = (repo: string, number: number): Item => ({
   isDraft: false,
   mergedAt: null,
   closedAt: null,
+  labels: [{ name: "bug", color: "d73a4a" }],
   links: [{ repo: "prefapp/tfm", number: 7, kind: "closing" }],
 });
 
@@ -970,7 +971,7 @@ test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
   const hash = Bun.hash(shapeOf(repo).sort().join(" ") + "|" + shapeOf(detail).sort().join(" ")).toString(36);
 
   // Changing a cached type changes the hash: bump CACHE_SCHEMA_VERSION and update both literals here.
-  expect([CACHE_SCHEMA_VERSION, hash]).toEqual([18, "1ubje44ymbxne"]);
+  expect([CACHE_SCHEMA_VERSION, hash]).toEqual([19, "i8j1b0rqnz81"]);
 });
 
 test("a PR's flags come whole from the cache row fetched last: a tie is the listing's, a closed row says none", async () => {

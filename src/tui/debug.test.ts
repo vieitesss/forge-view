@@ -30,6 +30,7 @@ const pr = (): ListedPR => ({
   isDraft: false,
   mergedAt: null,
   closedAt: null,
+  labels: [],
   links: [],
   checks: null,
   reviewDecision: null,
@@ -619,6 +620,22 @@ test("the screen underneath is not redrawn on a tick while the comment is pointe
   await tui.press("escape");
   expect(await tui.text()).not.toBe(opened);
   expect(tui.written).toEqual([]);
+});
+
+test("the Item page and the Preview write their label rows as the names shown", async () => {
+  const labels = [
+    { name: "bug", color: "d73a4a" },
+    { name: "documentation", color: "0075ca" },
+  ];
+  const tui = await busy({ columns: 200, rows: 50 });
+  await tui.store.putRepo("acme/busy", { ...listing(), openPRs: [{ ...pr(), labels }] });
+  await tui.show();
+  const home = await write(tui, "the preview labels run together");
+  expect(paneOf(home, "pre")["rows"]).toContain("bug · documentation");
+  tui.store.putItem("acme/busy", 7, { ...itemDetail(), item: { ...itemDetail().item, labels } });
+  await tui.press("enter");
+  const page = await write(tui, "the header labels run together");
+  expect(paneOf(page, "head")["rows"]).toContain("bug · documentation");
 });
 
 test("the Item page writes its stack entry and the panes the tab on screen drew", async () => {

@@ -25,6 +25,7 @@ const item = (repo: string, number: number, kind: Item["kind"], age: number): It
   isDraft: false,
   mergedAt: null,
   closedAt: null,
+  labels: [],
   links: [],
 });
 

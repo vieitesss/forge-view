@@ -218,7 +218,7 @@ const show = (
 };
 
 /** A store with two repositories: one busy, one quiet, in Allowlist order. */
-const busy = async (screen: Screen): Promise<Screen> => {
+const busy = async (screen: Screen, labels: ListedPR["labels"] = []): Promise<Screen> => {
   screen.store.track("acme/busy");
   screen.store.track("acme/quiet");
   await screen.store.putRepo(
@@ -226,7 +226,7 @@ const busy = async (screen: Screen): Promise<Screen> => {
     listing(
       "acme/busy",
       [
-        pr("acme/busy", 7, { title: "Fix the thing", checks: "FAILURE", reviewDecision: "CHANGES_REQUESTED", body: "# Why\n\nBecause it is broken." }),
+        pr("acme/busy", 7, { title: "Fix the thing", labels, checks: "FAILURE", reviewDecision: "CHANGES_REQUESTED", body: "# Why\n\nBecause it is broken." }),
         pr("acme/busy", 8, { title: "Someone else's", inFlight: false }),
       ],
       { openIssues: [issue("acme/busy", 12, { title: "Pin me" })] },
@@ -1323,7 +1323,7 @@ test("Home's footer is its own keys and the ones every screen answers: p unpins"
   // Home is the whole stack, so the app closes the line with quit, and Home only unpins: its
   // footer promises no pin.
   expect(screen.screen().at(-1)?.trimEnd()).toBe(
-    "j/k move · enter open · L Links · tab preview · J/K scroll · w wrap · p unpin · r repo · o y link · R reload · / search · ? help · q quit",
+    "j/k move · enter open · L Links · t Labels · tab preview · J/K scroll · w wrap · p unpin · o y link · R reload · / search · ? help · q quit",
   );
 
   // At 80 columns the line gives up Home's own keys from the last, and never the help or the way
@@ -1382,7 +1382,10 @@ test("r opens the repository of the Item the keys are on", async () => {
 // The whole screen, so a layout change shows in the diff as the screen it draws: a blank line, a
 // cut-off column or an overlay bleeding into the list is a changed line here, not a missed substring.
 test("Home draws the whole screen", async () => {
-  const screen = await busy(show({ columns: 120, rows: 24 }));
+  const screen = await busy(show({ columns: 120, rows: 24 }), [
+    { name: "bug", color: "d73a4a" },
+    { name: "documentation", color: "0075ca" },
+  ]);
 
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                    fetched just now
@@ -1391,8 +1394,9 @@ test("Home draws the whole screen", async () => {
     ┃   #7 Fix the thing                                         ┃ │Fix the thing                                       │
     ┃    owner · 6m ago                                             ┃ │owner · updated 6m ago                              │
     ┃  Pinned                                                       ┃ │ changes requested    checks failing              │
-    ┃   #12 Pin me                                                 ┃ │                                                    │
-    ┃    owner · 2m ago                                             ┃ │Why                                                 │
+    ┃   #12 Pin me                                                 ┃ │ bug   documentation                                │
+    ┃    owner · 2m ago                                             ┃ │                                                    │
+    ┃                                                               ┃ │Why                                                 │
     ┃                                                               ┃ │                                                    │
     ┃                                                               ┃ │Because it is broken.                               │
     ┃                                                               ┃ │                                                    │
@@ -1405,10 +1409,9 @@ test("Home draws the whole screen", async () => {
     ┃                                                               ┃ │                                                    │
     ┃                                                               ┃ │                                                    │
     ┃                                                               ┃ │                                                    │
-    ┃                                                               ┃ │                                                    │
     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j/k move · enter open · L Links · tab preview · J/K scroll · w wrap · o y link · R reload · / search · ? help · q quit"
+    j/k move · enter open · L Links · t Labels · tab preview · J/K scroll · o y link · R reload · / search · ? help · q quit"
   `);
 });
 
@@ -1427,7 +1430,7 @@ test("the help overlay draws over Home", async () => {
     │  ┃Everywhere                                               Home                                                  ┃   │
     │  ┃j k, ↑ ↓            move between Items                   enter l             open Item, repo or Local branch   ┃   │
     │  ┃d u, ctrl-d ctrl-u  half a page                          r                   open the focused row's repository ┃   │
-    │  ┃gg / G              first Item / last Item               L                   open the focused Item's Links list┃   │
+    │  ┃gg / G              first Item / last Item               L t                 open Links or Labels list         ┃   │
     │  ┃/                   open Search                          tab / shift+tab     switch to the Preview and back    ┃   │
     │  ┃R                   reload every repository              J K, D U            scroll the Preview                ┃   │
     │  ┃?                   this help (? or esc closes it)       w                   wrap the Preview's code, or cut it┃   │
@@ -1833,7 +1836,7 @@ test("a Preview with nothing to scroll keeps the keys in the list: tab does noth
   // than a `tab` that does nothing. Neither the footer nor `?` promises the key that Preview cannot
   // take.
   expect(frames(screen)).toEqual({ list: "┏", preview: "┌" });
-  expect(screen.screen().at(-1)).toContain("j/k move · enter open · L Links · p unpin");
+  expect(screen.screen().at(-1)).toContain("j/k move · enter open · L Links · t Labels · p unpin");
   expect(screen.screen().at(-1)).not.toContain("tab");
   screen.app.press("?");
   expect(screen.text()).not.toContain("switch to the Preview and back");
@@ -1848,7 +1851,7 @@ test("the footer follows the pane the keys are in, and `?` names tab", async () 
   const screen = await scrolling(140, 30);
   const footer = (): string => screen.screen().at(-1) ?? "";
 
-  expect(footer()).toContain("j/k move · enter open · L Links · tab preview");
+  expect(footer()).toContain("j/k move · enter open · L Links · t Labels · tab preview");
 
   screen.app.press("tab");
   expect(footer()).toContain("j/k scroll preview");
@@ -1863,7 +1866,7 @@ test("the footer follows the pane the keys are in, and `?` names tab", async () 
   screen.app.press("tab");
   screen.app.press("k");
   screen.app.press("tab");
-  expect(footer()).toContain("j/k move · enter open · L Links · p unpin");
+  expect(footer()).toContain("j/k move · enter open · L Links · t Labels · p unpin");
   expect(footer()).not.toContain("tab");
   expect(footer()).not.toContain("scroll preview");
 });
@@ -1879,7 +1882,7 @@ test("a refresh that lands the keys on a repository's summary keeps `tab list` i
   await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
   screen.draw();
   screen.app.press("tab");
-  expect(screen.screen().at(-1)).toContain("j/k scroll preview · enter open · L Links · tab list");
+  expect(screen.screen().at(-1)).toContain("j/k scroll preview · enter open · L Links · t Labels · tab list");
 
   await screen.store.putRepo("acme/busy", listing("acme/busy", []));
 
@@ -1903,13 +1906,13 @@ test("a refresh that lands the keys on a repository's summary keeps `tab list` i
     │                                                               │ ┃                                                    ┃
     └───────────────────────────────────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    enter open · L Links · tab list · p unpin · r repo · o y link · R reload · / search · ? help · q quit"
+    enter open · L Links · t Labels · tab list · p unpin · r repo · o y link · R reload · / search · ? help · q quit"
   `);
 
   // The hint is what `tab` does: back on the list, where the summary's Preview offers no way in.
   screen.app.press("tab");
   expect(frames(screen)).toEqual({ list: "┏", preview: "┌" });
-  expect(screen.screen().at(-1)).toContain("j/k move · enter open · L Links · p unpin");
+  expect(screen.screen().at(-1)).toContain("j/k move · enter open · L Links · t Labels · p unpin");
   expect(screen.screen().at(-1)).not.toContain("tab");
 });
 
