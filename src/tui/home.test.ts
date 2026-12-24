@@ -218,7 +218,7 @@ const show = (
 };
 
 /** A store with two repositories: one busy, one quiet, in Allowlist order. */
-const busy = async (screen: Screen): Promise<Screen> => {
+const busy = async (screen: Screen, labels: ListedPR["labels"] = []): Promise<Screen> => {
   screen.store.track("acme/busy");
   screen.store.track("acme/quiet");
   await screen.store.putRepo(
@@ -226,7 +226,7 @@ const busy = async (screen: Screen): Promise<Screen> => {
     listing(
       "acme/busy",
       [
-        pr("acme/busy", 7, { title: "Fix the thing", checks: "FAILURE", reviewDecision: "CHANGES_REQUESTED", body: "# Why\n\nBecause it is broken." }),
+        pr("acme/busy", 7, { title: "Fix the thing", labels, checks: "FAILURE", reviewDecision: "CHANGES_REQUESTED", body: "# Why\n\nBecause it is broken." }),
         pr("acme/busy", 8, { title: "Someone else's", inFlight: false }),
       ],
       { openIssues: [issue("acme/busy", 12, { title: "Pin me" })] },
@@ -1382,7 +1382,10 @@ test("r opens the repository of the Item the keys are on", async () => {
 // The whole screen, so a layout change shows in the diff as the screen it draws: a blank line, a
 // cut-off column or an overlay bleeding into the list is a changed line here, not a missed substring.
 test("Home draws the whole screen", async () => {
-  const screen = await busy(show({ columns: 120, rows: 24 }));
+  const screen = await busy(show({ columns: 120, rows: 24 }), [
+    { name: "bug", color: "d73a4a" },
+    { name: "documentation", color: "0075ca" },
+  ]);
 
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                    fetched just now
@@ -1391,11 +1394,11 @@ test("Home draws the whole screen", async () => {
     ┃   #7 Fix the thing                                         ┃ │Fix the thing                                       │
     ┃    owner · 6m ago                                             ┃ │owner · updated 6m ago                              │
     ┃  Pinned                                                       ┃ │ changes requested    checks failing              │
-    ┃   #12 Pin me                                                 ┃ │                                                    │
-    ┃    owner · 2m ago                                             ┃ │Why                                                 │
+    ┃   #12 Pin me                                                 ┃ │ bug   documentation                                │
+    ┃    owner · 2m ago                                             ┃ │                                                    │
+    ┃                                                               ┃ │Why                                                 │
     ┃                                                               ┃ │                                                    │
     ┃                                                               ┃ │Because it is broken.                               │
-    ┃                                                               ┃ │                                                    │
     ┃                                                               ┃ │                                                    │
     ┃                                                               ┃ │                                                    │
     ┃                                                               ┃ │                                                    │

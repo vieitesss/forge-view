@@ -14,6 +14,7 @@ import { drawPane, drawScrollMark } from "./chrome.ts";
 import type { PaneSink } from "./encode.ts";
 import { stateAndFlags, type Drawn } from "./icons.ts";
 import type { ItemRow } from "./item-list.ts";
+import { drawLabelRow } from "./label-row.ts";
 import { rowText, type Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
@@ -272,6 +273,11 @@ export function drawPreview(
       x += widthOf(part.word) + 3;
     }
     log?.line(tail.map((part) => part.word).join(" · "));
+    y += 1;
+  }
+  if (item.labels.length && y < inner.y + inner.rows) {
+    const words = drawLabelRow(frame, { x: inner.x, y, columns: inner.columns, rows: 1 }, item.labels);
+    log?.line(words);
     y += 1;
   }
   // One blank line between the header and the body.
