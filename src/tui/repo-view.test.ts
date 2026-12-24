@@ -533,7 +533,7 @@ test("the footer is the screen's own keys, then the ones every screen answers", 
   const screen = await repoView({ columns: 160, rows: 30 });
 
   expect(screen.screen().at(-1)).toBe(
-    "j/k move · enter open · L Links · 1/2 gp/gi · c open/closed · x untrack · tab preview · J/K scroll preview · o y link · R reload · / search · ? help · q back",
+    "j/k move · enter open · L Links · t Labels · 1/2 gp/gi · c open/closed · x untrack · tab preview · o y link · R reload · / search · ? help · q back",
   );
 });
 
@@ -549,7 +549,7 @@ test("the Preview's keys are in the footer only while a Preview is drawn, and `t
   expect(narrow.screen().at(-1)).not.toContain("J/K scroll preview");
   expect(narrow.screen().at(-1)).not.toContain("tab");
 
-  const wide = await repoView({ columns: 160, rows: 30 });
+  const wide = await repoView({ columns: 200, rows: 30 });
   expect(wide.screen().at(-1)).toContain("J/K scroll preview");
   expect(wide.screen().at(-1)).toContain("tab preview");
 
@@ -749,7 +749,7 @@ test("a repository view draws the whole screen", async () => {
     ┃                                                               ┃ │                                                    │
     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j/k move · enter open · L Links · 1/2 gp/gi · c open/closed · o y link · R reload · / search · ? help · q back"
+    j/k move · enter open · L Links · t Labels · 1/2 gp/gi · o y link · R reload · / search · ? help · q back"
   `);
 });
 

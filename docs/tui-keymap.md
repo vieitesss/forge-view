@@ -88,6 +88,7 @@ here and nowhere in the box.
 | `enter`, `l` on a Local branch row | open its Local branch page |
 | `r` | open the focused row's repository |
 | `L` | open the focused Item's Links list, over the Preview |
+| `t` | open the focused Item's Labels list, over the Preview |
 | `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
 | `w` | wrap the Preview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, the setting the Overview shares; on by default) |
 | `←` / `→` | step the Preview's code sideways by 4 columns while wrapping is off, with the keys in the Preview; the prose around it stays put |
@@ -108,6 +109,7 @@ Repository is watched — and the footer says the same.
 | `enter`, `l` | open the Item |
 | `1`/`2`, `gp`/`gi` | switch between the PRs and Issues tabs |
 | `L` | open the focused Item's Links list, over the Preview |
+| `t` | open the focused Item's Labels list, over the Preview |
 | `tab` / `shift+tab` | switch focus between the list and the Preview |
 | `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
 | `w` | wrap the Preview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, the setting the Overview shares; on by default) |

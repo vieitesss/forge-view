@@ -1,9 +1,17 @@
 import { afterEach, expect, test } from "bun:test";
+import { createTestApp } from "tui";
 
+import { fakeClock } from "../fake-clock.ts";
 import { fullPR, listing, pr } from "../fixtures.ts";
 import type { Label } from "../github/index.ts";
+import { openStore } from "../store/index.ts";
+import type { Store } from "../store/index.ts";
+import { screenStack } from "./app.ts";
+import { homeScreen } from "./home.ts";
 import { detail, panesOf, show } from "./item-view-testing.ts";
 import { LIGHT, usePalette } from "./palette.ts";
+import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
+import type { Screen as TuiScreen } from "./screen.ts";
 
 afterEach(() => usePalette(LIGHT));
 
@@ -16,6 +24,53 @@ const onItem = (labels: Label[], options: { columns?: number; rows?: number } = 
   page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { title: "Fix the thing", labels })));
   page.text();
   return page;
+};
+
+/** Home over `store`, for a test that reaches Home's Preview and the Repository view through `r`. */
+const homeOn = (store: Store, options: { columns?: number; rows?: number } = {}) => {
+  const clock = fakeClock();
+  const pushed: string[] = [];
+  let redraw = (): void => {};
+  const stub = (): TuiScreen => ({
+    breadcrumb: () => [],
+    draw: () => null,
+    key: () => false,
+    hints: () => "",
+    encode: () => ({ stack: { s: "home" }, panes: [] }),
+    helpTitle: () => "",
+    help: () => [],
+  });
+  const home = homeScreen({
+    store,
+    poller: { status: () => ({ repos: [], backedOffUntil: null }), refreshRepo: async () => {}, refreshMissing: () => {} },
+    clock,
+    open: () => {},
+    redraw: () => redraw(),
+    item: (repo, number) => {
+      pushed.push(`${repo}#${number}`);
+      return stub();
+    },
+    localBranch: () => stub(),
+  });
+  const stack = screenStack(home, { quit: () => {}, clock });
+  const app = createTestApp({ columns: options.columns ?? 120, rows: options.rows ?? 30, view: stack.view, keys: stack.key });
+  redraw = () => app.frame.redraw();
+  const settle = (): string[] => {
+    app.frame.redraw();
+    app.settle();
+    return app.screen();
+  };
+  return { app, store, pushed, screen: settle, text: () => settle().join("\n") };
+};
+
+/** Home holding one In-flight PR with `labels`, as the store lists it. */
+const onHome = async (labels: Label[], options: { columns?: number; rows?: number } = {}) => {
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  await store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing", labels })]));
+  const screen = homeOn(store, options);
+  screen.text();
+  return screen;
 };
 
 /** The Labels box's rows on screen: its borders and the lines inside it. */
@@ -67,6 +122,37 @@ test("t opens the Labels list over every Item page tab, Diff included", () => {
   }
 });
 
+test("t opens the Labels list over Home's Preview and the Repository view's", async () => {
+  const home = await onHome([label("bug"), label("docs", "0075ca")]);
+  expect(home.text()).toContain("t Labels");
+  expect(home.text()).toContain("Preview");
+  home.app.press("t");
+  expect(home.text()).toContain("Labels of acme/busy#7");
+  expect(home.text()).toContain("2 Labels");
+  expect(home.screen().at(-1)).toContain("Labels: j k scroll");
+
+  const repo = await onHome([label("bug"), label("docs", "0075ca")]);
+  repo.app.press("r");
+  expect(repo.text()).toContain("PRs · open");
+  expect(repo.text()).toContain("t Labels");
+  repo.app.press("t");
+  expect(repo.text()).toContain("Labels of acme/busy#7");
+  expect(repo.text()).toContain("2 Labels");
+  expect(repo.text()).toContain("bug");
+  expect(repo.screen().at(-1)).toContain("Labels: j k scroll");
+});
+
+test("t opens the Labels list over the list where no Preview is drawn", async () => {
+  for (const view of ["home", "repo"]) {
+    const screen = await onHome([label("bug")], { columns: PREVIEW_MIN_COLUMNS - 1, rows: 30 });
+    if (view === "repo") screen.app.press("r");
+    expect(screen.text()).not.toContain("Preview");
+    screen.app.press("t");
+    expect(screen.text()).toContain("Labels of acme/busy#7");
+    expect(screen.text()).toContain("bug");
+  }
+});
+
 test("one Label reads 1 Label in the box and t Labels (1) in the Item page footer", () => {
   const page = onItem([label("bug")]);
   expect(page.text()).toContain("t Labels (1)");
@@ -88,13 +174,18 @@ test("t opens the Labels list before the Item's detail lands", async () => {
   expect(page.text()).toContain("bug");
 });
 
-test("t does nothing with no Labels, and the Item page footer leaves it out", () => {
+test("t does nothing with no Labels, and the Item page footer leaves it out", async () => {
   const page = onItem([]);
   expect(page.text()).not.toContain("t Labels");
   page.app.press("t");
   expect(page.text()).not.toContain("Labels of acme/busy#7");
   expect(page.text()).not.toContain("Labels:");
   expect(page.text()).toContain("1 Overview");
+
+  const home = await onHome([]);
+  home.app.press("t");
+  expect(home.text()).not.toContain("Labels of acme/busy#7");
+  expect(home.screen().at(-1)).not.toContain("Labels:");
 });
 
 test("t, esc, h and q close the Labels list and hand the Item page its keys back", () => {
@@ -216,6 +307,23 @@ test("`?` names the Labels list and its keys over it, and closing help returns t
   expect(back).not.toContain("Keys on the Overview");
   expect(back).toContain("Labels of acme/busy#7");
   expect(back).toContain("Labels: j k scroll");
+});
+
+test("the Labels list closes when a refresh moves the focus off the Item it was opened on", async () => {
+  for (const view of ["home", "repo"]) {
+    const screen = await onHome([label("bug")]);
+    if (view === "repo") screen.app.press("r");
+    screen.app.press("t");
+    expect(screen.text()).toContain("Labels of acme/busy#7");
+
+    await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 8, { title: "Another thing" })]));
+    const lines = screen.screen();
+    expect(lines.join("\n")).not.toContain("Labels of");
+    expect(lines.at(-1)).not.toContain("Labels:");
+    expect(lines.at(-1)).toContain("j/k move");
+    screen.app.press("enter");
+    expect(screen.pushed).toEqual(["acme/busy#8"]);
+  }
 });
 
 test("the Labels list draws nothing where it has no room, dims nothing and holds no key", () => {
