@@ -34,17 +34,17 @@ const LABELS_HELP: readonly HelpSection[] = [
 
 /** Where the Labels list stands: its first drawn line, how many rows its box showed, and the most it
  * could scroll to, with the half-typed `g` its `gg` chord waits on. */
-interface LabelsTab {
+interface LabelsList {
   top: number;
   rows: number;
   max: number;
   chord: GChord;
 }
 
-const createLabelsTab = (): LabelsTab => ({ top: 0, rows: 0, max: 0, chord: gChord() });
+const createLabelsList = (): LabelsList => ({ top: 0, rows: 0, max: 0, chord: gChord() });
 
 /** Puts the list over the page at its top: says whether the Item had a Label to list. */
-function openLabels(tab: LabelsTab, item: Item): boolean {
+function openLabels(tab: LabelsList, item: Item): boolean {
   if (!item.labels.length) return false;
   tab.top = 0;
   tab.rows = 0;
@@ -103,7 +103,7 @@ function labelsBox(inside: Rect, bottom: number, item: Item): LabelsBox | null {
 
 /** Draws the Labels list `boxed` laid out: the box's border with its title and count, the scroll
  * marks on its bottom border, and the lines it holds. */
-function drawLabels(tab: LabelsTab, frame: Frame, boxed: LabelsBox, log?: PaneSink): void {
+function drawLabels(tab: LabelsList, frame: Frame, boxed: LabelsBox, log?: PaneSink): void {
   const { box, over, lines, label, count } = boxed;
   const innerRows = Math.max(0, box.rows - 2);
   tab.rows = innerRows;
@@ -125,7 +125,7 @@ function drawLabels(tab: LabelsTab, frame: Frame, boxed: LabelsBox, log?: PaneSi
 /** The keys the Labels list answers. It holds the page until it closes: `t`, `esc`, `h` and `q`
  * close it, and its scroll keys always answer, even when every Label already fits, so no key reaches
  * the page under its box. Only `?` goes to the app, as it does over any box. */
-function keyLabels(tab: LabelsTab, input: Key, close: () => void): boolean {
+function keyLabels(tab: LabelsList, input: Key, close: () => void): boolean {
   const plain = !input.ctrl && !input.alt;
   if (input.name === "escape" || (plain && (input.text === "h" || input.text === "q" || input.text === "t"))) {
     close();
@@ -153,7 +153,7 @@ export interface LabelsOverlay extends FloatingWindow<LabelsBox> {
 }
 
 export function createLabelsOverlay(): LabelsOverlay {
-  const tab = createLabelsTab();
+  const tab = createLabelsList();
   const window = createFloatingWindow<LabelsBox>({
     begin: (item) => openLabels(tab, item),
     layout: (inside, bottom, item) => labelsBox(inside, bottom, item),

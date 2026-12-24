@@ -2,7 +2,7 @@
 // one body, and the Links or Labels list drawn over them. This module draws what a terminal can
 // hold, and owns what the keys do to what is drawn. The chrome, the paging, the Markdown layout and
 // the Link rows are every screen's, and live in the modules that own them; the History tab's body
-// is history-tab.ts's, and the lists' are links-tab.ts's and labels-tab.ts's.
+// is history-tab.ts's, and the lists' are links-tab.ts's and labels-list.ts's.
 
 import { text, truncate, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
 
@@ -79,7 +79,7 @@ import {
 import { NF, stateAndFlags } from "./icons.ts";
 import { drawLabelRow } from "./label-row.ts";
 import { noteActions } from "./note-actions.ts";
-import { createLabelsOverlay, type LabelsOverlay } from "./labels-tab.ts";
+import { createLabelsOverlay, type LabelsOverlay } from "./labels-list.ts";
 import { createLinksOverlay, type LinksOverlay } from "./links-tab.ts";
 import { markdownLines, rowText, type Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";

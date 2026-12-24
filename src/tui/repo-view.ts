@@ -16,7 +16,7 @@ import { paneLog, type PaneSink } from "./encode.ts";
 import { drawItem, inside, type ItemRow } from "./item-list.ts";
 import { NOT_TRACKED } from "./item-view.ts";
 import { createListScreen, ITEM_ROWS, listColumns, tabHint, type ListSpec, type PaneFocus } from "./list-screen.ts";
-import { createLabelsOverlay } from "./labels-tab.ts";
+import { createLabelsOverlay } from "./labels-list.ts";
 import { createLinksOverlay } from "./links-tab.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";

@@ -16,7 +16,7 @@ import { cornerText } from "./chrome.ts";
 import { paneLog, type PaneSink } from "./encode.ts";
 import { drawn } from "./icons.ts";
 import { drawItem, inside } from "./item-list.ts";
-import { createLabelsOverlay } from "./labels-tab.ts";
+import { createLabelsOverlay } from "./labels-list.ts";
 import { createLinksOverlay } from "./links-tab.ts";
 import { ITEM_ROWS, createListScreen, listColumns, tabHint, type ListSpec, type PaneFocus } from "./list-screen.ts";
 import { markdownLines } from "./markdown.ts";
