@@ -11,6 +11,7 @@ import type { FullItem, ItemDetail, Link } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import type { Notice } from "./chrome.ts";
 import { keyOverview, keyPage, type OverviewScroll, type PageActions } from "./item-view.ts";
+import { createLabelsOverlay } from "./labels-tab.ts";
 import { createLinksOverlay } from "./links-tab.ts";
 import type { Intent, Screen as TuiScreen } from "./screen.ts";
 
@@ -118,8 +119,10 @@ const pageOn = (item: ItemDetail | null, options: { tracked?: boolean } = {}) =>
   });
   const page: PageActions = {
     detail: item,
+    item: item?.item ?? null,
     state,
     links,
+    labels: createLabelsOverlay(),
     pins: store,
     open: (url) => opened.push(url),
     redraw: () => {},

@@ -51,7 +51,7 @@ const item = (): FullItem => ({
   isDraft: false,
   mergedAt: null,
   closedAt: null,
-  labels: [],
+  labels: [{ name: "bug", color: "d73a4a" }],
   links: [{ repo: "acme/busy", number: 8, kind: "closing" }],
   bodyHTML: "",
 });
@@ -350,6 +350,7 @@ const STATES: readonly State[] = [
   { name: "Home's focused Preview", reach: ["tab"], headings: ["Home"], refused: NO_ISSUE },
   // `?` lists the page's keys above the list's own, and the list holds every key while it is open.
   { name: "the Links list", reach: ["enter", "L"], headings: ["Links list"], covered: ["Everywhere", "Item page"] },
+  { name: "the Labels list", reach: ["enter", "t"], headings: ["Labels list"], covered: ["Everywhere", "Item page"] },
   // Search's `x` asks `Untrack acme/busy? y/n`, a box that holds every key while it asks.
   {
     name: "Search's untrack confirm",

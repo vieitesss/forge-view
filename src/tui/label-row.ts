@@ -8,7 +8,7 @@ import { channelsOf, contrastOf } from "../colour.ts";
 import type { Label } from "../github/index.ts";
 
 /** The columns a chip spends on the padding around its name, one space each side. */
-const PADDING = 2;
+export const CHIP_PADDING = 2;
 
 /** The blank column between one chip and the next, or before the `+N` after them. */
 const GAP = 1;
@@ -20,6 +20,11 @@ const chipInk = (color: string): Color => {
   const black = contrastOf([0, 0, 0], fill);
   return white >= black ? "#ffffff" : "#000000";
 };
+
+/** The style a filled chip draws its name with: the label's own colour behind the ink that reads
+ * best on it. */
+export const chipStyle = (frame: Frame, label: Label): number =>
+  frame.styles.style({ fg: chipInk(label.color), bg: `#${label.color}` });
 
 /** What labels fit in `maxWidth`: whole chips from the start, or a cut first chip, and `+N` for the
  * rest. */
@@ -36,7 +41,7 @@ interface Fitted {
  * its `+N`, and falling back to `+N` alone when not even a cut chip fits. */
 const fit = (labels: readonly Label[], maxWidth: number): Fitted => {
   const count = labels.length;
-  const widths = labels.map((label) => widthOf(label.name) + PADDING);
+  const widths = labels.map((label) => widthOf(label.name) + CHIP_PADDING);
   const sum = (upTo: number): number => widths.slice(0, upTo).reduce((total, width) => total + width, 0);
   const full = sum(count) + GAP * Math.max(0, count - 1);
   if (full <= maxWidth) return { whole: count, cut: 0, suffix: null };
@@ -47,7 +52,7 @@ const fit = (labels: readonly Label[], maxWidth: number): Fitted => {
   }
   const suffix = count > 1 ? `+${count - 1}` : null;
   const room = maxWidth - (suffix === null ? 0 : widthOf(suffix) + GAP);
-  if (room >= PADDING + 1) return { whole: 0, cut: room, suffix };
+  if (room >= CHIP_PADDING + 1) return { whole: 0, cut: room, suffix };
   return { whole: 0, cut: 0, suffix: `+${count}` };
 };
 
@@ -64,15 +69,15 @@ export function drawLabelRow(frame: Frame, row: Rect, labels: readonly Label[]):
   let x = row.x;
   if (fitted.cut > 0) {
     const label = labels[0]!;
-    const chip = ` ${truncate(label.name, fitted.cut - PADDING)} `;
-    text(frame, x, row.y, chip, styles.style({ fg: chipInk(label.color), bg: `#${label.color}` }), row);
+    const chip = ` ${truncate(label.name, fitted.cut - CHIP_PADDING)} `;
+    text(frame, x, row.y, chip, chipStyle(frame, label), row);
     x += widthOf(chip);
     if (fitted.suffix !== null) x += GAP;
   } else {
     for (let i = 0; i < fitted.whole; i += 1) {
       const label = labels[i]!;
       const chip = ` ${label.name} `;
-      text(frame, x, row.y, chip, styles.style({ fg: chipInk(label.color), bg: `#${label.color}` }), row);
+      text(frame, x, row.y, chip, chipStyle(frame, label), row);
       x += widthOf(chip);
       if (i < fitted.whole - 1 || fitted.suffix !== null) x += GAP;
     }
