@@ -3,13 +3,14 @@
 // which Links an Item has, and the page passes them in, with what the cache knows of the Items they
 // name; this module owns where they stand in a terminal and which one the keys are on.
 
-import { inset, text, truncate, widthOf, type Frame, type Key, type Rect, type StyleInput } from "tui";
+import { text, truncate, widthOf, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import { linkRows, type Item, type LinkKind, type LinkRow, type ListedPR } from "../github/index.ts";
 import { itemMark } from "../marks.ts";
 import type { Store } from "../store/index.ts";
-import { coverPanes, drawFloatingBox } from "./chrome.ts";
+import { drawFloatingBox } from "./chrome.ts";
 import { markCodes, type PaneSink } from "./encode.ts";
+import { createFloatingWindow, type FloatingWindow } from "./floating-window.ts";
 import { drawn, flagSlots } from "./icons.ts";
 import { FLAGS_COLUMNS, clampListTop } from "./item-list.ts";
 import { palette } from "./palette.ts";
@@ -32,10 +33,8 @@ const LINKS_HELP: readonly HelpSection[] = [
   },
 ];
 
-/** Where the Links list stands: whether it is over the page, the Link its keys are on, and its first
- * drawn line. */
+/** Where the Links list stands: the Link its keys are on, and its first drawn line. */
 interface LinksTab {
-  open: boolean;
   focus: number;
   top: number;
 }
@@ -48,17 +47,13 @@ interface LinksCache {
   openPRs(repo: string): readonly ListedPR[];
 }
 
-/** A Links overlay with nothing on it: the page opens it on the first Link it has. */
-const createLinksTab = (): LinksTab => ({ open: false, focus: 0, top: 0 });
-
-/** What the footer says while the list holds the page, and nothing while it does not. */
-const linksFooter = (tab: LinksTab): string | null => (tab.open ? LINKS_KEYS : null);
+/** A Links list with nothing on it: the page opens it on the first Link it has. */
+const createLinksTab = (): LinksTab => ({ focus: 0, top: 0 });
 
 /** Puts the list over the page, its keys on the first Link: says whether there was one to open. The
  * box it needs is the frame's to draw: a list that has no room for one closes on the next frame. */
 function openLinks(tab: LinksTab, rows: readonly LinkRow[]): boolean {
   if (!rows.length) return false;
-  tab.open = true;
   tab.focus = 0;
   tab.top = 0;
   return true;
@@ -239,7 +234,7 @@ function answerLink(answer: PaneIntent, frame: Frame, open: (url: string) => voi
  * as it does everywhere else. `enter` and `l` say which Item the page puts on top of this one, and the
  * page does it, as it does the Diff's and the History's own answers.
  */
-function keyLinks(tab: LinksTab, input: Key, rows: readonly LinkRow[]): boolean | PaneIntent {
+function keyLinks(tab: LinksTab, input: Key, rows: readonly LinkRow[], close: () => void): boolean | PaneIntent {
   const plain = !input.ctrl && !input.alt;
   const links = ordered(rows);
   const last = links.length - 1;
@@ -247,7 +242,7 @@ function keyLinks(tab: LinksTab, input: Key, rows: readonly LinkRow[]): boolean 
   tab.focus = Math.max(0, Math.min(tab.focus, last));
   // The list holds the page: the keys that would leave the page close the list instead.
   if (input.name === "escape" || (plain && (input.text === "h" || input.text === "L" || input.text === "q"))) {
-    tab.open = false;
+    close();
     return true;
   }
   if (input.name === "down" || (plain && input.text === "j")) {
@@ -261,7 +256,7 @@ function keyLinks(tab: LinksTab, input: Key, rows: readonly LinkRow[]): boolean 
   if (input.name === "enter" || (plain && input.text === "l")) {
     const row = links[tab.focus];
     if (row === undefined) return true;
-    tab.open = false;
+    close();
     // The Item the Link names goes on top of this one: the breadcrumb shows the stack.
     return { kind: "push", repo: row.repo, number: row.number };
   }
@@ -353,28 +348,9 @@ export interface LinksOverlayDeps {
  * names read the same on both. The list holds the screen while it stands over the Item it was opened
  * on: it closes as soon as the keys move off that Item, or the pane loses the room for its box.
  */
-export interface LinksOverlay {
-  /** Whether the list holds the screen now, which takes the keys. */
-  isOpen(): boolean;
-  /** Opens the list on `item`: false, opening nothing, for an Item with no Links. */
-  open(item: Item): boolean;
+export interface LinksOverlay extends FloatingWindow<LinksBox> {
   /** How many rows the list draws for `item`, as the page's count names it. */
   count(item: Item): number;
-  /** Closes a list the keys have left, before they reach it: a screen asks this as it reads a key,
-   * and the box asks it again as it draws. */
-  sync(stop: Item | null): void;
-  /** The box the list draws over `pane`, closed and null where that leaves no room for one. It says
-   * the panes under the box are covered, so it is asked before they draw. */
-  box(frame: Frame, pane: Rect, stop: Item | null): LinksBox | null;
-  /** Draws the box, after the panes it stands over have drawn, recording its rows when a log is
-   * given. */
-  draw(frame: Frame, boxed: LinksBox | null, log?: PaneSink): void;
-  /** One key while the list holds the screen. */
-  key(input: Key, frame: Frame, item: Item): boolean | Intent;
-  /** What the footer says while the list holds the screen, and nothing while it does not. */
-  footer(): string | null;
-  /** The `?` section the list adds while it holds the screen, and nothing while it does not. */
-  help(): readonly HelpSection[];
 }
 
 export function createLinksOverlay(deps: LinksOverlayDeps): LinksOverlay {
@@ -386,52 +362,20 @@ export function createLinksOverlay(deps: LinksOverlayDeps): LinksOverlay {
     item: (repo, number) => deps.store.itemSummary(repo, number),
     openPRs: (repo) => deps.store.getRepo(repo)?.value.openPRs ?? [],
   };
-  /** The Item the list was opened on: a refresh can move the keys to another row, or take this one off
-   * the screen, and the list it holds belongs to that Item and no other. */
-  let openedOn: Item | null = null;
-  const standsOn = (stop: Item | null): boolean =>
-    tab.open && openedOn !== null && stop !== null && stop.repo === openedOn.repo && stop.number === openedOn.number;
-  const close = (): void => {
-    tab.open = false;
-    openedOn = null;
-  };
-  return {
-    isOpen: () => tab.open,
-    open(item) {
-      if (!openLinks(tab, rowsOf(item))) return false;
-      openedOn = item;
-      return true;
-    },
-    count: (item) => rowsOf(item).length,
-    sync(stop) {
-      if (tab.open && !standsOn(stop)) close();
-    },
-    box(frame, pane, stop) {
-      if (tab.open && !standsOn(stop)) close();
-      const item = standsOn(stop) ? stop : null;
-      if (item === null) return null;
-      // The box stands inside the pane's border, and no taller than the pane's foot.
-      const inside = inset(pane, 1);
-      const boxed = linksBox(inside, inside.y + inside.rows, rowsOf(item), item, cache);
-      if (boxed === null) {
-        close();
-        return null;
-      }
-      coverPanes(frame);
-      return boxed;
-    },
-    draw(frame, boxed, log) {
-      if (boxed) drawLinks(tab, frame, boxed, cache, log);
-    },
-    key(input, frame, item) {
+  const window = createFloatingWindow<LinksBox>({
+    begin: (item) => openLinks(tab, rowsOf(item)),
+    layout: (inside, bottom, item) => linksBox(inside, bottom, rowsOf(item), item, cache),
+    draw: (frame, boxed, log) => drawLinks(tab, frame, boxed, cache, log),
+    key: (input, frame, item, close) => {
       const rows = rowsOf(item);
-      const answer = keyLinks(tab, input, rows);
+      const answer = keyLinks(tab, input, rows, close);
       if (typeof answer === "object") return answerLink(answer, frame, deps.open, deps.item);
       if (answer) return true;
       const link = linkKey(tab, input, rows, cache);
       return link === false ? false : answerLink(link, frame, deps.open, deps.item);
     },
-    footer: () => linksFooter(tab),
-    help: () => (tab.open ? LINKS_HELP : []),
-  };
+    footer: LINKS_KEYS,
+    help: LINKS_HELP,
+  });
+  return { ...window, count: (item) => rowsOf(item).length };
 }
