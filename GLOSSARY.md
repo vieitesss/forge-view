@@ -48,12 +48,16 @@ _Avoid_: Watched issue, bookmark, starred issue, followed issue
 A reference from one Item to another, found in an Item's body or comments, or recorded by GitHub as a closing reference or as the sub-issue relation between an issue and its parent. A Closing Link means the pull request closes the issue; a sub-issue Link means one issue is the other's parent; any other Link means "relates to".
 _Avoid_: Connection, edge
 
+**Label**:
+A name and colour a repository puts on its Items to sort them, as GitHub holds it. Forge View only reads Labels.
+_Avoid_: Tag
+
 **Search**:
 A picker, opened from any Screen, that finds Items by number, title or GitHub link and Tracked Repositories by name, among what Forge View already holds. Pull requests come first, then issues, then repositories. Older closed Items it does not hold are not found by title or bare number. A reference that names one repository, written as `repo#123` or pasted as a GitHub link, always offers its Item when that repository is a Tracked Repository, and otherwise says the repository is not tracked and offers to track it.
 _Avoid_: Command palette (it runs no commands), quick open, finder
 
 **Preview**:
-A summary of the Item focused in a list, shown beside that list: its state, title, flags, Link count and its body. Moving the focus changes the Preview; opening the Item leaves the list. On Home and the Repository view `tab` moves the keys into the Preview, so the list keys scroll its body.
+A summary of the Item focused in a list, shown beside that list: its state, title, flags, Link count, Labels and its body. Moving the focus changes the Preview; opening the Item leaves the list. On Home and the Repository view `tab` moves the keys into the Preview, so the list keys scroll its body.
 _Avoid_: Detail pane, peek, inspector, quick look
 
 **Mark**:
@@ -83,6 +87,10 @@ _Avoid_: Item view, detail page
 **Links list**:
 The box, opened over the Item page or the Preview on Home and the Repository view, that lists the focused Item's Links grouped by Link type.
 _Avoid_: Links tab
+
+**Labels list**:
+The box, opened over the Item page or the Preview on Home and the Repository view, that lists all of the focused Item's Labels.
+_Avoid_: Labels tab, tag window
 
 **Note**:
 A comment the owner or an agent writes in Forge View on a range of lines in a Diff, of a pull request or a Local branch, with the replies under it. A Note never reaches GitHub. It is open until the owner or an agent resolves it, and outdated once the lines at its Anchor no longer stand on the current version.
