@@ -213,7 +213,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     reading = true;
     error = null;
     try {
-      const head = await defaultBranchHead(deps.store, deps.repo, deps.githubTransport, deps.clock, false);
+      const head = await defaultBranchHead(deps.store, deps.repo, deps.githubTransport, deps.clock);
       if (!isTracked()) {
         view = { kind: "untracked" };
         return;

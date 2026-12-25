@@ -1194,6 +1194,7 @@ test("a moved head keeps the old README until the new head's README lands", asyn
 
   expect(screen.text()).toContain("Old body.");
   expect(screen.text()).toContain("main @ a1b2c3d");
+  expect(screen.store.getDefaultBranchHead("acme/busy")?.value).toEqual(BRANCH_HEAD);
 
   const pending = (await screen.tick()).join("\n");
   expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
@@ -1205,6 +1206,7 @@ test("a moved head keeps the old README until the new head's README lands", asyn
   expect(pending).not.toContain("docs/README.md");
   expect(pending).toContain("main @ a1b2c3d · fetched just now");
   expect(pending).not.toContain("b2c3d4e");
+  expect(screen.store.getDefaultBranchHead("acme/busy")?.value).toEqual(BRANCH_HEAD);
 
   gate.resolve(readmeAnswer(newReadme));
   const landed = (await screen.tick()).join("\n");
@@ -1213,6 +1215,7 @@ test("a moved head keeps the old README until the new head's README lands", asyn
   expect(landed).toContain("docs/README.md");
   expect(landed).toContain("main @ b2c3d4e · fetched just now");
   expect(landed).not.toContain("a1b2c3d");
+  expect(screen.store.getDefaultBranchHead("acme/busy")?.value).toEqual({ name: "main", sha: NEXT_SHA });
 });
 
 test("a failed head read keeps the drawn README and names the reason", async () => {

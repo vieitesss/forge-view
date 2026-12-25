@@ -14,7 +14,7 @@ const answer = (body: unknown, status = 200): GhResponse => ({
 
 const README = { path: "README.md", text: "Café\n", htmlUrl: `https://github.com/acme/widgets/blob/${SHA}/README.md` };
 
-test("a default branch head is read from GitHub each time and replaces the cached row", async () => {
+test("a default branch head is read from GitHub each time and stores nothing", async () => {
   const store = openStore(":memory:");
   store.track("acme/widgets");
   const requests: GhRequest[] = [];
@@ -28,10 +28,10 @@ test("a default branch head is read from GitHub each time and replaces the cache
   };
 
   expect(await defaultBranchHead(store, "acme/widgets", transport)).toEqual({ name: "main", sha: SHA });
-  expect(store.getDefaultBranchHead("acme/widgets")?.value).toEqual({ name: "main", sha: SHA });
+  expect(store.getDefaultBranchHead("acme/widgets")).toBeNull();
 
   expect(await defaultBranchHead(store, "acme/widgets", transport)).toEqual({ name: "trunk", sha: "def456" });
-  expect(store.getDefaultBranchHead("acme/widgets")?.value).toEqual({ name: "trunk", sha: "def456" });
+  expect(store.getDefaultBranchHead("acme/widgets")).toBeNull();
   expect(requests).toHaveLength(2);
 });
 
