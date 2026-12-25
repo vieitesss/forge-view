@@ -307,9 +307,6 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     const plain = !input.ctrl && !input.alt;
     column.settleFocus();
     if (input.name === "mouse") return column.mouseKey(input, frame);
-    // Any key that is not the mouse ends a divider drag, so a key like `?` or `/` opening its box
-    // over Code and closing again cannot leave the drag waiting for a release.
-    column.endDrag();
     // `esc` closes an open file from either pane; with no file open it reaches the app's way back.
     if (input.name === "escape" && file.isOpen()) return showReadme();
     const answer = chord.feed(input);
