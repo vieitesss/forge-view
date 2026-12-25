@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { fetchDefaultBranchHead } from "./default-branch.ts";
-import { type GhRequest, type GhResponse, type GhTransport } from "./gh.ts";
+import { fetchDefaultBranchHead, fetchReadme } from "./default-branch.ts";
+import { RateLimited, type GhRequest, type GhResponse, type GhTransport } from "./gh.ts";
 
 const SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
 
@@ -34,4 +34,46 @@ test("a repository with no commits has no default branch head, and that is an an
   const transport: GhTransport = async () => graphqlAnswer(null);
 
   expect(await fetchDefaultBranchHead("acme/widgets", transport)).toBeNull();
+});
+
+test("the README GitHub picks for a commit is read at its sha and decoded as UTF-8", async () => {
+  const requests: GhRequest[] = [];
+  const text = "Café README — 你好\n";
+  const base64 = Buffer.from(text, "utf8").toString("base64").replace(/(.{8})/g, "$1\n");
+  const transport: GhTransport = async (request) => {
+    requests.push(request);
+    return answer({
+      path: "docs/README.md",
+      content: base64,
+      html_url: `https://github.com/acme/widgets/blob/${SHA}/docs/README.md`,
+    });
+  };
+
+  expect(await fetchReadme("acme/widgets", SHA, transport)).toEqual({
+    path: "docs/README.md",
+    text,
+    htmlUrl: `https://github.com/acme/widgets/blob/${SHA}/docs/README.md`,
+  });
+  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+    `GET repos/acme/widgets/readme?ref=${SHA}`,
+  ]);
+});
+
+test("a commit with no README answers null for its 404", async () => {
+  const transport: GhTransport = async () => answer({ message: "Not Found" }, 404);
+
+  expect(await fetchReadme("acme/widgets", SHA, transport)).toBeNull();
+});
+
+test("any other README failure throws", async () => {
+  const transport: GhTransport = async () => answer({ message: "Server Error" }, 500);
+
+  await expect(fetchReadme("acme/widgets", SHA, transport)).rejects.toThrow("readme");
+});
+
+test("a rate-limited README read throws RateLimited unchanged", async () => {
+  const transport: GhTransport = async () =>
+    answer({ message: "API rate limit exceeded", type: "RATE_LIMITED" }, 403);
+
+  await expect(fetchReadme("acme/widgets", SHA, transport)).rejects.toBeInstanceOf(RateLimited);
 });

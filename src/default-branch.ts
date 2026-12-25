@@ -1,9 +1,17 @@
-// A Tracked Repository's default branch head: GitHub, then the cache. The head is one row per
-// repository, overwritten by each read, and never read for a repository outside the Allowlist
-// (ADR 0002).
+// A Tracked Repository's default branch head and the README for a commit: the cache first, GitHub
+// only on a miss, and never for a repository outside the Allowlist (ADR 0002). The head is one row
+// per repository, overwritten by each read; a README is kept for good under its commit's sha, and
+// GitHub answering 404 is cached as "this commit has no README".
 
 import { systemClock, type Clock } from "./clock.ts";
-import { defaultTransport, fetchDefaultBranchHead, type DefaultBranchHead, type GhTransport } from "./github/index.ts";
+import {
+  defaultTransport,
+  fetchDefaultBranchHead,
+  fetchReadme,
+  type DefaultBranchHead,
+  type GhTransport,
+  type Readme,
+} from "./github/index.ts";
 import { requireRepo } from "./repo-id.ts";
 import type { Store } from "./store/index.ts";
 
@@ -21,5 +29,25 @@ export async function defaultBranchHead(
   if (!store.trackedRepositories().includes(id)) return null;
   const fresh = await fetchDefaultBranchHead(id, transport, clock);
   store.putDefaultBranchHead(id, fresh);
+  return fresh;
+}
+
+/**
+ * The README GitHub picks for a commit: its cached row, or a read from GitHub that is then cached,
+ * including a commit with no README. Null — with no request — outside the Allowlist.
+ */
+export async function readme(
+  store: Store,
+  repo: string,
+  sha: string,
+  transport: GhTransport = defaultTransport,
+  clock: Clock = systemClock,
+): Promise<Readme | null> {
+  const { id } = requireRepo(repo);
+  if (!store.trackedRepositories().includes(id)) return null;
+  const cached = store.getReadme(id, sha);
+  if (cached !== null) return cached.value;
+  const fresh = await fetchReadme(id, sha, transport, clock);
+  store.putReadme(id, sha, fresh);
   return fresh;
 }

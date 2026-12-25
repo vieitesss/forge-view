@@ -1,16 +1,23 @@
-// A Tracked Repository's default branch: its head commit. A default branch head moves, so its
-// caller reads it afresh. This layer only reads GitHub and knows no Allowlist policy.
+// A Tracked Repository's default branch: its head commit, and the README GitHub picks for that
+// commit. A default branch head moves, so its caller reads it afresh; a commit never changes, so
+// its README is keyed by the head's sha. This layer only reads GitHub and knows no Allowlist policy.
 
 import { systemClock, type Clock } from "../clock.ts";
 import { requireRepo } from "../repo-id.ts";
-import { defaultTransport, graphql, type GhTransport } from "./gh.ts";
+import { defaultTransport, graphql, restOrNull, type GhTransport } from "./gh.ts";
 import { DEFAULT_BRANCH_QUERY } from "./queries.ts";
-import type { DefaultBranchHead } from "./types.ts";
+import type { DefaultBranchHead, Readme } from "./types.ts";
 
 interface RawDefaultBranch {
   repository: {
     defaultBranchRef: { name: string; target: { oid: string } | null } | null;
   };
+}
+
+interface RawReadme {
+  path: string;
+  content: string;
+  html_url: string;
 }
 
 /** A default branch's name and head commit sha, or null for a repository with no commits. */
@@ -24,4 +31,25 @@ export async function fetchDefaultBranchHead(
   const ref = data.repository.defaultBranchRef;
   if (ref === null || ref.target === null) return null;
   return { name: ref.name, sha: ref.target.oid };
+}
+
+/** The README GitHub picks for a commit, decoded as UTF-8, or null when the commit has none. */
+export async function fetchReadme(
+  repo: string,
+  sha: string,
+  transport: GhTransport = defaultTransport,
+  clock: Clock = systemClock,
+): Promise<Readme | null> {
+  const { owner, name } = requireRepo(repo);
+  const raw = await restOrNull<RawReadme>(
+    transport,
+    `repos/${owner}/${name}/readme?ref=${encodeURIComponent(sha)}`,
+    clock,
+  );
+  if (raw === null) return null;
+  return {
+    path: raw.path,
+    text: Buffer.from(raw.content, "base64").toString("utf8"),
+    htmlUrl: raw.html_url,
+  };
 }

@@ -15,7 +15,7 @@ export {
 export { fetchRepo, probeRepo, checkRepo, type RepoCheck, type RepoProbe } from "./repo.ts";
 export { fetchItem } from "./item.ts";
 export { fetchCommitFiles } from "./commit.ts";
-export { fetchDefaultBranchHead } from "./default-branch.ts";
+export { fetchDefaultBranchHead, fetchReadme } from "./default-branch.ts";
 export { updatePullRequestBranch, type BranchUpdateResult } from "./branch.ts";
 export { CACHE_SCHEMA_VERSION, GHOST_AUTHOR, isDraft, behindBase, groupOfCheck } from "./types.ts";
 export { linkRows, type LinkRow } from "./links.ts";
