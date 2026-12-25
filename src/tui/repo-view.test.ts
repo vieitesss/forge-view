@@ -3033,6 +3033,33 @@ test("a drag on Code's divider sets the width, and ends when the divider goes aw
   expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("58");
 });
 
+test("Debug's ctrl-o ends a drag on Code's divider", async () => {
+  const readme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["src/", "src/app.ts", "README.md"]);
+  const store = openStore(":memory:", fakeClock());
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    debug: true,
+    store,
+    cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: tree } },
+  });
+  const start = codeDivider(screen);
+  expect(start).toBe(46);
+
+  // A press holds the divider; Debug answers ctrl-o ahead of Code, and escape leaves its pointer.
+  screen.app.input(`\x1b[<0;${start};10M`);
+  screen.app.press("ctrl+o");
+  screen.app.press("escape");
+  screen.screen();
+  // ctrl-o ended the drag: a later drag moves nothing and a release stores no width.
+  screen.app.input(`\x1b[<32;${start + 4};10M`);
+  screen.screen();
+  expect(codeDivider(screen)).toBe(start);
+  screen.app.input(`\x1b[<0;${start + 4};10m`);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBeNull();
+});
+
 test("a key that opens Help or Search ends a drag on Code's divider", async () => {
   const readme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const tree = treeOf(["src/", "src/app.ts", "README.md"]);

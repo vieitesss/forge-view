@@ -11,6 +11,7 @@ import { pullRequestSubject } from "../repo-id.ts";
 import { openStore } from "../store/index.ts";
 import { bordersOf } from "./borders-testing.ts";
 import { createCommitDiffs } from "./commit-diff.ts";
+import { COMPOSER_LINE } from "./composer.ts";
 import { commit, HEAD, said } from "./history-testing.ts";
 import { bandOf, changed, detail, flush, holdsKeys, LONG, manyFiles, scrollable, show, withFiles, type Page } from "./item-view-testing.ts";
 import { LIGHT, palette, usePalette } from "./palette.ts";
@@ -479,6 +480,43 @@ test("a Note composer keeps its text and the keys as the page resizes across 150
   page.app.press("1");
   expect(page.text()).toContain("First line21");
   expect(page.text()).toContain("Note on src/app auth.ts line 1");
+});
+
+test("a Note composer with no room closes and takes no keys at every height on the Item page", () => {
+  for (const columns of [80, 160]) {
+    for (let rows = 1; rows <= 12; rows += 1) {
+      const at = `${columns}x${rows}`;
+      const page = show({ columns: 160, rows: 30 });
+      page.store.track("acme/busy");
+      page.store.putItem("acme/busy", 7, withFiles());
+      page.app.press("3");
+      page.text();
+      page.app.press("j");
+      page.app.press("j");
+      page.app.press("c");
+      page.app.type("draft");
+      expect(page.text(), at).toContain("Note on src/app auth.ts line 1");
+
+      page.app.resize(columns, rows);
+      const resized = page.text();
+      const box = resized.includes("Note on src/app auth.ts line 1");
+      expect(resized.includes(COMPOSER_LINE), `${at} footer`).toBe(box);
+
+      page.app.type("x");
+      const typed = page.text();
+      if (box) expect(typed, `${at} typed`).toContain("draftx");
+      else expect(typed, `${at} hidden`).not.toContain("draftx");
+      page.app.press("ctrl+s");
+      const notes = page.store.notesOn(pullRequestSubject("acme/busy", 7));
+      if (box) {
+        expect(notes, `${at} saved`).toHaveLength(1);
+        expect(notes[0]!.body, `${at} body`).toBe("draftx");
+      } else {
+        expect(notes, `${at} unsaved`).toHaveLength(0);
+      }
+      page.stop();
+    }
+  }
 });
 
 // The whole screen with the composer open over the Diff, which is where the owner writes a Note.

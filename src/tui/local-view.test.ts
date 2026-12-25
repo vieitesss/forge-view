@@ -10,6 +10,7 @@ import type { OpenLocalBranch, LocalRepoStatus } from "../poller/poller.ts";
 import { localBranchSubject } from "../repo-id.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { createNoticeSlot, screenStack } from "./app.ts";
+import { COMPOSER_LINE } from "./composer.ts";
 import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, DIFF_VIEW_SETTING } from "./diff-view.ts";
 import { LOCAL_HISTORY_SETTING, openLocalBranch } from "./local-view.ts";
 import { LIGHT, usePalette } from "./palette.ts";
@@ -102,6 +103,8 @@ const show = (
     branch?: string;
     store?: Store;
     snapshot?: LocalBranchSnapshot;
+    /** Runs the app in Debug mode, where `ctrl-o` opens its pointer over the page. */
+    debug?: boolean;
   } = {},
 ): LocalTui => {
   const repo = options.repo ?? base;
@@ -196,6 +199,9 @@ const show = (
         },
         under,
       ),
+    ...(options.debug === true
+      ? { debug: { sink: (): void => {}, settings: () => ({}) } }
+      : {}),
   });
   const app = createTestApp({ columns: options.columns ?? 200, rows: options.rows ?? 40, view: stack.view, keys: stack.key });
   redraw = () => {
@@ -1204,6 +1210,25 @@ test("a press on the left column's divider takes the drag, moves the split, and 
   expect(historyBox(await tui.text()).width).toBe(before.width + 12);
 });
 
+test("Debug's ctrl-o ends a drag on the Local branch page's divider", async () => {
+  const store = openStore(":memory:", fakeClock());
+  const tui = show({ store, debug: true });
+  await tui.waitFor("README.md");
+  const before = historyBox(await tui.waitFor("Unpushed · 2 commits + uncommitted"));
+  const edge = before.x + before.width + 1;
+
+  // A press holds the divider; Debug answers ctrl-o ahead of the page, and escape leaves its pointer.
+  tui.app.input(`\x1b[<0;${edge};10M`);
+  tui.app.press("ctrl+o");
+  tui.app.press("escape");
+  await tui.text();
+  // ctrl-o ended the drag: a later drag moves nothing and a release stores no width.
+  tui.app.input(`\x1b[<32;${edge + 12};10M`);
+  expect(historyBox(await tui.text()).width).toBe(before.width);
+  tui.app.input(`\x1b[<0;${edge + 12};10m`);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBeNull();
+});
+
 test("a key that opens Help or Search ends a drag on the Local branch page's divider", async () => {
   const store = openStore(":memory:", fakeClock());
   const tui = show({ store });
@@ -1501,6 +1526,34 @@ test("a Local Note composer keeps its text and the keys as the page resizes acro
   expect(await tui.text()).toContain("Local line21");
   expect(await tui.text()).toContain("Note on README.md line 3");
   await tui.ready();
+});
+
+test("a Local Note composer with no room closes and takes no keys at every height", async () => {
+  for (const columns of [80, 160]) {
+    for (let rows = 1; rows <= 6; rows += 1) {
+      const at = `${columns}x${rows}`;
+      const store = storeFor();
+      const tui = show({ store, columns: 160, rows: 30 });
+      await tui.waitFor("README.md");
+      tui.app.press("g");
+      tui.app.press("g");
+      for (let row = 0; row < 4; row += 1) tui.app.press("j");
+      tui.app.press("c");
+      tui.app.type("draft");
+      expect(await tui.text(), at).toContain("Note on README.md line 3");
+
+      tui.app.resize(columns, rows);
+      const resized = await tui.text();
+      expect(resized, at).not.toContain("Note on README.md line 3");
+      expect(resized.includes(COMPOSER_LINE), `${at} footer`).toBe(false);
+
+      tui.app.type("x");
+      expect(await tui.text(), `${at} hidden`).not.toContain("draftx");
+      tui.app.press("ctrl+s");
+      expect(store.notesOn(localBranchSubject("acme/widgets", "feature")), `${at} unsaved`).toHaveLength(0);
+      await tui.ready();
+    }
+  }
 });
 
 test("a Note written on Uncommitted anchors to the working tree and shows on All changes and Unpushed", async () => {
