@@ -78,8 +78,8 @@ export interface CodeFiles {
   /** Draws the pane: the tree, or the word that stands in its place; `baseWord` overrides the tree
    * when the page has no commit to show, and `focused` draws its heavy border and cursor band. */
   draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null, focused?: boolean): void;
-  /** Applies the tree's keys; false when the key is not one of them. */
-  key(input: Key): boolean;
+  /** Applies the tree's keys; `open` hears a file's `enter` or `l`. False when it is not one of them. */
+  key(input: Key, open?: (entry: TreeEntry, path: string) => void): boolean;
   /** `gg`: the cursor to the first row. */
   top(): true;
 }
@@ -218,10 +218,12 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
     wanted = null;
   }
 
-  function key(input: Key): boolean {
+  function key(input: Key, open?: (entry: TreeEntry, path: string) => void): boolean {
     if (loaded === null) return false;
     const folded = loaded.closed.size;
-    const handled = treeKey(loaded.rows, loaded.scroll, loaded.closed, input);
+    const handled = treeKey(loaded.rows, loaded.scroll, loaded.closed, input, {
+      open: (node) => open?.(node.entry, node.path),
+    });
     if (handled && loaded.closed.size !== folded) loaded.rows = treeRows(loaded.tree, loaded.closed);
     return handled;
   }

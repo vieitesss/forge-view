@@ -12,6 +12,7 @@ import type { DefaultBranchCheck } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import { drawClosedTab, drawPane, drawPaneMarks, drawRail, drawWord, paneTitleWords } from "./chrome.ts";
 import { gChord } from "./chord.ts";
+import { createCodeFile } from "./code-file.ts";
 import { createCodeFiles, FILES_TITLE } from "./code-files.ts";
 import type { PaneSink } from "./encode.ts";
 import { markdownLines } from "./markdown.ts";
@@ -76,6 +77,14 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   };
   const chord = gChord();
   const files = createCodeFiles({
+    store: deps.store,
+    repo: deps.repo,
+    poller: deps.poller,
+    clock: deps.clock,
+    redraw: deps.redraw,
+    githubTransport: deps.githubTransport,
+  });
+  const file = createCodeFile({
     store: deps.store,
     repo: deps.repo,
     poller: deps.poller,
@@ -152,7 +161,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
 
   /** The README on screen, as its path for the pane's title: the pane has no README yet to name. */
   function titleOf(): string {
-    return view.kind === "readme" ? view.readme.path : "Code";
+    return file.path() ?? (view.kind === "readme" ? view.readme.path : "Code");
   }
 
   /** The README's GitHub page, when one is on screen. */
@@ -233,7 +242,9 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         : wrap(`could not refresh the default branch: ${error}`, inner.columns).slice(0, inner.rows);
     const body: Rect = { ...inner, rows: Math.max(0, inner.rows - failure.length) };
 
-    if (view.kind === "readme" && view.readme.text !== null) {
+    if (file.isOpen()) {
+      file.draw(frame, body, log);
+    } else if (view.kind === "readme" && view.readme.text !== null) {
       drawMarkdownBody(scroll, frame, body, view.readme.text, lines, log);
       drawPaneMarks(frame, readmeBox, { title, above: scroll.top, below: scroll.max - scroll.top });
     } else {
@@ -269,6 +280,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     if (answer === "held") return true;
     if (answer === "gg") {
       if (filesFocused()) return files.top();
+      if (file.isOpen()) return file.top();
       scroll.top = 0;
       return true;
     }
@@ -291,7 +303,18 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     // The column answers F, tab and the width keys wherever the keys sit.
     if (column.paneKey(input, frame)) return true;
     if (filesFocused()) {
-      if (files.key(input)) return true;
+      if (
+        files.key(input, (entry, path) => {
+          const head = shownHead();
+          if (head === null) return;
+          file.open(entry, path, head.sha);
+          focusReadme();
+        })
+      ) {
+        return true;
+      }
+    } else if (file.isOpen()) {
+      if (file.key(input)) return true;
     } else if (keyScrollBody(scroll, input, rememberWrap)) {
       return true;
     }

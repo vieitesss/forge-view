@@ -229,6 +229,12 @@ const jsonAnswer = (body: unknown, status = 200, headers: Record<string, string>
 const headAnswer = (head: DefaultBranchHead | null): GhResponse =>
   jsonAnswer({ data: { repository: { defaultBranchRef: head === null ? null : { name: head.name, target: { oid: head.sha } } } } });
 
+const blobAnswer = (text: string | null, size?: number): GhResponse => {
+  if (text === null) return jsonAnswer("not found", 404);
+  const bytes = Buffer.from(text, "utf8");
+  return jsonAnswer({ size: size ?? bytes.length, content: bytes.toString("base64"), encoding: "base64" });
+};
+
 const readmeAnswer = (readme: Readme | null): GhResponse =>
   readme === null
     ? jsonAnswer("not found", 404)
@@ -2614,6 +2620,54 @@ test("a tree of 50,000 entries is built once and a redraw builds no new tree", a
   expect(reads).toBe(50_000);
 });
 
+const fileTree = (files: readonly TreeEntry[]): CommitTree => ({
+  entries: [...files],
+  truncated: false,
+});
+
+const blobRequests = (requests: readonly GhRequest[]): string[] =>
+  requests.map((request) => request.path).filter((path) => path.includes("/git/blobs/"));
+
+test("enter and l on a file open it from the cache in the right pane, with line numbers", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: "first line\nsecond line\n" });
+  store.putBlobContents("acme/busy", "readme-sha", { kind: "text", text: "# Cached README\n\nCached body.\n" });
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = fileTree([
+    { path: "app.ts", kind: "file", sha: "app-sha", size: 24 },
+    { path: "README.md", kind: "file", sha: "readme-sha", size: 30 },
+  ]);
+  const requests: GhRequest[] = [];
+  const transport = branchTransport({ requests, readmes: { [CODE_SHA]: cachedReadme } });
+  const screen = await openCode(transport, {
+    columns: 120,
+    rows: 24,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  expect(screen.text()).toContain("app.ts");
+  screen.app.press("enter");
+  const opened = screen.text();
+  expect(opened).toContain("┏ app.ts ━");
+  expect(opened).toMatch(/1\s+first line/);
+  expect(opened).toMatch(/2\s+second line/);
+  expect(blobRequests(requests)).toEqual([]);
+
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("k");
+  screen.app.press("l");
+  expect(screen.text()).toContain("┏ README.md ━");
+  expect(screen.text()).toContain("Cached body.");
+});
+
 test("Code's pane fills the body under the tabs at every width", async () => {
   for (const [columns, rows] of [
     [40, 16],
@@ -3466,11 +3520,10 @@ test("Code's Files tree takes treeKey and gg, keeps its cursor in sight, and mar
   screen.app.press("j");
   screen.app.press("j");
   expect(cursorRow()).toContain("README.md");
-  const before = screen.text();
-  screen.app.press("enter");
-  expect(screen.text()).toBe(before);
   screen.app.press("l");
-  expect(screen.text()).toBe(before);
+  expect(screen.text()).toContain("┏ README.md ━");
+  screen.app.press("g");
+  screen.app.press("f");
 
   screen.app.press("d");
   expect(cursorRow()).not.toContain("README.md");

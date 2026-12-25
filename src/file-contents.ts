@@ -34,7 +34,7 @@ export type FileContentsNow =
 export function fileContentsNow(store: Store, repo: string, entry: TreeEntry): FileContentsNow {
   const { id } = requireRepo(repo);
   if (!store.trackedRepositories().includes(id)) return { kind: "done", value: null };
-  if (!hasBlob(entry)) throw new Error(`no blob to read for ${entry.kind}: ${entry.path}`);
+  if (!hasBlob(entry)) throw new Error(`no blob to read for ${entry.kind}`);
   if (entry.size !== null && entry.size > MAX_FILE_SIZE) {
     return { kind: "done", value: { kind: "too-large", size: entry.size } };
   }
