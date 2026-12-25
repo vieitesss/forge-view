@@ -1213,7 +1213,12 @@ test("Code opens on the cached README at once, then reads the head once after th
   const requests: GhRequest[] = [];
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "docs/README.md");
   const screen = await openCode(
-    branchTransport({ requests, head: BRANCH_HEAD, readmes: { [CODE_SHA]: cachedReadme } }),
+    branchTransport({
+      requests,
+      head: BRANCH_HEAD,
+      readmes: { [CODE_SHA]: cachedReadme },
+      trees: { [CODE_SHA]: rawTree(["docs/README.md"]) },
+    }),
     { columns: 140, rows: 30, cached: { head: BRANCH_HEAD, readme: cachedReadme } },
   );
 
@@ -1228,7 +1233,10 @@ test("Code opens on the cached README at once, then reads the head once after th
   expect(screen.app.cell(tabRow.indexOf("Code"), 1).inverse).toBe(true);
 
   const after = (await screen.tick()).join("\n");
-  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual(["POST graphql"]);
+  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+    "POST graphql",
+    `GET repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`,
+  ]);
   expect(after).toContain("Cached body.");
   expect(after).toContain("main @ a1b2c3d · fetched just now");
 
@@ -1237,7 +1245,7 @@ test("Code opens on the cached README at once, then reads the head once after th
   screen.app.press("2");
   screen.app.press("1");
   await screen.tick();
-  expect(requests).toHaveLength(1);
+  expect(requests).toHaveLength(2);
 });
 
 test("R twice while a Code read is in flight makes one head request", async () => {
@@ -1271,7 +1279,10 @@ test("R twice while a Code read is in flight makes one head request", async () =
 
 test("Code says loading until its head and README arrive, and says a commit has no README", async () => {
   const requests: GhRequest[] = [];
-  const screen = await openCode(branchTransport({ requests, head: BRANCH_HEAD }), { columns: 120, rows: 30 });
+  const screen = await openCode(
+    branchTransport({ requests, head: BRANCH_HEAD, trees: { [CODE_SHA]: rawTree(["README.md"]) } }),
+    { columns: 120, rows: 30 },
+  );
 
   const first = screen.text();
   expect(first).toContain("┏ Code");
@@ -1284,6 +1295,7 @@ test("Code says loading until its head and README arrive, and says a commit has 
     "POST graphql",
     `GET repos/acme/busy/readme?ref=${CODE_SHA}`,
     `GET repos/acme/busy/commits/${CODE_SHA}`,
+    `GET repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`,
   ]);
   expect(after).toContain("This commit has no README.");
   expect(after).not.toContain("loading…");
@@ -1305,18 +1317,24 @@ test("Code says a repository has no commits, and makes no README request", async
 
 test("Code says a cached commit has no README at once and only checks its head", async () => {
   const requests: GhRequest[] = [];
-  const screen = await openCode(branchTransport({ requests, head: BRANCH_HEAD }), {
-    columns: 120,
-    rows: 30,
-    cached: { head: BRANCH_HEAD, readme: null },
-  });
+  const screen = await openCode(
+    branchTransport({ requests, head: BRANCH_HEAD, trees: { [CODE_SHA]: rawTree(["README.md"]) } }),
+    {
+      columns: 120,
+      rows: 30,
+      cached: { head: BRANCH_HEAD, readme: null },
+    },
+  );
 
   expect(screen.text()).toContain("This commit has no README.");
   expect(trail(screen)).toContain("main @ a1b2c3d");
   expect(requests).toEqual([]);
 
   const after = (await screen.tick()).join("\n");
-  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual(["POST graphql"]);
+  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+    "POST graphql",
+    `GET repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`,
+  ]);
   expect(after).toContain("This commit has no README.");
   expect(trail(screen)).toContain("main @ a1b2c3d");
 });
@@ -1493,6 +1511,7 @@ test("a rate-limited read backs off, keeps the README, and starts no read until 
     requests,
     head: { name: "main", sha: NEXT_SHA },
     readmes: { [NEXT_SHA]: newReadme },
+    trees: { [NEXT_SHA]: rawTree(["README.md"]) },
     onRequest: (request) =>
       limited && request.path === "graphql"
         ? jsonAnswer({ message: "API rate limit exceeded" }, 429, { "retry-after": "60" })
@@ -1528,6 +1547,7 @@ test("a rate-limited read backs off, keeps the README, and starts no read until 
     "POST graphql",
     "POST graphql",
     `GET repos/acme/busy/readme?ref=${NEXT_SHA}`,
+    `GET repos/acme/busy/git/trees/${NEXT_SHA}?recursive=1`,
   ]);
   expect(after).toContain("New body.");
   expect(after).not.toContain("Old body.");
@@ -1712,7 +1732,7 @@ test("a 304 from the commits probe makes no other request", async () => {
         : jsonAnswer([{ sha: CODE_SHA }], 200, { etag });
     },
   };
-  const screen = await liveCode(branchTransport(server), { cached: { head: BRANCH_HEAD, readme: oldReadme } });
+  const screen = await liveCode(branchTransport({ ...server, trees: { [CODE_SHA]: rawTree(["README.md"]) } }), { cached: { head: BRANCH_HEAD, readme: oldReadme } });
   server.requests.length = 0;
 
   const first = await screen.pollText();
@@ -1779,7 +1799,7 @@ test("two Repository views of one repository share a single default branch head 
         : jsonAnswer([{ sha: CODE_SHA }], 200, { etag });
     },
   };
-  const screen = await liveCode(branchTransport(server), {
+  const screen = await liveCode(branchTransport({ ...server, trees: { [CODE_SHA]: rawTree(["README.md"]) } }), {
     cached: { head: BRANCH_HEAD, readme: oldReadme },
     itemAsRepo: true,
   });
@@ -1951,7 +1971,7 @@ test("a failed scheduled check over the drawn README says the same line, and the
         : jsonAnswer([{ sha: CODE_SHA }], 200, { etag: 'W/"head"' });
     },
   };
-  const screen = await liveCode(branchTransport(server), { cached: { head: BRANCH_HEAD, readme: oldReadme } });
+  const screen = await liveCode(branchTransport({ ...server, trees: { [CODE_SHA]: rawTree(["README.md"]) } }), { cached: { head: BRANCH_HEAD, readme: oldReadme } });
   server.requests.length = 0;
 
   const failed = await screen.pollText();
@@ -1981,7 +2001,7 @@ test("a failed head read retries on the next check even when the head has not mo
       return undefined;
     },
   };
-  const screen = await liveCode(branchTransport(server), { cached: { head: BRANCH_HEAD, readme: oldReadme } });
+  const screen = await liveCode(branchTransport({ ...server, trees: { [CODE_SHA]: rawTree(["README.md"]) } }), { cached: { head: BRANCH_HEAD, readme: oldReadme } });
   expect(screen.text()).toContain("could not refresh the default branch");
   headFails = false;
   server.requests.length = 0;
@@ -2017,7 +2037,7 @@ test("Code at 150 columns reads the commit's tree after its README, then from th
   expect(treePaths()).toHaveLength(1);
 });
 
-test("Code requests no tree below 150 columns, and reads it once widened to 150", async () => {
+test("Code requests its tree at 40 columns and reads it once from the cache", async () => {
   const requests: GhRequest[] = [];
   const cachedReadme = readmeOf("# README\n\nBody.");
   const transport = branchTransport({
@@ -2026,17 +2046,15 @@ test("Code requests no tree below 150 columns, and reads it once widened to 150"
     readmes: { [CODE_SHA]: cachedReadme },
     trees: { [CODE_SHA]: rawTree(["README.md", "src/", "src/app.ts"]) },
   });
-  const screen = await openCode(transport, { columns: 149, rows: 24, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+  const screen = await openCode(transport, { columns: 40, rows: 24, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
   await screen.tick();
   const treePaths = (): string[] => requests.filter((request) => request.path.includes("/git/trees/")).map((request) => request.path);
-  expect(treePaths()).toEqual([]);
-  expect(screen.store.getCommitTree("acme/busy", CODE_SHA)).toBeNull();
-
-  screen.app.resize(150, 24);
-  screen.text();
-  await screen.tick();
   expect(treePaths()).toEqual([`repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`]);
   expect(screen.store.getCommitTree("acme/busy", CODE_SHA)).not.toBeNull();
+
+  const second = await openCode(transport, { columns: 40, rows: 24, store: screen.store, clock: screen.clock });
+  await second.tick();
+  expect(treePaths()).toHaveLength(1);
 });
 
 test("the Files tree read waits for the README read to settle", async () => {
@@ -2249,7 +2267,7 @@ test("a tree read that lands after untracking draws nothing and caches nothing",
   expect(screen.store.getCommitTree("acme/busy", CODE_SHA)).toBeNull();
 });
 
-test("Code below 150 columns shows no Files failure and asks for no tree", async () => {
+test("Code below 150 columns reads its tree once but draws no Files failure", async () => {
   const requests: GhRequest[] = [];
   const cachedReadme = readmeOf("# README\n\nBody.");
   const transport = branchTransport({
@@ -2260,8 +2278,9 @@ test("Code below 150 columns shows no Files failure and asks for no tree", async
   });
   const screen = await openCode(transport, { columns: 149, rows: 24, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
   await screen.tick();
-  expect(requests.filter((request) => request.path.includes("/git/trees/"))).toEqual([]);
-  expect(screen.text()).not.toContain("could not load the files:");
+  expect(requests.filter((request) => request.path.includes("/git/trees/"))).toHaveLength(1);
+  expect(screen.text()).not.toContain("could not load");
+  expect(screen.text()).not.toContain("F Files");
 });
 
 test("a moved head keeps the old tree until the new head's tree lands", async () => {
@@ -2550,7 +2569,7 @@ test("a tree of 50,000 entries is built once and a redraw builds no new tree", a
     clock,
     cached: { head: BRANCH_HEAD, readme: cachedReadme },
   });
-  expect(reads).toBe(0);
+  expect(reads).toBe(50_000);
 
   screen.app.resize(150, 24);
   expect(screen.text()).toContain("f00000.ts");
