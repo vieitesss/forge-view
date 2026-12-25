@@ -3,7 +3,7 @@ import { createTestApp } from "tui";
 
 import { fakeClock } from "../fake-clock.ts";
 import { issue, listing, pr } from "../fixtures.ts";
-import type { DefaultBranchHead, GhRequest, GhResponse, GhTransport, Readme, RepoItems } from "../github/index.ts";
+import { RateLimited, type DefaultBranchHead, type GhRequest, type GhResponse, type GhTransport, type Readme, type RepoItems } from "../github/index.ts";
 import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
@@ -17,7 +17,7 @@ import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 
 interface Screen {
   app: ReturnType<typeof createTestApp>;
-  store: ReturnType<typeof openStore>;
+  store: Store;
   clock: ReturnType<typeof fakeClock>;
   /** Every repository `refreshRepo` was asked for, in order. */
   refreshed: string[];
@@ -49,6 +49,8 @@ const show = (
     errors?: Record<string, string>;
     debug?: boolean;
     githubTransport?: GhTransport;
+    backedOffUntil?: number;
+    onBackOff?: (error: RateLimited) => void;
     store?: Store;
     clock?: ReturnType<typeof fakeClock>;
   } = {},
@@ -59,10 +61,11 @@ const show = (
   const missing: string[][] = [];
   const opened: string[] = [];
   const written: { fileName: string; text: string }[] = [];
+  let backedOffUntil: number | null = options.backedOffUntil ?? null;
   const poller = {
     status: () => ({
       repos: store.trackedRepositories().map((repo) => ({ repo, lastSuccessAt: null, lastError: options.errors?.[repo] ?? null })),
-      backedOffUntil: null,
+      backedOffUntil: backedOffUntil !== null && clock() < backedOffUntil ? new Date(backedOffUntil) : null,
     }),
     refreshRepo: async (repo: string): Promise<void> => {
       refreshed.push(repo);
@@ -70,6 +73,11 @@ const show = (
     // The poller, not the frame, starts what a draw found uncached: this fake only records the ask.
     refreshMissing: (repos: readonly string[]): void => {
       missing.push([...repos]);
+    },
+    backOff: (error: RateLimited): void => {
+      const reset = error.resetAt?.getTime();
+      backedOffUntil = reset !== undefined && Number.isFinite(reset) ? reset : clock() + 60_000;
+      options.onBackOff?.(error);
     },
   };
   let redraw = (): void => {};
@@ -204,6 +212,7 @@ const openCode = async (
     rows?: number;
     debug?: boolean;
     cached?: { head: DefaultBranchHead | null; readme?: Readme | null };
+    onBackOff?: (error: RateLimited) => void;
     store?: Store;
     clock?: ReturnType<typeof fakeClock>;
   } = {},
@@ -213,6 +222,7 @@ const openCode = async (
     rows: setup.rows,
     debug: setup.debug,
     githubTransport: transport,
+    onBackOff: setup.onBackOff,
     store: setup.store,
     clock: setup.clock,
   });
@@ -1180,6 +1190,21 @@ test("a moved head keeps the old README until the new head's README lands", asyn
   expect(landed).not.toContain("a1b2c3d");
 });
 
+test("a failed head read keeps the drawn README and names the reason", async () => {
+  const requests: GhRequest[] = [];
+  const oldReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const transport = branchTransport({
+    requests,
+    onRequest: (request) => (request.path === "graphql" ? jsonAnswer("graphql boom", 500) : undefined),
+  });
+  const screen = await openCode(transport, { columns: 120, rows: 30, cached: { head: BRANCH_HEAD, readme: oldReadme } });
+
+  const after = (await screen.tick()).join("\n");
+  expect(after).toContain("Cached body.");
+  expect(after).toContain("could not refresh the default branch: POST graphql failed (500): graphql boom");
+  expect(after).toContain("main @ a1b2c3d · fetched just now");
+});
+
 test("when a moved head's README fails, the old README and its commit stay on screen", async () => {
   const requests: GhRequest[] = [];
   const oldReadme = readmeOf("# Old README\n\nOld body.", "README.md", CODE_SHA);
@@ -1193,6 +1218,8 @@ test("when a moved head's README fails, the old README and its commit stay on sc
 
   const after = (await screen.tick()).join("\n");
   expect(after).toContain("Old body.");
+  expect(after).toContain(`could not refresh the default branch: GET repos/acme/busy/readme?ref=${NEXT_SHA} failed`);
+  expect(after).toContain("(500): readme boom");
   expect(trail(screen)).toContain("main @ a1b2c3d · fetched just now");
   expect(trail(screen)).not.toContain("b2c3d4e");
   // A failed README read leaves the old README's commit in the cache for the next entry.
@@ -1205,6 +1232,7 @@ test("when a moved head's README fails, the old README and its commit stay on sc
   expect(trail(second)).not.toContain("b2c3d4e");
   const revisited = (await second.tick()).join("\n");
   expect(revisited).toContain("Old body.");
+  expect(revisited).toContain("(500): readme boom");
   expect(trail(second)).toContain("main @ a1b2c3d");
 });
 
@@ -1232,6 +1260,57 @@ test("o opens the README, y copies its link, and x asks before untracking from C
   screen.app.press("y");
   expect(screen.store.trackedRepositories()).toEqual([]);
   expect(screen.text()).toContain("No Tracked Repositories yet");
+});
+
+test("a rate-limited read backs off, keeps the README, and starts no read until the limit clears", async () => {
+  const requests: GhRequest[] = [];
+  const errors: RateLimited[] = [];
+  let limited = true;
+  const oldReadme = readmeOf("# Old README\n\nOld body.", "README.md", CODE_SHA);
+  const newReadme = readmeOf("# New README\n\nNew body.", "README.md", NEXT_SHA);
+  const transport = branchTransport({
+    requests,
+    head: { name: "main", sha: NEXT_SHA },
+    readmes: { [NEXT_SHA]: newReadme },
+    onRequest: (request) =>
+      limited && request.path === "graphql"
+        ? jsonAnswer({ message: "API rate limit exceeded" }, 429, { "retry-after": "60" })
+        : undefined,
+  });
+  const screen = await openCode(transport, {
+    columns: 120,
+    rows: 30,
+    cached: { head: BRANCH_HEAD, readme: oldReadme },
+    onBackOff: (error) => errors.push(error),
+  });
+
+  const rateText = (await screen.tick()).join("\n");
+  expect(errors).toHaveLength(1);
+  expect(errors[0]).toBeInstanceOf(RateLimited);
+  expect(errors[0]?.resetAt?.getTime()).toBe(screen.clock() + 60_000);
+  expect(rateText).toContain("Old body.");
+  expect(rateText).toContain("could not refresh the default branch: GitHub rate limit:");
+  expect(rateText).toContain("main @ a1b2c3d · GitHub rate limit: resumes");
+  expect(requests).toHaveLength(1);
+
+  // `R` reloads the repository but starts no Code read while backed off.
+  screen.app.press("R");
+  await screen.tick();
+  expect(requests).toHaveLength(1);
+  expect(screen.refreshed).toEqual(["acme/busy"]);
+
+  limited = false;
+  screen.clock.advance(60_000);
+  screen.app.press("R");
+  const after = (await screen.tick()).join("\n");
+  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+    "POST graphql",
+    "POST graphql",
+    `GET repos/acme/busy/readme?ref=${NEXT_SHA}`,
+  ]);
+  expect(after).toContain("New body.");
+  expect(after).not.toContain("Old body.");
+  expect(after).not.toContain("could not refresh");
 });
 
 test("Code scrolls the README with j/k, d/u, gg/G, marks the border, and keeps its scroll across tabs", async () => {

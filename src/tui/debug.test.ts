@@ -148,6 +148,7 @@ const build = (options: { debug?: boolean; columns?: number; rows?: number } = {
       status: () => ({ repos: [], backedOffUntil: null }),
       refreshRepo: async (): Promise<void> => {},
       refreshMissing: () => {},
+      backOff: () => {},
       refreshItem: async () => false,
       start: () => {},
       refreshLocal: async () => {},

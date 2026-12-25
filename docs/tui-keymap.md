@@ -90,8 +90,8 @@ here and nowhere in the box.
 | `L` | open the focused Item's Links list, over the Preview |
 | `t` | open the focused Item's Labels list, over the Preview |
 | `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
-| `w` | wrap the README's or Preview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, shared with the Overview; on by default) |
-| `←` / `→` | step the README's or Preview's code sideways by 4 columns while wrapping is off; the prose around it stays put |
+| `w` | wrap the Preview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, the setting the Overview shares; on by default) |
+| `←` / `→` | step the Preview's code sideways by 4 columns while wrapping is off, with the keys in the Preview; the prose around it stays put |
 | `tab` / `shift+tab` | switch focus between the list and the Preview; with the Preview focused, the list keys scroll it. A repository header's Preview is a summary nothing scrolls, so `tab` leaves the keys in the list |
 | `p` | unpin the Pinned Issue |
 | `o` | open on GitHub |
@@ -108,7 +108,8 @@ The view opens on Code, the README of the default branch, drawn as Markdown in o
 tabs. It draws the cached README at once and reads the head and then its README from GitHub in the
 background; the old README stays until the new one lands. The top-right corner names the commit on
 screen before the data age (`main @ abc1234 · fetched 4s ago`). A commit with no README, a repository
-with no commits, an untracked repository and a README too large to inline each say so in the pane.
+with no commits, an untracked repository, a README too large to inline and a failed read each say so
+in the pane (a failed read keeps what was drawn and names the failure).
 
 | Key | Action |
 |---|---|
@@ -119,8 +120,8 @@ with no commits, an untracked repository and a README too large to inline each s
 | `t` | open the focused Item's Labels list, over the Preview |
 | `tab` / `shift+tab` | switch focus between the list and the Preview |
 | `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
-| `w` | wrap the Preview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, the setting the Overview shares; on by default) |
-| `←` / `→` | step the Preview's code sideways by 4 columns while wrapping is off, with the keys in the Preview; the prose around it stays put |
+| `w` | wrap the README's or Preview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, shared with the Overview; on by default) |
+| `←` / `→` | step the README's or Preview's code sideways by 4 columns while wrapping is off; the prose around it stays put |
 | `c` | toggle Open or Closed for the active list tab only; the tab label shows which (`PRs · closed`) |
 | `p` | pin or unpin the Issue |
 | `x` | untrack the repository, after `Untrack owner/name? y/n` |

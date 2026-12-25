@@ -122,6 +122,7 @@ const show = (
     refreshMissing: (repos: readonly string[]): void => {
       missing.push([...repos]);
     },
+    backOff: () => {},
     localStatus: () => options.local?.() ?? [],
   };
   let redraw = (): void => {};

@@ -39,6 +39,7 @@ const parts = (
       status: () => ({ repos: [], backedOffUntil: null }),
       refreshRepo: async () => {},
       refreshMissing: () => {},
+      backOff: () => {},
       refreshItem: async () => false,
       start: () => {},
       refreshLocal: async () => {},

@@ -60,6 +60,7 @@ const drawnHelp = async (): Promise<{ screens: Record<ScreenKind, Screen>; boxes
     status: () => ({ repos: [], backedOffUntil: null }),
     refreshRepo: async (): Promise<void> => {},
     refreshMissing: (): void => {},
+    backOff: (): void => {},
     refreshItem: async (): Promise<boolean> => false,
     localStatus: () => [],
     refreshLocal: async (): Promise<void> => {},

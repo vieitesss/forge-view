@@ -42,7 +42,7 @@ const homeOn = (store: Store, options: { columns?: number; rows?: number } = {})
   });
   const home = homeScreen({
     store,
-    poller: { status: () => ({ repos: [], backedOffUntil: null }), refreshRepo: async () => {}, refreshMissing: () => {} },
+    poller: { status: () => ({ repos: [], backedOffUntil: null }), refreshRepo: async () => {}, refreshMissing: () => {}, backOff: () => {} },
     clock,
     githubTransport: async (request) => ({
       status: request.path === "graphql" ? 200 : 404,

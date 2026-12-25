@@ -7,31 +7,33 @@ import { text, wrap, type Frame, type Key, type Rect } from "tui";
 
 import type { Clock } from "../clock.ts";
 import { defaultBranchHead, readme as readReadme } from "../default-branch.ts";
-import type { DefaultBranchHead, GhTransport, Readme } from "../github/index.ts";
+import { RateLimited, type DefaultBranchHead, type GhTransport, type Readme } from "../github/index.ts";
 import type { Store } from "../store/index.ts";
 import { drawPane, drawPaneMarks } from "./chrome.ts";
 import { gChord } from "./chord.ts";
 import type { PaneSink } from "./encode.ts";
 import { markdownLines } from "./markdown.ts";
+import { palette } from "./palette.ts";
 import { drawMarkdownBody, keyOverview, type OverviewScroll } from "./scroll-body.ts";
-import type { Intent } from "./screen.ts";
+import type { Intent, RefreshPoller } from "./screen.ts";
 import { keepWrap, wrapOf } from "./wrap.ts";
 
-/** What the Code tab reads and writes: the store it caches in, how it opens a link, and the
- * transport and clock every GitHub read runs through. */
+/** What the Code tab reads and writes: the store it caches in, the poller that fills the repository
+ * listing and takes rate limits, and the transport and clock every GitHub read runs through. */
 export interface CodeDeps {
   store: Store;
   repo: string;
+  poller: RefreshPoller;
+  clock: Clock;
   open: (url: string) => void;
   redraw: () => void;
-  clock: Clock;
   githubTransport?: GhTransport;
 }
 
 export interface CodeTab {
   draw(frame: Frame, box: Rect, log: PaneSink): void;
   key(input: Key, frame: Frame, showTab: (tab: "prs" | "issues") => boolean): boolean | Intent;
-  /** Reads the default branch head and then its README, unless already reading. */
+  /** Reads the default branch head and then its README, unless already reading or backed off. */
   refresh(): Promise<void>;
   /** The commit whose README is on screen, or null while none is. */
   shownHead(): DefaultBranchHead | null;
@@ -60,6 +62,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   };
   const chord = gChord();
   let view: CodeView = { kind: "loading" };
+  let error: string | null = null;
   let cacheRead = false;
   let requested = false;
   let reading = false;
@@ -128,7 +131,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   function draw(frame: Frame, box: Rect, log: PaneSink): void {
     if (!cacheRead) readCache();
     // An untracked repository is drawn as untracked at once, even if it left the Allowlist after
-    // this view opened.
+    // this view opened, and no read is started for it.
     if (!isTracked()) view = { kind: "untracked" };
     if (!requested) {
       requested = true;
@@ -140,9 +143,14 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     const title = titleOf();
     log.open("code", box, { bd: "s", t: title });
     const inner = drawPane(frame, box, { title, focused: true });
+    const failure =
+      error === null || inner.rows <= 0
+        ? []
+        : wrap(`could not refresh the default branch: ${error}`, inner.columns).slice(0, inner.rows);
+    const body: Rect = { ...inner, rows: Math.max(0, inner.rows - failure.length) };
 
     if (view.kind === "readme" && view.readme.text !== null) {
-      drawMarkdownBody(scroll, frame, inner, view.readme.text, lines, log);
+      drawMarkdownBody(scroll, frame, body, view.readme.text, lines, log);
       drawPaneMarks(frame, box, { title, above: scroll.top, below: scroll.max - scroll.top });
     } else {
       const message =
@@ -155,7 +163,14 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
               : view.kind === "untracked"
                 ? "not tracked"
                 : LOADING;
-      drawState(frame, inner, message, log);
+      drawState(frame, body, message, log);
+    }
+    if (failure.length > 0) {
+      const bad = frame.styles.style({ fg: palette().tone.bad });
+      for (const [offset, line] of failure.entries()) {
+        text(frame, inner.x, inner.y + inner.rows - failure.length + offset, line, bad, inner);
+        log.line(line);
+      }
     }
   }
 
@@ -193,7 +208,10 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       deps.redraw();
       return;
     }
+    // No read starts while the poller is backed off: a rate limit already asked for quiet.
+    if (deps.poller.status().backedOffUntil !== null) return;
     reading = true;
+    error = null;
     try {
       const head = await defaultBranchHead(deps.store, deps.repo, deps.githubTransport, deps.clock, false);
       if (!isTracked()) {
@@ -214,8 +232,9 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       // README's commit cached, so the next entry can draw that README at once.
       deps.store.putDefaultBranchHead(deps.repo, head);
       view = next === null ? { kind: "no-readme", head } : { kind: "readme", head, readme: next };
-    } catch {
-      // A failed read keeps what is drawn.
+    } catch (failure) {
+      if (failure instanceof RateLimited) deps.poller.backOff(failure);
+      error = failure instanceof Error ? failure.message : String(failure);
     } finally {
       reading = false;
       deps.redraw();

@@ -156,6 +156,7 @@ const build = (options: { columns?: number; rows?: number } = {}): Tui => {
       status: () => ({ repos: [], backedOffUntil: null }),
       refreshRepo: async () => {},
       refreshMissing: () => {},
+      backOff: () => {},
       refreshItem: async () => false,
       start: () => {},
       refreshLocal: async () => {},

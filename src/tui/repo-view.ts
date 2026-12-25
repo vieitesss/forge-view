@@ -192,9 +192,10 @@ export function repoScreen(deps: RepoDeps): Screen {
   const code = createCodeTab({
     store: deps.store,
     repo: deps.repo,
+    poller: deps.poller,
+    clock: deps.clock,
     open: deps.open,
     redraw: deps.redraw,
-    clock: deps.clock,
     githubTransport: deps.githubTransport,
   });
 
@@ -448,7 +449,7 @@ export function repoScreen(deps: RepoDeps): Screen {
             ["d u, ctrl-d ctrl-u", "half a page"],
             ["gg / G", "first line / last line"],
             ["/", "open Search"],
-            ["R", "reload this repository"],
+            ["R", "reload the default branch and this repository"],
             ["?", "this help (? or esc closes it)"],
             ["q h esc", "back"],
             ["ctrl-c", "quit"],

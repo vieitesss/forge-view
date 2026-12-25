@@ -36,6 +36,7 @@ const homeOn = (store: Store): { press: (key: string) => void; screen: () => str
       status: () => ({ repos: [], backedOffUntil: null }),
       refreshRepo: async (): Promise<void> => {},
       refreshMissing: () => {},
+      backOff: () => {},
     },
     clock: fakeClock(),
     open: () => {},

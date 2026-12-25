@@ -173,6 +173,7 @@ const build = async (columns: number): Promise<Tui> => {
     status: () => ({ repos: [], backedOffUntil: null }),
     refreshRepo: async (): Promise<void> => {},
     refreshMissing: (): void => {},
+    backOff: (): void => {},
     refreshItem: async (): Promise<boolean> => false,
     localStatus: () => (localOpen ? [] : [{ repo: "acme/busy", branches: [LOCAL_BRANCH], lastError: null }]),
     refreshLocal: async (): Promise<void> => {},
