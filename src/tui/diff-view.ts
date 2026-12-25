@@ -1,13 +1,13 @@
 // The Diff tab's view: the changed files as a tree on the left, their patches on the right, one
 // file's rows stacked or the old and new side by side. src/diff.ts reads the patches and pairs the
-// rows; this module owns what the keys do to what is drawn. Whether lines wrap is remembered:
-// `createDiffView` takes the settings they are kept in, every draw and key reads them there, and
-// `diffKey` writes a new one. A code line starts cut at the pane's edge and `h`/`l` scroll it
-// sideways, the gutter and its numbers staying where they are; `w` wraps it instead, and the row
-// it goes on in keeps the code column. `o`/`y` name the cursor's line on GitHub, which the mount
-// opens or copies. A code line's characters take the colours its language gives them once
-// `src/highlight.ts` has them; until then — and where the tokens do not reach — the line keeps the
-// ink its side of the patch gives it.
+// rows; this module owns what the keys do to what is drawn. The view the owner last chose and
+// whether lines wrap are remembered: `createDiffView` takes the settings they are kept in, every
+// draw and key reads them there, and `diffKey` writes a new one. A code line starts cut at the
+// pane's edge and `h`/`l` scroll it sideways, the gutter and its numbers staying where they are;
+// `w` wraps it instead, and the row it goes on in keeps the code column. `o`/`y` name the cursor's
+// line on GitHub, which the mount opens or copies. A code line's characters take the colours its
+// language gives them once `src/highlight.ts` has them; until then — and where the tokens do not
+// reach — the line keeps the ink its side of the patch gives it.
 
 import { paint, split, text, truncate, widthOf, type Color, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
 
@@ -74,9 +74,8 @@ const CHOICES = {
   [DIFF_WRAP_SETTING]: ["on", "off"],
 } as const;
 
-/** What the Diff remembers, key by key, and what the value under it may be: one of a key's choices,
- * or a count of columns for the tree. */
-type DiffSettings = { [K in keyof typeof CHOICES]: (typeof CHOICES)[K][number] } & { [DIFF_TREE_WIDTH_SETTING]: string };
+/** What the Diff remembers, key by key: one of a key's choices. */
+type DiffSettings = { [K in keyof typeof CHOICES]: (typeof CHOICES)[K][number] };
 
 /** The part of the store the Diff's choices are kept in. */
 export type DiffSettingStore = Pick<Store, "setting" | "putSetting">;
@@ -257,9 +256,9 @@ export interface DiffView {
 /** What the page gives the Diff: the settings the owner's choices are kept in, the PR's place on
  * GitHub, which the links name, and its Comments. */
 export interface DiffOptions {
-  /** The owner's choices, by `DIFF_VIEW_SETTING`, `DIFF_TREE_SETTING`, `DIFF_WRAP_SETTING` and
-   * `DIFF_TREE_WIDTH_SETTING`. Anything else under one, or nothing at all, is the default: the width
-   * decides the view, the tree shows, and lines are cut at the pane's edge. */
+  /** The owner's choices, by `DIFF_VIEW_SETTING`, `DIFF_TREE_SETTING` and `DIFF_WRAP_SETTING`.
+   * Anything else under one, or nothing at all, is the default: the width decides the view, the tree
+   * shows, and lines are cut at the pane's edge. */
   settings?: DiffSettingStore;
   /** The PR's repository, `owner/name`, and the commit its head is at: what a link to the cursor's
    * line names. Either missing, `o`/`y` say nothing. */
@@ -1371,19 +1370,10 @@ function diffOwnKey(view: DiffView, key: Key, plain: boolean): boolean | PaneInt
   if (plain && key.text === "V") return startSelection(view);
   if (plain && key.text === "c") return startCompose(view);
 
-  if (key.name === "tab") {
-    // The tree is the only other side, so with it hidden there is nowhere to go.
-    if (!view.treeShown) return false;
-    view.focus = view.focus === "tree" ? "diff" : "tree";
-    return true;
-  }
-  if (plain && key.text === "F") {
-    remember(view, DIFF_TREE_SETTING, view.treeShown ? "hidden" : "shown");
-    if (!view.treeShown) view.focus = "diff";
-    return true;
-  }
-  // `s` is a view choice like `F`, not a pane's: the last draw said which view is up, so the key
-  // flips it, and from now on the owner's choice wins at any width.
+  // `F` and `tab` are the page's, which owns which left pane shows and where the keys are; the
+  // Diff only draws the panes it is handed.
+  // `s` is a view choice, not a pane's: the last draw said which view is up, so the key flips it,
+  // and from now on the owner's choice wins at any width.
   if (plain && key.text === "s") {
     remember(view, DIFF_VIEW_SETTING, view.showsSplit ? "stacked" : "split");
     return true;
@@ -1998,13 +1988,11 @@ export const DIFF_SECTIONS: readonly HelpSection[] = [
     name: "Diff",
     entries: [
       ["a", "show all of the pull request's changes"],
-      ["tab / shift+tab", "focus tree / diff, or walk the Files, Diff and History beside it"],
       ["] / [", "next / previous file"],
       ["} / {", "next / previous hunk"],
       ["n / N", "next / previous Note or GitHub Comment, inline or outdated, opening the file that holds it"],
       ["zz / z space / z enter", "scroll so the cursor's row is centred, at the bottom, or at the top of the pane"],
       ["space", "fold/unfold: a folder or a file in the tree, the file under the patch's cursor, or a Note's box"],
-      ["F", "show/hide the tree (remembered)"],
       ["s", "Split / Stacked (remembered)"],
       ["w", "wrap on/off (remembered)"],
       ["V", "select the cursor's line, to write a Note on more than one"],
