@@ -3627,6 +3627,71 @@ test("an open file of an unknown language stays plain", async () => {
   expect(fgOf(screen, "const count")).toBe(PLAIN);
 });
 
+/** A script in a process of its own, as `mock.module` leaves an entry in the registry for the whole
+ * process: it asks a language that will not load how the open file draws and how often it asks. */
+const UNLOADABLE_LANGUAGE = `
+import { mock } from "bun:test";
+const highlight = await import("./src/highlight.ts");
+let asked = 0;
+mock.module("./src/highlight.ts", () => ({
+  ...highlight,
+  highlightChunk: () => null,
+  whenHighlighted: () => { asked += 1; return false; },
+}));
+const { createTestApp } = await import("tui");
+const { openStore } = await import("./src/store/index.ts");
+const { fakeClock } = await import("./src/fake-clock.ts");
+const { createCodeFile } = await import("./src/tui/code-file.ts");
+const clock = fakeClock();
+const store = openStore(":memory:", clock);
+store.track("o/r");
+const body = "const count = 1;\\n";
+store.putBlobContents("o/r", "app-sha", { kind: "text", text: body }, clock());
+const sink = { line() {}, row() {}, title() {}, kind() {} };
+let file;
+let redraw = null;
+const app = createTestApp({
+  columns: 80,
+  rows: 20,
+  view(frame) {
+    redraw = () => frame.redraw();
+    file?.draw(frame, { x: 0, y: 0, columns: 80, rows: 20 }, sink);
+  },
+});
+file = createCodeFile({
+  store,
+  repo: "o/r",
+  clock,
+  redraw: () => redraw?.(),
+  poller: { status: () => ({ backedOffUntil: null, lastError: null, polling: false }), backOff() {}, wake() {} },
+  githubTransport: async () => ({ exitCode: 0, stdout: "{}", stderr: "" }),
+});
+file.open({ path: "a.ts", kind: "file", sha: "app-sha", size: body.length }, "a.ts", "c1");
+redraw();
+await app.settle();
+const rows = app.screen();
+const y = rows.findIndex((row) => row.includes("const count"));
+const fg = y < 0 ? null : app.cell(rows[y].indexOf("const count"), y).fg;
+const askedAtFirstDraw = asked;
+for (let i = 0; i < 3; i += 1) {
+  redraw();
+  await app.settle();
+}
+console.log(JSON.stringify({ fg, askedAtFirstDraw, asked }));
+store.close();
+`;
+
+test("an open file whose language will not load stays plain and asks for no more frames", () => {
+  const run = Bun.spawnSync({
+    cmd: [process.execPath, "-e", UNLOADABLE_LANGUAGE],
+    cwd: `${import.meta.dir}/../..`,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expect(run.stderr.toString()).toBe("");
+  expect(JSON.parse(run.stdout.toString())).toEqual({ fg: PLAIN, askedAtFirstDraw: 1, asked: 1 });
+});
+
 test("an open file carries a block comment's grammar state from above the screen", async () => {
   await highlighted();
   const body = ["const start = 1;", "/*", ...Array.from({ length: 30 }, (_, i) => `comment ${i + 1}`), "*/", ""].join("\n");

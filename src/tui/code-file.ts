@@ -1,5 +1,5 @@
 // The Repository view's open file: one file at the shown commit, read through fileContents and drawn
-// as plain text with line numbers in the right pane.
+// with line numbers and the Diff's syntax colours in the right pane.
 
 import { text, truncate, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
@@ -433,10 +433,8 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
         const from = laid.froms![row]!;
         const step = nextWrapRow(source, from, columns);
         if (rowInLine === 0) text(frame, rect.x, y, String(lineIndex + 1).padStart(numberColumns), gutter, rect);
-        const cut = step;
-        drawInked(frame, codeX, y, cut, inked?.[lineIndex] ?? null, tone, base, muted, rect);
-        const whole = step.text.length > LOG_LINE_CAP ? truncate(step.text, LOG_LINE_CAP) : step.text;
-        log.line(cut.text, cut.text === step.text ? undefined : whole);
+        drawInked(frame, codeX, y, step, inked?.[lineIndex] ?? null, tone, base, muted, rect);
+        log.line(step.text);
         if (lineIndex + 1 < lines.length && laid.starts![lineIndex + 1] === row + 1) {
           lineIndex += 1;
           rowInLine = 0;
