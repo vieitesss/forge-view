@@ -44,6 +44,10 @@ export interface CodeTab {
   shownHead(): DefaultBranchHead | null;
   /** Whether the Files pane is drawn beside the README at this width. */
   filesShown(): boolean;
+  /** Ends a divider drag when the Code tab stops drawing the divider. */
+  endDrag(): void;
+  /** Whether the Code tab wants the terminal's mouse reports: only while the divider shows. */
+  wantsMouse(): boolean;
 }
 
 /** The one-line states, and the README that replaces them once a commit's README is on screen. */
@@ -207,6 +211,8 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     columns = frame.rect.columns;
     const wide = isWide(columns);
     alignRegime(wide);
+    // A drag the Code tab left mid-air, hidden or narrowed below 150 columns, ends with the divider.
+    if (!wide || !column.columnShown()) column.endDrag();
     syncWrap();
     syncFiles();
     let readmeBox = box;
@@ -266,6 +272,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     const wide = isWide(columns);
     alignRegime(wide);
     if (wide) column.settleFocus();
+    if (input.name === "mouse") return wide && column.mouseKey(input, frame);
     const answer = chord.feed(input);
     if (answer === "held") return true;
     if (answer === "gg") {
@@ -401,5 +408,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     checked,
     shownHead,
     filesShown,
+    endDrag: () => column.endDrag(),
+    wantsMouse: () => isWide(columns) && column.columnShown(),
   };
 }

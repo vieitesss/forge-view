@@ -365,7 +365,11 @@ export function repoScreen(deps: RepoDeps): Screen {
   /** Shows a tab. A list tab starts from its top; Code keeps the README's scroll across visits. */
   function showTab(tab: Tab): true {
     state.tab = tab;
-    if (tab !== "code") pane.reset();
+    if (tab !== "code") {
+      pane.reset();
+      // The divider is not drawn on a list tab, so a drag it held ends when the tab changes.
+      code.endDrag();
+    }
     return true;
   }
 
@@ -511,6 +515,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     breadcrumb: () => [deps.repo],
     draw,
     key,
+    wantsMouse: () => state.tab === "code" && code.wantsMouse(),
     stop: () => unwatch(),
     // While `x` waits for its answer the footer is the question and nothing else: this screen says
     // the whole footer, so the app appends none of its keys to it.

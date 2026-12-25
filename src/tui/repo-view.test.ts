@@ -44,6 +44,10 @@ interface Screen {
   missing: string[][];
   /** Every URL `o` opened, in order. */
   opened: string[];
+  /** Every time the app asked the terminal for the mouse, or gave it back: only on a change. */
+  mouse: boolean[];
+  /** Stops the stack, as quitting does. */
+  stop: () => void;
   /** Every Debug comment the sink took, in order: the file's name and the JSON that went into it. */
   written: { fileName: string; text: string }[];
   press: (shortcut: string) => string;
@@ -76,6 +80,7 @@ const show = (
   const refreshed: string[] = [];
   const missing: string[][] = [];
   const opened: string[] = [];
+  const mouse: boolean[] = [];
   const written: { fileName: string; text: string }[] = [];
   let backedOffUntil: number | null = options.backedOffUntil ?? null;
   const poller = options.poller ?? {
@@ -131,6 +136,7 @@ const show = (
   const stack = screenStack(home, {
     quit: () => {},
     clock,
+    mouse: (on) => mouse.push(on),
     ...(options.debug === true
       ? { debug: { sink: (fileName: string, text: string) => written.push({ fileName, text }), settings: () => tuiSettings(store) } }
       : {}),
@@ -161,7 +167,7 @@ const show = (
     app.settle();
     return app.screen();
   };
-  return { app, store, clock, refreshed, missing, opened, written, press, type, screen: () => settle(), text: () => settle().join("\n"), tick };
+  return { app, store, clock, refreshed, missing, opened, mouse, stop: () => stack.stop(), written, press, type, screen: () => settle(), text: () => settle().join("\n"), tick };
 };
 
 /**
@@ -2539,6 +2545,137 @@ test("Code's width keys move the column from either pane at 150 columns, and do 
   screen.app.press("=");
   expect(screen.text()).toBe(narrow);
   expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("44");
+});
+
+/** The SGR column of the blank divider column on Code's top border row at 150 columns. */
+const codeDivider = (screen: Screen): number => {
+  const row = screen.screen()[2] ?? "";
+  for (let at = 2; at < row.length; at += 1) if (row[at] === "┐" || row[at] === "┓") return at + 2;
+  return -1;
+};
+
+test("a drag on Code's divider sets the width, and ends when the divider goes away", async () => {
+  const readme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["src/", "src/app.ts", "README.md"]);
+  const store = openStore(":memory:", fakeClock());
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: tree } },
+  });
+  const start = codeDivider(screen);
+  expect(start).toBe(46);
+
+  // Press on the blank divider column, drag four columns right, and let go: the pane widens live
+  // and the release remembers 48.
+  screen.app.input(`\x1b[<0;${start};10M`);
+  screen.app.input(`\x1b[<32;${start + 4};10M`);
+  screen.screen();
+  expect(screen.app.cell(48, 2).text).toBe("┐");
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBeNull();
+  screen.app.input(`\x1b[<0;${start + 4};10m`);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("48");
+
+  // Hiding Files while a drag is held ends the drag with the divider; showing it back keeps 48 and
+  // the lost press starts no drag.
+  const edge = codeDivider(screen);
+  expect(edge).toBe(50);
+  screen.app.input(`\x1b[<0;${edge};10M`);
+  screen.app.press("F");
+  screen.screen();
+  expect(store.setting(DIFF_TREE_SETTING)).toBe("hidden");
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("48");
+  screen.app.press("F");
+  screen.screen();
+  screen.app.input(`\x1b[<32;${edge + 10};10M`);
+  screen.screen();
+  expect(codeDivider(screen)).toBe(edge);
+  screen.app.input(`\x1b[<0;${edge + 10};10m`);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("48");
+
+  // Switching to a list tab and back ends a held drag too.
+  screen.app.input(`\x1b[<0;${edge};10M`);
+  screen.app.press("2");
+  screen.app.press("1");
+  screen.screen();
+  screen.app.input(`\x1b[<32;${edge + 10};10M`);
+  screen.screen();
+  expect(codeDivider(screen)).toBe(edge);
+  screen.app.input(`\x1b[<0;${edge + 10};10m`);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("48");
+
+  // Narrowing below 150 and widening back ends a held drag as well.
+  screen.app.input(`\x1b[<0;${edge};10M`);
+  screen.app.resize(149, 24);
+  screen.screen();
+  screen.app.resize(150, 24);
+  screen.screen();
+  screen.app.input(`\x1b[<32;${edge + 10};10M`);
+  screen.screen();
+  expect(codeDivider(screen)).toBe(edge);
+  screen.app.input(`\x1b[<0;${edge + 10};10m`);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("48");
+});
+
+test("Code asks for the mouse only while its divider shows, at 150 columns on Code", async () => {
+  const readme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["src/", "src/app.ts", "README.md"]);
+  const store = openStore(":memory:", fakeClock());
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: tree } },
+  });
+  expect(screen.mouse).toEqual([true]);
+
+  // PRs and Issues draw no divider and take no mouse.
+  screen.app.press("2");
+  screen.text();
+  expect(screen.mouse).toEqual([true, false]);
+  screen.app.press("3");
+  screen.text();
+  expect(screen.mouse).toEqual([true, false]);
+  screen.app.press("1");
+  screen.text();
+  expect(screen.mouse).toEqual([true, false, true]);
+
+  // The rail has no divider, and neither has a page below 150 columns.
+  screen.app.press("F");
+  screen.text();
+  expect(screen.mouse).toEqual([true, false, true, false]);
+  screen.app.press("F");
+  screen.text();
+  expect(screen.mouse).toEqual([true, false, true, false, true]);
+  screen.app.resize(149, 24);
+  screen.text();
+  expect(screen.mouse).toEqual([true, false, true, false, true, false]);
+  screen.app.resize(150, 24);
+  screen.text();
+  expect(screen.mouse).toEqual([true, false, true, false, true, false, true]);
+
+  // Quitting gives the mouse back once.
+  screen.stop();
+  expect(screen.mouse).toEqual([true, false, true, false, true, false, true, false]);
+});
+
+test("Code below 150 columns takes no mouse and a drag moves nothing", async () => {
+  const readme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["src/", "src/app.ts", "README.md"]);
+  const store = openStore(":memory:", fakeClock());
+  const screen = await openCode(NO_COMMITS, {
+    columns: 149,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: tree } },
+  });
+  expect(screen.mouse).toEqual([]);
+  screen.app.input("\x1b[<0;46;10M");
+  screen.app.input("\x1b[<32;50;10M");
+  screen.app.input("\x1b[<0;50;10m");
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBeNull();
+  expect(screen.text()).not.toContain("F Files");
 });
 
 test("Code remembers hidden Files and the column width in a reopened store", async () => {
