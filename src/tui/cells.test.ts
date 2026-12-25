@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Line } from "tui";
 
-import { cellsWidth, cutCells, cutLeft, cutText, tailOf, wrapCells } from "./cells.ts";
+import { cellsWidth, cutCells, cutLeft, cutText, nextWrapRow, tailOf, wrapCells } from "./cells.ts";
 
 describe("cutCells", () => {
   test("takes the cells it is asked for from where it is told, one cell a character", () => {
@@ -112,6 +112,26 @@ describe("wrapCells", () => {
       { text: "\t", at: 1 },
       { text: "b", at: 2 },
     ]);
+  });
+
+  test("gives the same rows one at a time as laying out the whole line", () => {
+    const lines = ["", "one two", "ab  cd", "abcdef", "a  b", "\tab", "a\tb", "a\t日b", "日本語 test"];
+    for (const line of lines) {
+      for (let columns = 1; columns <= 8; columns++) {
+        const whole = wrapCells(line, columns);
+        const steps = [];
+        let from = 0;
+        for (;;) {
+          const step = nextWrapRow(line, from, columns);
+          steps.push({ text: step.text, at: step.at });
+          if (step.done) break;
+          from = step.next;
+        }
+        expect(steps, `${JSON.stringify(line)} at ${columns}`).toEqual(
+          line === "" ? [{ text: "", at: 0 }] : whole,
+        );
+      }
+    }
   });
 
   test("wraps and cuts a tab beside a wide character at every width from 1 to 8", () => {

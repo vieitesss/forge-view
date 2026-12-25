@@ -30,12 +30,12 @@ export interface Unit {
   tab: boolean;
 }
 
-const isTab = (text: string, at: number): boolean => text[at] === "\t";
-
 /** The unit at `at` in `text`, a tab taking four cells unless `tabs` is off, as non-Diff cuts read it. */
 export function unitAt(text: string, at: number, tabs = true): Unit {
-  if (tabs && isTab(text, at)) return { at, end: at + 1, width: TAB_WIDTH, space: false, tab: true };
-  if (text[at] === " ") return { at, end: at + 1, width: 1, space: true, tab: false };
+  const code = text.charCodeAt(at);
+  if (tabs && code === 0x09) return { at, end: at + 1, width: TAB_WIDTH, space: false, tab: true };
+  if (code === 0x20) return { at, end: at + 1, width: 1, space: true, tab: false };
+  if (code > 0x20 && code < 0x7f) return { at, end: at + 1, width: 1, space: false, tab: false };
   const packed = clusterAt(text, at);
   return { at, end: clusterEnd(packed), width: clusterWidth(packed), space: false, tab: false };
 }
@@ -57,69 +57,68 @@ export function cellsWidth(text: string): number {
  * character it starts at, so the Diff can draw its tokens in their own colours. A space the break
  * drops is left off both rows, and trailing spaces are trimmed, as `wrap` does.
  */
+/** One wrapped row of a line, where it starts and where the next one starts: `done` says it is the
+ * line's last row, which may be empty after a dropped space. */
+export interface WrapStep {
+  text: string;
+  at: number;
+  next: number;
+  done: boolean;
+}
+
+/** The wrapped row of `line` starting at `from`, as `wrapCells` wraps it, without laying out the rest
+ * of the line: enough for a pane to draw the rows it shows of a huge line. */
+export function nextWrapRow(line: string, from: number, columns: number): WrapStep {
+  const room = Math.max(1, columns);
+  const lineStart = from;
+  let at = from;
+  let breakAt = -1;
+  let used = 0;
+  const row = (to: number, next: number, trim: boolean, done: boolean): WrapStep => {
+    const text = line.slice(lineStart, to);
+    return { text: trim ? text.replace(/ +$/u, "") : text, at: lineStart, next, done };
+  };
+  while (at < line.length) {
+    const code = line.charCodeAt(at);
+    // Printable ASCII is one cell, so the common line avoids a grapheme cluster per character.
+    const space = code === 0x20;
+    const tab = code === 0x09;
+    let end = at + 1;
+    let width = 1;
+    if (tab) width = TAB_WIDTH;
+    else if (!space && (code <= 0x20 || code >= 0x7f)) {
+      const unit = unitAt(line, at);
+      end = unit.end;
+      width = unit.width;
+    }
+    if (space) {
+      if (used + width > room) return row(at, at + 1, false, false);
+      used += width;
+      breakAt = at + 1;
+      at = end;
+      continue;
+    }
+    if (used + width > room && breakAt >= 0) return row(breakAt, breakAt, true, false);
+    if (used + width > room && used > 0) return row(at, at, false, false);
+    used += width;
+    if (tab) breakAt = end;
+    at = end;
+  }
+  return row(line.length, line.length, true, true);
+}
+
 export function wrapCells(text: string, columns: number): Stretch[] {
   if (text === "") return [];
-  const room = Math.max(1, columns);
   const out: Stretch[] = [];
   let base = 0;
   for (const paragraph of text.split("\n")) {
-    const units: Unit[] = [];
-    for (let at = 0; at < paragraph.length; ) {
-      const unit = unitAt(paragraph, at);
-      units.push(unit);
-      at = unit.end;
+    let from = 0;
+    for (;;) {
+      const step = nextWrapRow(paragraph, from, columns);
+      out.push({ text: step.text, at: base + step.at });
+      if (step.done) break;
+      from = step.next;
     }
-    let lineStart = 0;
-    let breakAt = -1;
-    let breakUsed = 0;
-    let used = 0;
-    const push = (from: number, to: number, trim: boolean): void => {
-      const at = from < units.length ? units[from]!.at : paragraph.length;
-      if (from >= to) {
-        out.push({ text: "", at: base + at });
-        return;
-      }
-      const end = units[to - 1]!.end;
-      const text = paragraph.slice(at, end);
-      out.push({ text: trim ? text.replace(/ +$/u, "") : text, at: base + at });
-    };
-    for (let i = 0; i < units.length; i++) {
-      const unit = units[i]!;
-      if (unit.space) {
-        if (used + unit.width > room) {
-          push(lineStart, i, false);
-          lineStart = i + 1;
-          used = 0;
-          breakAt = -1;
-          breakUsed = 0;
-          continue;
-        }
-        used += unit.width;
-        breakAt = i + 1;
-        breakUsed = used;
-        continue;
-      }
-      if (used + unit.width > room && breakAt >= 0) {
-        push(lineStart, breakAt, true);
-        lineStart = breakAt;
-        used -= breakUsed;
-        breakAt = -1;
-        breakUsed = 0;
-      }
-      if (used + unit.width > room && used > 0) {
-        push(lineStart, i, false);
-        lineStart = i;
-        used = 0;
-        breakAt = -1;
-        breakUsed = 0;
-      }
-      used += unit.width;
-      if (unit.tab) {
-        breakAt = i + 1;
-        breakUsed = used;
-      }
-    }
-    push(lineStart, units.length, true);
     base += paragraph.length + 1;
   }
   return out;
