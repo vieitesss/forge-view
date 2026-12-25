@@ -2070,6 +2070,86 @@ test("a rate-limited tree read backs off the poller and caches nothing", async (
   expect(screen.store.getCommitTree("acme/busy", CODE_SHA)).toBeNull();
 });
 
+test("a moved head keeps the old tree until the new head's tree lands", async () => {
+  const oldReadme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const newReadme = readmeOf("# New\n\nNew body.", "README.md", NEXT_SHA);
+  let currentSha = CODE_SHA;
+  let held: ReturnType<typeof deferred<GhResponse>> | null = null;
+  const server = {
+    requests: [] as GhRequest[],
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: oldReadme } as Record<string, Readme | null>,
+    onRequest: (request: GhRequest): GhResponse | Promise<GhResponse> | undefined => {
+      if (request.path === COMMITS_PATH) return jsonAnswer([{ sha: currentSha }], 200, { etag: 'W/"head"' });
+      if (held !== null && request.path.includes(`/git/trees/${NEXT_SHA}`)) return held.promise;
+      return undefined;
+    },
+  };
+  const screen = await liveCode(branchTransport(server), {
+    columns: 150,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: oldReadme, trees: { [CODE_SHA]: treeOf(["old.ts"]) } },
+  });
+  expect(screen.text()).toContain("old.ts");
+
+  server.head = { name: "main", sha: NEXT_SHA };
+  server.readmes[NEXT_SHA] = newReadme;
+  currentSha = NEXT_SHA;
+  held = deferred<GhResponse>();
+  const pending = await screen.pollText();
+  expect(server.requests.some((request) => request.path.includes(`/git/trees/${NEXT_SHA}`))).toBe(true);
+  expect(pending).toContain("New body.");
+  expect(pending).toContain("old.ts");
+  expect(pending).not.toContain("new.ts");
+  expect(pending).not.toContain("could not load the files:");
+
+  held.resolve(jsonAnswer(rawTree(["new.ts"])));
+  held = null;
+  const after = (await screen.flush()).join("\n");
+  expect(after).toContain("new.ts");
+  expect(after).not.toContain("old.ts");
+  expect(screen.store.getCommitTree("acme/busy", NEXT_SHA)).not.toBeNull();
+});
+
+test("a tree of 50,000 entries is built once and a redraw builds no new tree", async () => {
+  const clock = fakeClock();
+  const real = openStore(":memory:", clock);
+  let reads = 0;
+  const entries: TreeEntry[] = Array.from({ length: 50_000 }, (_, i) => {
+    const path = `f${String(i).padStart(5, "0")}.ts`;
+    return {
+      get path() {
+        reads += 1;
+        return path;
+      },
+      kind: "file",
+      sha: null,
+      size: null,
+    };
+  });
+  const tree: CommitTree = { entries, truncated: false };
+  const store: Store = {
+    ...real,
+    getCommitTree: (repo, sha) =>
+      repo === "acme/busy" && sha === CODE_SHA ? { value: tree, fetchedAt: new Date(clock()) } : real.getCommitTree(repo, sha),
+  };
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme },
+  });
+  expect(reads).toBe(50_000);
+  expect(screen.text()).toContain("f00000.ts");
+
+  screen.app.press("j");
+  screen.text();
+  expect(reads).toBe(50_000);
+  expect(screen.text()).toContain("f00000.ts");
+});
+
 test("Code's pane fills the body under the tabs at every width", async () => {
   for (const [columns, rows] of [
     [60, 16],
