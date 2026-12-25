@@ -2,9 +2,10 @@
 // that carry a path, the rows their folds leave, what a key does to the cursor and folds, and the
 // rows drawn as they are. The caller supplies the leaf's own payload and what stands beside a name.
 
-import { truncate, widthOf } from "tui";
+import { truncate, widthOf, type Key } from "tui";
 
 import { cutText, tailOf } from "./cells.ts";
+import { movedTo } from "./page.ts";
 
 /** Where a name's extension starts: the first dot of its last segment, so `.test.ts` is one
  * extension and a dot in a folder above the name is not this name's business. `-1` when it has
@@ -73,7 +74,7 @@ interface Folder<T> {
   children: TreeNode<T>[];
 }
 
-interface FileNode<T> {
+export interface FileNode<T> {
   kind: "file";
   /** The file's name alone: the folders above it are rows of their own. */
   name: string;
@@ -166,6 +167,88 @@ export function treeRows<T>(tree: readonly TreeNode<T>[], closed: ReadonlySet<st
 export function markOf<T>(rows: readonly TreeRow<T>[], path: string): number | null {
   const own = rows.findIndex((row) => row.node.kind === "file" && row.node.path === path);
   return own >= 0 ? own : holdingRow(rows, path);
+}
+
+/** Where the keys are in the tree, and how far a page of it moves. */
+export interface TreeScroll {
+  cursor: number;
+  top: number;
+  page: number;
+}
+
+/** What the tree's file keys ask the caller to do: `space` folds or unfolds the file's own patch,
+ * and `enter` or `l` opens it. A caller with no file of its own passes neither. */
+export interface TreeFileKeys<T> {
+  fold?: (node: FileNode<T>) => void;
+  open?: (node: FileNode<T>) => void;
+}
+
+const clamp = (value: number, last: number): number => Math.max(0, Math.min(Math.max(0, last), value));
+
+const flip = (set: Set<string>, name: string): boolean => {
+  const folded = !set.delete(name);
+  if (folded) set.add(name);
+  return folded;
+};
+
+/**
+ * What the tree's keys do to its cursor and folded folders: the motion keys, `space` toggling a
+ * folder's fold, `l` unfolding it, and `h` closing an open folder or climbing to the one that holds
+ * the row, folding as it goes. A file's `space` toggles its own fold and `enter`/`l` opens it,
+ * through the caller's callbacks. True when the key was the tree's.
+ */
+export function treeKey<T>(
+  rows: readonly TreeRow<T>[],
+  scroll: TreeScroll,
+  closed: Set<string>,
+  key: Key,
+  file: TreeFileKeys<T> = {},
+): boolean {
+  const last = rows.length - 1;
+  const moved = movedTo(scroll.cursor, scroll.page, key, last);
+  if (moved !== null) {
+    // `movedTo` clamps what it moves; only `"last"` is left to clamp, and to the floor an empty list
+    // needs, since its last row is -1.
+    scroll.cursor = moved === "last" ? Math.max(0, last) : moved;
+    return true;
+  }
+
+  const plain = !key.ctrl && !key.alt;
+  const row = rows[clamp(scroll.cursor, last)];
+  if (!row) return false;
+  const node = row.node;
+
+  // `space` is the one fold toggle: the folder's open state, or the file's patch, which the keys do
+  // not leave the tree for.
+  if (plain && key.text === " ") {
+    if (node.kind === "folder") flip(closed, node.path);
+    else file.fold?.(node);
+    return true;
+  }
+  // `enter` and `l` never fold a folder back: `l` unfolds it, and `enter` is nothing there. On a
+  // file both open it, through the caller.
+  if (key.name === "enter" || (plain && key.text === "l")) {
+    if (node.kind === "folder") {
+      if (plain && key.text === "l") closed.delete(node.path);
+      return true;
+    }
+    file.open?.(node);
+    return true;
+  }
+  // `h` climbs: an open folder closes, and a closed folder or a file goes to the folder that holds
+  // it, so a repeated `h` walks up the tree folding as it goes and stops at the top. A merged chain
+  // like `skills/firestartr/firestartr/` is one row, and its own path never holds itself, so a closed
+  // folder lands on the row it sits under rather than on a segment of its path.
+  if (plain && key.text === "h") {
+    if (node.kind === "folder" && !closed.has(node.path)) {
+      closed.add(node.path);
+      return true;
+    }
+    const above = holdingRow(rows, node.path);
+    if (above !== null) scroll.cursor = above;
+    return true;
+  }
+  return false;
 }
 
 /** The drawn folder row that holds `path`: the deepest one whose own path is a prefix of it on a

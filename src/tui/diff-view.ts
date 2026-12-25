@@ -22,7 +22,7 @@ import { cutCells, cellsWidth, TAB_MARK, TAB_WIDTH, unitAt, wrapCells, type Cut,
 import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, splitPanes, type Notice, type TabbedTitle, type TabTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
-import { buildTree, holdingRow, markOf, shortenChain, treeRows as rowsOf, truncateMiddle, type TreeNode, type TreeRow } from "./file-tree.ts";
+import { buildTree, markOf, shortenChain, treeKey as keyTree, treeRows as rowsOf, truncateMiddle, type TreeNode, type TreeRow } from "./file-tree.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
 import type { DiffScope } from "./diff-scope.ts";
 import type { PaneRow, PaneSink } from "./encode.ts";
@@ -1496,7 +1496,7 @@ function diffOwnKey(view: DiffView, key: Key, plain: boolean): boolean | PaneInt
     return true;
   }
 
-  return view.focus === "tree" ? treeKey(view, key, plain) : patchKey(view, key, plain);
+  return view.focus === "tree" ? treeKey(view, key) : patchKey(view, key, plain);
 }
 
 /** The two keys that complete a held `z` and type a character, and where each puts the cursor's row;
@@ -2030,52 +2030,18 @@ function openComposer(view: DiffView, title: ComposeTitle, save: ComposeSave, bo
   return true;
 }
 
-function treeKey(view: DiffView, key: Key, plain: boolean): boolean {
-  const rows = treeRows(view);
-  const last = rows.length - 1;
-  if (moveKey(view.tree, key, last)) return true;
-
-  const at = clamp(view.tree.cursor, last);
-  const row = rows[at];
-  if (!row) return false;
-  const node = row.node;
-
-  // `space` is the one fold toggle: the folder's open state, or the file's patch in the diff, which
-  // the keys do not leave the tree for.
-  if (plain && key.text === " ") {
-    if (node.kind === "folder") flip(view.closed, node.path);
-    else flip(view.folded, node.entry.file.path);
-    return true;
-  }
-  // `enter` and `l` never fold a folder back: `l` unfolds it, and `enter` is nothing there. On a
-  // file both go to its patch, where the keys then are and the cursor sits on its header.
-  if (key.name === "enter" || (plain && key.text === "l")) {
-    if (node.kind === "folder") {
-      if (plain && key.text === "l") view.closed.delete(node.path);
-      return true;
-    }
-    const entry = node.entry;
-    view.folded.delete(entry.file.path);
-    view.focus = "diff";
-    const header = diffLines(view).findIndex((line) => line.kind === "file" && line.entry === entry);
-    view.diff.cursor = Math.max(0, header);
-    view.diff.top = view.diff.cursor;
-    return true;
-  }
-  // `h` climbs: an open folder closes, and a closed folder or a file goes to the folder that holds
-  // it, so a repeated `h` walks up the tree folding as it goes and stops at the top. A merged chain
-  // like `skills/firestartr/firestartr/` is one row, and its own path never holds itself, so a closed
-  // folder lands on the row it sits under rather than on a segment of its path.
-  if (plain && key.text === "h") {
-    if (node.kind === "folder" && !view.closed.has(node.path)) {
-      view.closed.add(node.path);
-      return true;
-    }
-    const above = holdingRow(rows, node.path);
-    if (above !== null) view.tree.cursor = above;
-    return true;
-  }
-  return false;
+function treeKey(view: DiffView, key: Key): boolean {
+  return keyTree(treeRows(view), view.tree, view.closed, key, {
+    fold: (node) => flip(view.folded, node.path),
+    open: (node) => {
+      const entry = node.entry;
+      view.folded.delete(node.path);
+      view.focus = "diff";
+      const header = diffLines(view).findIndex((line) => line.kind === "file" && line.entry === entry);
+      view.diff.cursor = Math.max(0, header);
+      view.diff.top = view.diff.cursor;
+    },
+  });
 }
 
 function patchKey(view: DiffView, key: Key, plain: boolean): boolean {

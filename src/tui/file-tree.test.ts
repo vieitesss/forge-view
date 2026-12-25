@@ -1,6 +1,18 @@
 import { expect, test } from "bun:test";
+import type { Key, KeyName } from "tui";
 
-import { buildTree, treeRows, type TreeLeaf, type TreeNode } from "./file-tree.ts";
+import { buildTree, treeKey, treeRows, type TreeLeaf, type TreeNode } from "./file-tree.ts";
+
+const key = (text: string, name: KeyName = "char"): Key => ({
+  name,
+  text,
+  base: text,
+  event: "press",
+  ctrl: false,
+  alt: false,
+  shift: false,
+  alone: true,
+});
 
 const rowPaths = (tree: readonly TreeNode<string>[], closed = new Set<string>()): string[] =>
   treeRows(tree, closed).map(({ node, depth }) => `${"  ".repeat(depth)}${node.path}`);
@@ -69,6 +81,54 @@ test("a set of folded folders leaves each folded row standing and its descendant
     "  .github/workflows/test.yml",
     "src",
   ]);
+});
+
+test("the tree's keys move, fold and unfold folders, climb through h, and hand a file's keys to the caller", () => {
+  const tree = buildTree([
+    { path: "src/github/app/auth.ts", entry: "auth" },
+    { path: "src/index.ts", entry: "index" },
+    { path: "README.md", entry: "readme" },
+  ]);
+  const closed = new Set<string>();
+  const scroll = { cursor: 0, top: 0, page: 4 };
+  const opened: string[] = [];
+  const folded: string[] = [];
+  const press = (text: string, name: KeyName = "char"): boolean =>
+    treeKey(treeRows(tree, closed), scroll, closed, key(text, name), {
+      fold: (node) => folded.push(node.path),
+      open: (node) => opened.push(node.path),
+    });
+
+  expect(press("", "enter")).toBe(true);
+  expect(closed.size).toBe(0);
+  expect(press(" ")).toBe(true);
+  expect([...closed]).toEqual(["src"]);
+  expect(press("h")).toBe(true);
+  expect(scroll.cursor).toBe(0);
+  expect(press("l")).toBe(true);
+  expect(closed.size).toBe(0);
+  expect(press("j")).toBe(true);
+  expect(scroll.cursor).toBe(1);
+  expect(press(" ")).toBe(true);
+  expect([...closed]).toEqual(["src/github/app"]);
+  expect(press("h")).toBe(true);
+  expect(scroll.cursor).toBe(0);
+  expect(press("j")).toBe(true);
+  expect(press("l")).toBe(true);
+  expect(closed.size).toBe(0);
+  expect(press("j")).toBe(true);
+  expect(scroll.cursor).toBe(2);
+  expect(press("", "enter")).toBe(true);
+  expect(press(" ")).toBe(true);
+  expect(opened).toEqual(["src/github/app/auth.ts"]);
+  expect(folded).toEqual(["src/github/app/auth.ts"]);
+  expect(press("G")).toBe(true);
+  expect(scroll.cursor).toBe(4);
+  expect(press("k")).toBe(true);
+  expect(scroll.cursor).toBe(3);
+  expect(press("", "enter")).toBe(true);
+  expect(opened).toEqual(["src/github/app/auth.ts", "src/index.ts"]);
+  expect(press("x")).toBe(false);
 });
 
 class CountedLeaf implements TreeLeaf<number> {
