@@ -1358,6 +1358,28 @@ test("Code scrolls the README with j/k, d/u, gg/G, marks the border, and keeps i
   expect(screen.text()).toBe(bottom);
 });
 
+test("a half-typed g does not survive a tab switch or a key the screen answers", async () => {
+  const paragraphs = Array.from({ length: 80 }, (_, index) => `Paragraph ${index + 1}.`).join("\n\n");
+  const cachedReadme = readmeOf(paragraphs, "README.md");
+  const transport = branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: cachedReadme } });
+  const setup = async (): Promise<{ screen: Screen; before: string }> => {
+    const screen = await openCode(transport, { columns: 120, rows: 18, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+    screen.app.press("j");
+    screen.app.press("j");
+    return { screen, before: screen.text() };
+  };
+
+  // Every key after the tab switch starts from a fresh screen, so a failure names the key: `p` and
+  // `i` must not reach PRs or Issues, and the lone `g` must not scroll the README back to its top.
+  for (const middle of [[], ["x", "n"]] as const) {
+    for (const key of ["p", "i", "g"]) {
+      const { screen, before } = await setup();
+      for (const pressed of ["g", "2", "1", ...middle, key]) screen.app.press(pressed);
+      expect(screen.text()).toBe(before);
+    }
+  }
+});
+
 test("w toggles the shared wrap setting, and arrows step long code lines only while wrap is off", async () => {
   const longCode = `${"x".repeat(100)}TAILMARK`;
   const cachedReadme = readmeOf(`# Wide\n\n\`\`\`ts\nconst line = "${longCode}";\n\`\`\`\n`, "README.md");

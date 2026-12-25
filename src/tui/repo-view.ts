@@ -394,10 +394,6 @@ export function repoScreen(deps: RepoDeps): Screen {
       if (labels.isOpen() && list.item) return labels.key(input, frame, list.item);
     }
 
-    if (plain && input.text === "1") return showTab("code");
-    if (plain && input.text === "2") return showTab("prs");
-    if (plain && input.text === "3") return showTab("issues");
-
     if (tab === "code") {
       const step = code.key(input, frame, showTab);
       if (step !== false) return step;
@@ -423,6 +419,11 @@ export function repoScreen(deps: RepoDeps): Screen {
       }
     }
 
+    // The keys this screen answers on every tab come after each tab's own keys: its chord sees
+    // them, so a tab switch and every screen key forget a half-typed `g`.
+    if (plain && input.text === "1") return showTab("code");
+    if (plain && input.text === "2") return showTab("prs");
+    if (plain && input.text === "3") return showTab("issues");
     if (plain && input.text === "R" && alone) {
       void reload();
       return true;
