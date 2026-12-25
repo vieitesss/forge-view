@@ -355,6 +355,7 @@ const liveCode = async (
     cached?: { head: DefaultBranchHead | null; readme?: Readme | null; trees?: Record<string, CommitTree> };
     itemAsRepo?: boolean;
     backedOffFor?: number;
+    debug?: boolean;
     columns?: number;
     rows?: number;
   } = {},
@@ -384,7 +385,7 @@ const liveCode = async (
     fetchDefaultBranchProbe: (repo, etag) => probeDefaultBranchHead(repo, etag, transport, clock),
   });
   livePollers.push(poller);
-  const screen = show({ columns: options.columns, rows: options.rows, githubTransport: transport, store, clock, poller, itemAsRepo: options.itemAsRepo });
+  const screen = show({ columns: options.columns, rows: options.rows, debug: options.debug, githubTransport: transport, store, clock, poller, itemAsRepo: options.itemAsRepo });
   poller.start();
   if (options.backedOffFor !== undefined) {
     poller.backOff(new RateLimited(new Date(clock() + options.backedOffFor), "GitHub rate limit: wait"));
@@ -3174,6 +3175,7 @@ test("a moved head keeps an open file's old text until the changed blob arrives,
   const screen = await liveCode(branchTransport(server), {
     columns: 120,
     rows: 24,
+    debug: true,
     cached: { head: BRANCH_HEAD, readme: oldReadme, trees: { [CODE_SHA]: fileTree([oldEntry]) } },
   });
   screen.store.putBlobContents("acme/busy", "old-sha", { kind: "text", text: oldBody });
@@ -3191,18 +3193,35 @@ test("a moved head keeps an open file's old text until the changed blob arrives,
   current.sha = NEXT_SHA;
   const pending = await screen.pollText();
   await screen.flush();
+  const oldUrl = `https://github.com/acme/busy/blob/${CODE_SHA}/app.ts`;
+  const newUrl = `https://github.com/acme/busy/blob/${NEXT_SHA}/app.ts`;
   expect(blobRequests(server.requests)).toHaveLength(1);
   expect(pending).toContain("old 005");
   expect(pending).not.toContain("new 005");
   expect(pending).not.toContain("loading…");
-  expect(pending).toContain("main @ b2c3d4e");
+  // The corner, links and Debug metadata still name the commit the drawn text came from.
+  expect(pending).toContain("main @ a1b2c3d");
+  expect(pending).not.toContain("main @ b2c3d4e");
   expect(topBorder()).toMatch(/↑ 4 more lines/);
+  screen.app.press("o");
+  screen.app.press("y");
+  expect(screen.opened).toEqual([oldUrl]);
+  expect(screen.app.copied()).toEqual([oldUrl]);
+  const comment = await debugComment(screen, "old file text is still drawn");
+  expect(comment["stack"]).toEqual([{ s: "home" }, { s: "repo", r: "acme/busy", path: "app.ts", commit: CODE_SHA }]);
 
   gate.resolve(blobAnswer(newBody));
   const after = (await screen.flush()).join("\n");
   expect(after).toContain("new 005");
   expect(after).not.toContain("old 005");
+  expect(after).toContain("main @ b2c3d4e");
+  expect(after).not.toContain("main @ a1b2c3d");
   expect(topBorder()).toMatch(/↑ 4 more lines/);
+  screen.app.press("o");
+  screen.app.press("y");
+  expect(screen.opened).toEqual([oldUrl, newUrl]);
+  expect(screen.app.copied()).toEqual([oldUrl, newUrl]);
+  expect(blobRequests(server.requests)).toHaveLength(1);
 });
 
 test("a moved head's failed or rate-limited changed blob says so as an open file's read does", async () => {
@@ -3245,11 +3264,79 @@ test("a moved head's failed or rate-limited changed blob says so as an open file
   expect(failed.pending).toContain("could not load the file:");
   expect(failed.pending).toContain("blob boom");
   expect(failed.pending).not.toContain("old text line");
+  expect(failed.pending).toContain("main @ b2c3d4e");
 
   const limited = await run(() => jsonAnswer({ message: "API rate limit exceeded" }, 429, { "retry-after": "60" }));
   expect(limited.screen.poller.status().backedOffUntil).toEqual(new Date(limited.screen.clock() + 60_000));
   expect(limited.pending).toContain("loading…");
   expect(limited.pending).not.toContain("old text line");
+  expect(limited.pending).toContain("main @ b2c3d4e");
+});
+
+test("a third head landing while a changed blob loads wins over the second", async () => {
+  const THIRD_SHA = "c3d4e5f60718293a4b5c6d7e8f90123456789ab0";
+  const current = { sha: CODE_SHA };
+  const oldReadme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const oldEntry = { path: "app.ts", kind: "file" as const, sha: "old-sha", size: 15 };
+  const secondEntry = { path: "app.ts", kind: "file" as const, sha: "second-sha", size: 18 };
+  const thirdEntry = { path: "app.ts", kind: "file" as const, sha: "third-sha", size: 17 };
+  const gateSecond = deferred<GhResponse>();
+  const gateThird = deferred<GhResponse>();
+  const server = {
+    requests: [] as GhRequest[],
+    head: BRANCH_HEAD as DefaultBranchHead | null,
+    onRequest: (request: GhRequest): GhResponse | Promise<GhResponse> | undefined => {
+      if (request.path === COMMITS_PATH) return jsonAnswer([{ sha: current.sha }], 200, { etag: 'W/"head"' });
+      if (request.path === "repos/acme/busy/git/blobs/second-sha") return gateSecond.promise;
+      if (request.path === "repos/acme/busy/git/blobs/third-sha") return gateThird.promise;
+      return undefined;
+    },
+  };
+  const screen = await liveCode(branchTransport(server), {
+    columns: 120,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: oldReadme, trees: { [CODE_SHA]: fileTree([oldEntry]) } },
+  });
+  screen.store.putBlobContents("acme/busy", "old-sha", { kind: "text", text: "old text\n" });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("old text");
+
+  screen.store.putReadme("acme/busy", NEXT_SHA, readmeOf("# Next\n\nNew body.", "README.md", NEXT_SHA));
+  screen.store.putCommitTree("acme/busy", NEXT_SHA, fileTree([secondEntry]));
+  server.head = { name: "main", sha: NEXT_SHA };
+  current.sha = NEXT_SHA;
+  await screen.pollText();
+  let shown = (await screen.flush()).join("\n");
+  expect(shown).toContain("old text");
+  expect(shown).toContain("main @ a1b2c3d");
+
+  screen.store.putReadme("acme/busy", THIRD_SHA, readmeOf("# Third\n\nThird body.", "README.md", THIRD_SHA));
+  screen.store.putCommitTree("acme/busy", THIRD_SHA, fileTree([thirdEntry]));
+  server.head = { name: "main", sha: THIRD_SHA };
+  current.sha = THIRD_SHA;
+  await screen.pollText();
+  shown = (await screen.flush()).join("\n");
+  expect(shown).toContain("old text");
+  expect(shown).toContain("main @ a1b2c3d");
+  expect(blobRequests(server.requests)).toEqual([
+    "repos/acme/busy/git/blobs/second-sha",
+    "repos/acme/busy/git/blobs/third-sha",
+  ]);
+
+  gateSecond.resolve(blobAnswer("second text\n"));
+  shown = (await screen.flush()).join("\n");
+  expect(shown).toContain("old text");
+  expect(shown).not.toContain("second text");
+  expect(shown).toContain("main @ a1b2c3d");
+
+  gateThird.resolve(blobAnswer("third text\n"));
+  shown = (await screen.flush()).join("\n");
+  expect(shown).toContain("third text");
+  expect(shown).not.toContain("old text");
+  expect(shown).not.toContain("second text");
+  expect(shown).toContain("main @ c3d4e5f");
 });
 
 test("a moved head says an open file is not in this commit when its path is gone", async () => {

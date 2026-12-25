@@ -98,7 +98,10 @@ type FileState =
 
 interface OpenFile {
   path: string;
+  /** The commit the drawn state belongs to. */
   commit: string;
+  /** The commit the file is being followed at; differs from `commit` while old text stays drawn. */
+  target: string;
   entry: TreeEntry;
   state: FileState;
 }
@@ -220,7 +223,9 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
   };
 
   const setState = (state: FileState): void => {
-    if (open !== null) open.state = state;
+    if (open === null) return;
+    open.state = state;
+    open.commit = open.target;
   };
 
   const apply = (contents: FileContents | null): void => {
@@ -319,17 +324,20 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
 
   function follow(entry: TreeEntry, commit: string): void {
     if (open === null) return;
+    const oldTarget = open.target;
     const sameBlob =
       entry.kind === open.entry.kind && entry.sha === open.entry.sha && (entry.sha !== null || entry.kind === "submodule");
     if (sameBlob) {
       open.entry = entry;
-      open.commit = commit;
+      open.target = commit;
+      // The drawn state can move to the new commit only when it already belongs to the followed blob.
+      if (open.commit === oldTarget) open.commit = commit;
       return;
     }
     generation += 1;
     reading = false;
     open.entry = entry;
-    open.commit = commit;
+    open.target = commit;
     loadEntry(entry, true);
   }
 
@@ -340,6 +348,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     open = {
       path,
       commit,
+      target: commit,
       entry: { path, kind: "file", sha: null, size: null },
       state: { kind: "notice", message: NOT_IN_THIS_COMMIT },
     };
@@ -348,13 +357,13 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
   }
 
   function openFile(entry: TreeEntry, path: string, commit: string): void {
-    if (open !== null && open.path === path && open.commit === commit) {
+    if (open !== null && open.path === path && open.target === commit) {
       reread();
       return;
     }
     generation += 1;
     reading = false;
-    open = { path, commit, entry, state: { kind: "loading", waiting: true } };
+    open = { path, commit, target: commit, entry, state: { kind: "loading", waiting: true } };
     scroll.top = 0;
     scroll.left = 0;
     scroll.leftmost = 0;
