@@ -97,6 +97,8 @@ export const show = (
     updateBranch?: (repo: string, number: number) => Promise<BranchUpdateResult>;
     /** GitHub's transport for a commit's changed files: the page hands it to `commitFiles`. */
     githubTransport?: GhTransport;
+    /** Runs the app in Debug mode, where `ctrl-o` opens its pointer over the page. */
+    debug?: boolean;
   } = {},
 ): Page => {
   const repo = options.repo ?? "acme/busy";
@@ -180,6 +182,9 @@ export const show = (
         },
         under,
       ),
+    ...(options.debug === true
+      ? { debug: { sink: (): void => {}, settings: () => ({}) } }
+      : {}),
   });
   const app = createTestApp({ columns: options.columns ?? 120, rows: options.rows ?? 30, view: stack.view, keys: stack.key });
   redraw = () => app.frame.redraw();

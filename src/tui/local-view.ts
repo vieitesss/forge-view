@@ -649,6 +649,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     breadcrumb: () => [repo, branchName],
     draw,
     key,
+    endDrag: () => column.endDrag(),
     hints: () =>
       column.focus === "history" ? LOCAL_HISTORY_HINTS : DIFF_HINTS,
     encode: () => {

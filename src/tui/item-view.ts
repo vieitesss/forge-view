@@ -1040,6 +1040,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     breadcrumb: () => [`${repo}#${number}`],
     draw,
     key,
+    endDrag: () => column.endDrag(),
     hints: () => keysLine(),
     // What a Debug comment writes of this page: the repository and the Item it is, the right pane
     // on screen when it is not the Overview it opens on, the left column's focus, and the panes the

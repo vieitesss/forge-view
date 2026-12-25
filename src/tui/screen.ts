@@ -142,6 +142,9 @@ export interface Screen {
    * and the app answers those only when this returns `false`.
    */
   key(key: Key, frame: Frame): boolean | Intent | Promise<boolean | Intent>;
+  /** Ends a divider drag this screen holds, when the app answers a non-mouse key ahead of it: Debug's
+   * `ctrl-o` or the `?` box then ends the drag as the screen's own keys do. */
+  endDrag?(): void;
   /** What the footer says this screen's own keys do. The app adds the keys every screen answers. */
   hints(): string;
   /**

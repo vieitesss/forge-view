@@ -283,6 +283,9 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
     // frame is owed for the warning alone, so a key nothing else answers still says it did this.
     const dismissing = warning !== null;
     warning = null;
+    // A key the app answers ahead of the screen — Debug's `ctrl-o`, or the `?` box — still ends a
+    // divider drag the screen on top holds, as the screen's own keys do.
+    if (input.name !== "mouse") top().endDrag?.();
     // `ctrl-o` is the app's in Debug mode, before the screen on top or any box of its own sees it:
     // it works over everything, a field being typed in included, and the comment's own composer takes
     // it as the way out.
