@@ -43,7 +43,7 @@ const homeOn = (store: Store, options: { columns?: number; rows?: number } = {})
   });
   const home = homeScreen({
     store,
-    poller: { status: () => ({ repos: [], backedOffUntil: null }), refreshRepo: async () => {}, refreshMissing: () => {}, backOff: () => {} },
+    poller: { status: () => ({ repos: [], backedOffUntil: null }), refreshRepo: async () => {}, refreshMissing: () => {}, backOff: () => {}, watchDefaultBranch: () => () => {} },
     clock,
     githubTransport: NO_COMMITS,
     open: () => {},

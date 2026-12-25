@@ -68,6 +68,7 @@ const build = (): Tui => {
       start: () => {},
       refreshLocal: async () => {},
       watchLocalBranch: () => () => {},
+      watchDefaultBranch: () => () => {},
       localStatus: () => [],
       subscribeLocalChanges: () => () => {},
     },

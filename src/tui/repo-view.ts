@@ -198,6 +198,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     redraw: deps.redraw,
     githubTransport: deps.githubTransport,
   });
+  const unwatch = deps.poller.watchDefaultBranch(deps.repo, (check) => code.checked(check));
 
   const pane = createListScreen<RepoRow>(
     {
@@ -509,6 +510,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     breadcrumb: () => [deps.repo],
     draw,
     key,
+    stop: () => unwatch(),
     // While `x` waits for its answer the footer is the question and nothing else: this screen says
     // the whole footer, so the app appends none of its keys to it.
     hints: () => (state.tab === "code" ? codeKeysLine() : keysLine(pane.previewDrawn(), pane.focus())),

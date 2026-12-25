@@ -4,7 +4,7 @@
 
 import { systemClock, type Clock } from "../clock.ts";
 import { requireRepo } from "../repo-id.ts";
-import { defaultTransport, graphql, rest, restOrNull, type GhTransport } from "./gh.ts";
+import { conditionalGet, defaultTransport, graphql, rest, restOrNull, type GhTransport } from "./gh.ts";
 import { DEFAULT_BRANCH_QUERY } from "./queries.ts";
 import type { DefaultBranchHead, Readme } from "./types.ts";
 
@@ -19,6 +19,42 @@ interface RawReadme {
   content: string;
   encoding: string;
   html_url: string;
+}
+
+/** What one conditional check of a default branch's head learned. */
+export type DefaultBranchProbe =
+  | { status: "unchanged"; etag: string | null }
+  | { status: "head"; sha: string; etag: string | null }
+  | { status: "empty"; etag: string | null };
+
+/**
+ * Checks the default branch's head with one conditional REST request over its commits, unnamed so
+ * GitHub uses the default branch. A 304 is unchanged, and a 409 is a repository with no commits.
+ */
+export async function probeDefaultBranchHead(
+  repo: string,
+  etag: string | null,
+  transport: GhTransport = defaultTransport,
+  clock: Clock = systemClock,
+): Promise<DefaultBranchProbe> {
+  const { owner, name } = requireRepo(repo);
+  const answer = await conditionalGet(
+    transport,
+    `repos/${owner}/${name}/commits?per_page=1`,
+    etag,
+    clock,
+    [409],
+  );
+  if (answer.status === 304) return { status: "unchanged", etag: answer.etag };
+  // GitHub answers 409 for a repository with no commits: an answer, not a failure.
+  if (answer.status === 409) return { status: "empty", etag: answer.etag };
+  const commits = JSON.parse(answer.body) as Array<{ sha?: unknown }>;
+  const first = commits[0];
+  if (first === undefined) return { status: "empty", etag: answer.etag };
+  if (typeof first.sha !== "string" || first.sha === "") {
+    throw new Error("GET commits: first commit has no sha");
+  }
+  return { status: "head", sha: first.sha, etag: answer.etag };
 }
 
 /** A default branch's name and head commit sha, or null for a repository with no commits. */

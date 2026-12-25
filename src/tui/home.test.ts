@@ -124,6 +124,7 @@ const show = (
       missing.push([...repos]);
     },
     backOff: () => {},
+    watchDefaultBranch: () => () => {},
     localStatus: () => options.local?.() ?? [],
   };
   let redraw = (): void => {};

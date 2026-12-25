@@ -87,7 +87,10 @@ export type LocalBranchOpener = (repo: string, branch: string) => Screen | null;
  * the ask for the repositories the store has never fetched, which the poller starts itself, off
  * the asking frame's turn.
  */
-export type RefreshPoller = Pick<Poller, "status" | "refreshRepo" | "refreshMissing" | "backOff">;
+export type RefreshPoller = Pick<
+  Poller,
+  "status" | "refreshRepo" | "refreshMissing" | "backOff" | "watchDefaultBranch"
+>;
 
 /** What Home reads from the poller: its GitHub status and, when the poller holds one, the Local
  * snapshot the Local loop keeps in memory. */
