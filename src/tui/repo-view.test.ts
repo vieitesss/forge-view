@@ -18,11 +18,13 @@ import {
   type RepoItems,
   type TreeEntry,
 } from "../github/index.ts";
+import { highlightChunk, whenHighlighted } from "../highlight.ts";
 import { PROBE_EVERY_MS, createPoller, type Poller } from "../poller/index.ts";
 import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
+import { codeLinesRead } from "./code-file.ts";
 import { tuiSettings } from "./debug.ts";
 import { expectCommentFits, paneOf, panesOf, writeDebugComment as debugComment } from "./debug-testing.ts";
 import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING } from "./diff-view.ts";
@@ -390,6 +392,7 @@ const liveCode = async (
     cached?: { head: DefaultBranchHead | null; readme?: Readme | null; trees?: Record<string, CommitTree> };
     itemAsRepo?: boolean;
     backedOffFor?: number;
+    debug?: boolean;
     columns?: number;
     rows?: number;
   } = {},
@@ -419,7 +422,7 @@ const liveCode = async (
     fetchDefaultBranchProbe: (repo, etag) => probeDefaultBranchHead(repo, etag, transport, clock),
   });
   livePollers.push(poller);
-  const screen = show({ columns: options.columns, rows: options.rows, githubTransport: transport, store, clock, poller, itemAsRepo: options.itemAsRepo });
+  const screen = show({ columns: options.columns, rows: options.rows, debug: options.debug, githubTransport: transport, store, clock, poller, itemAsRepo: options.itemAsRepo });
   poller.start();
   if (options.backedOffFor !== undefined) {
     poller.backOff(new RateLimited(new Date(clock() + options.backedOffFor), "GitHub rate limit: wait"));
@@ -2784,12 +2787,422 @@ test("enter and l on a file open it from the cache in the right pane, with line 
   expect(screen.text()).toContain("Cached body.");
 });
 
+test("an open Markdown file renders as the README does, with no line numbers", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const markdown = "# Guide\n\nSome **bold** and a [link](https://example.com/x).\n\n![Alt](https://example.com/i.png)\n";
+  store.putBlobContents("acme/busy", "guide-sha", { kind: "text", text: markdown });
+  const cachedReadme = readmeOf("# Cached README", "README.md");
+  const tree = fileTree([
+    { path: "guide.md", kind: "file", sha: "guide-sha", size: markdown.length },
+    { path: "README.md", kind: "file", sha: "readme-sha", size: 16 },
+  ]);
+  const screen = await openCode(branchTransport({ requests: [], readmes: { [CODE_SHA]: cachedReadme } }), {
+    columns: 100,
+    rows: 24,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+
+  const text = screen.text();
+  expect(text).toContain("┏ guide.md ━");
+  expect(text).toContain("Guide");
+  expect(text).toContain("Some bold and a link.");
+  expect(text).toContain("Alt");
+  expect(text).not.toContain("# Guide");
+  expect(text).not.toContain("**bold**");
+  expect(text).not.toContain("](https");
+
+  const rows = screen.screen();
+  const top = rows.findIndex((line) => line.includes("┏ guide.md"));
+  expect(rows[top + 1]).toContain("Guide");
+  expect(rows[top + 1]).not.toMatch(/┃\s+1\s+Guide/);
+  const y = rows.findIndex((line) => line.includes("bold"));
+  expect(screen.app.cell(rows[y]!.indexOf("link"), y).link).toBe("https://example.com/x");
+
+  screen.app.press("o");
+  expect(screen.opened).toEqual(["https://github.com/acme/busy/blob/" + CODE_SHA + "/guide.md"]);
+  expect(screen.text()).toContain("Some bold and a link.");
+});
+
+test("a Markdown file ends in .md or .markdown in any case, and other files stay plain text", async () => {
+  const open = async (path: string, body: string): Promise<Screen> => {
+    const clock = fakeClock();
+    const store = openStore(":memory:", clock);
+    store.track("acme/busy");
+    store.putBlobContents("acme/busy", "file-sha", { kind: "text", text: body });
+    const cachedReadme = readmeOf("# Cached README", "README.md");
+    const tree = fileTree([{ path, kind: "file", sha: "file-sha", size: body.length }]);
+    const screen = await openCode(branchTransport({ requests: [], readmes: { [CODE_SHA]: cachedReadme } }), {
+      columns: 100,
+      rows: 20,
+      store,
+      clock,
+      cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+    });
+    screen.app.press("g");
+    screen.app.press("f");
+    screen.app.press("enter");
+    return screen;
+  };
+
+  for (const path of ["UPPER.MD", "Notes.MarkDown"]) {
+    const screen = await open(path, "# Rendered heading\n\nRendered body.\n");
+    expect(screen.text()).toContain(`┏ ${path} ━`);
+    expect(screen.text()).toContain("Rendered heading");
+    expect(screen.text()).toContain("Rendered body.");
+    expect(screen.text()).not.toContain("# Rendered heading");
+  }
+
+  const plain = await open("notes.mdx", "# Source heading\n\nSource body.\n");
+  expect(plain.text()).toContain("┏ notes.mdx ━");
+  expect(plain.text()).toContain("# Source heading");
+  expect(plain.screen().join("\n")).toMatch(/1\s+# Source heading/);
+});
+
+test("an open Markdown file scrolls with the README's keys, marks its border, and wraps and steps its code", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const longCode = "x".repeat(100) + "TAILMARK";
+  const paragraphs = Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n");
+  const markdown = `# Title\n\n\`\`\`ts\nconst line = "${longCode}";\n\`\`\`\n\n${paragraphs}\n`;
+  store.putBlobContents("acme/busy", "guide-sha", { kind: "text", text: markdown });
+  const cachedReadme = readmeOf("# Cached README", "README.md");
+  const tree = fileTree([
+    { path: "README.md", kind: "file", sha: "readme-sha", size: 16 },
+    { path: "guide.md", kind: "file", sha: "guide-sha", size: markdown.length },
+  ]);
+  const screen = await openCode(branchTransport({ requests: [], readmes: { [CODE_SHA]: cachedReadme } }), {
+    columns: 100,
+    rows: 18,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  const topBorder = () => screen.screen().find((line) => line.includes("┏ guide.md")) ?? "";
+  const bottomBorder = () => screen.screen().find((line) => line.includes("┗")) ?? "";
+  expect(screen.text()).toContain("const line =");
+  expect(topBorder()).not.toContain("↑");
+  expect(bottomBorder()).toMatch(/↓ \d+ more lines?/);
+
+  screen.app.press("j");
+  expect(topBorder()).toMatch(/↑ 1 more line/);
+  screen.app.press("d");
+  expect(Number(/↑ (\d+)/.exec(topBorder())?.[1] ?? 0)).toBeGreaterThan(1);
+  screen.app.press("G");
+  expect(bottomBorder()).not.toContain("↓");
+  expect(screen.text()).toContain("Paragraph 80.");
+  screen.app.press("g");
+  screen.app.press("g");
+  expect(topBorder()).not.toContain("↑");
+  expect(screen.text()).toContain("const line =");
+
+  screen.app.press("w");
+  expect(screen.store.setting("tui.overview.wrap")).toBe("off");
+  expect(screen.text()).not.toContain("TAILMARK");
+  for (let i = 0; i < 30; i += 1) screen.app.press("right");
+  expect(screen.text()).toContain("TAILMARK");
+  for (let i = 0; i < 30; i += 1) screen.app.press("left");
+  expect(screen.text()).not.toContain("TAILMARK");
+  screen.app.press("w");
+  expect(screen.store.setting("tui.overview.wrap")).toBe("on");
+  expect(screen.text()).toContain("TAILMARK");
+});
+
+test("a Markdown symlink, binary, too-large or failed file keeps its one line, and an empty one says empty file", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  store.putBlobContents("acme/busy", "empty-sha", { kind: "text", text: "" });
+  store.putBlobContents("acme/busy", "link-sha", { kind: "text", text: "real.md" });
+  const cachedReadme = readmeOf("# Cached README", "README.md");
+  const tree = fileTree([
+    { path: "README.md", kind: "file", sha: "readme-sha", size: 16 },
+    { path: "a-empty.md", kind: "file", sha: "empty-sha", size: 0 },
+    { path: "b-link.md", kind: "symlink", sha: "link-sha", size: 7 },
+    { path: "c-bin.md", kind: "file", sha: "bin-sha", size: null },
+    { path: "d-big.md", kind: "file", sha: "big-sha", size: 1_500_000 },
+    { path: "e-fail.md", kind: "file", sha: "fail-sha", size: 10 },
+  ]);
+  const bytes = Buffer.alloc(64, 65);
+  bytes[0] = 0;
+  const requests: GhRequest[] = [];
+  const transport = branchTransport({
+    requests,
+    readmes: { [CODE_SHA]: cachedReadme },
+    onRequest: (request) => {
+      if (request.path === "repos/acme/busy/git/blobs/bin-sha") {
+        return jsonAnswer({ size: bytes.length, content: bytes.toString("base64"), encoding: "base64" });
+      }
+      if (request.path === "repos/acme/busy/git/blobs/fail-sha") return jsonAnswer("blob boom", 500);
+      return undefined;
+    },
+  });
+  const screen = await openCode(transport, {
+    columns: 160,
+    rows: 24,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  const openRow = (index: number): void => {
+    screen.app.press("g");
+    screen.app.press("f");
+    screen.app.press("g");
+    screen.app.press("g");
+    for (let i = 0; i < index; i += 1) screen.app.press("j");
+    screen.app.press("enter");
+  };
+  const onlyLine = (title: string): string[] => {
+    const lines = screen.screen();
+    const top = lines.findIndex((line) => line.includes(`┏ ${title}`));
+    const x = lines[top]!.indexOf("┏");
+    const rows: string[] = [];
+    for (let y = top + 1; y < lines.length; y += 1) {
+      const row = lines[y]!;
+      if (row[x] === "┗") break;
+      rows.push(row.slice(x + 1, -1).trim());
+    }
+    return rows.filter((text) => text !== "");
+  };
+  openRow(1);
+  expect(onlyLine("a-empty.md")).toEqual(["empty file"]);
+  openRow(2);
+  expect(onlyLine("b-link.md")).toEqual(["symlink to real.md"]);
+  openRow(3);
+  await screen.tick();
+  expect(onlyLine("c-bin.md")).toEqual(["binary file · 64 B"]);
+  openRow(4);
+  expect(onlyLine("d-big.md")).toEqual(["file too large to show · 1.5 MB · o opens it on GitHub"]);
+  openRow(5);
+  await screen.tick();
+  expect(onlyLine("e-fail.md")).toEqual(["could not load the file: GET repos/acme/busy/git/blobs/fail-sha failed (500): blob boom"]);
+  expect(blobRequests(requests)).toEqual([
+    "repos/acme/busy/git/blobs/bin-sha",
+    "repos/acme/busy/git/blobs/fail-sha",
+  ]);
+});
+
+test("a Markdown file's links and images render as the README's, its layout is its own, and gr returns to the README", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const head = "# Shared title\n\nSome **bold** and a [link](https://example.com/x).\n\n![Alt text](https://example.com/image.png)\n\n";
+  const readmeText = head + Array.from({ length: 60 }, (_, i) => `README paragraph ${i + 1}.`).join("\n\n") + "\n";
+  const guideText = head + Array.from({ length: 60 }, (_, i) => `Guide paragraph ${i + 1}.`).join("\n\n") + "\n";
+  store.putBlobContents("acme/busy", "guide-sha", { kind: "text", text: guideText });
+  store.putBlobContents("acme/busy", "readme-sha", { kind: "text", text: readmeText });
+  const cachedReadme = readmeOf(readmeText, "README.md");
+  const tree = fileTree([
+    { path: "README.md", kind: "file", sha: "readme-sha", size: readmeText.length },
+    { path: "guide.md", kind: "file", sha: "guide-sha", size: guideText.length },
+  ]);
+  const screen = await openCode(branchTransport({ requests: [], readmes: { [CODE_SHA]: cachedReadme } }), {
+    columns: 120,
+    rows: 20,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  const pane = (title: string): { x: number; top: number; rows: string[] } => {
+    const lines = screen.screen();
+    const top = lines.findIndex((line) => line.includes(`┏ ${title}`));
+    const x = lines[top]!.indexOf("┏");
+    const rows: string[] = [];
+    for (let y = top + 1; y < lines.length && lines[y]![x] !== "┗"; y += 1) rows.push(lines[y]!.slice(x + 1, -1));
+    return { x, top, rows };
+  };
+  const linkOf = (title: string): string | null => {
+    const lines = screen.screen();
+    const { x, top } = pane(title);
+    for (let y = top + 1; y < lines.length && lines[y]![x] !== "┗"; y += 1) {
+      const column = lines[y]!.indexOf("link");
+      if (column >= 0) return screen.app.cell(column, y).link ?? null;
+    }
+    return null;
+  };
+  const readmeTop = pane("README.md");
+  expect(readmeTop.rows.join("\n")).toContain("Shared title");
+  expect(readmeTop.rows.join("\n")).toContain("Alt text");
+  expect(linkOf("README.md")).toBe("https://example.com/x");
+
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  expect(pane("README.md").rows).toEqual(readmeTop.rows);
+  expect(linkOf("README.md")).toBe("https://example.com/x");
+
+  screen.app.press("g");
+  screen.app.press("r");
+  for (let i = 0; i < 3; i += 1) screen.app.press("j");
+  const readmeScrolled = pane("README.md").rows;
+  expect(screen.screen().find((line) => line.includes("┏ README.md"))).toMatch(/↑ 3 more lines/);
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  const guide = pane("guide.md");
+  expect(guide.rows.join("\n")).toContain("Shared title");
+  expect(guide.rows.join("\n")).toContain("Some bold and a link.");
+  expect(guide.rows.join("\n")).toContain("Alt text");
+  expect(guide.rows.join("\n")).not.toContain("**bold**");
+  expect(linkOf("guide.md")).toBe("https://example.com/x");
+  screen.app.press("G");
+  screen.app.press("g");
+  screen.app.press("r");
+  expect(pane("README.md").rows).toEqual(readmeScrolled);
+  expect(screen.screen().find((line) => line.includes("┏ README.md"))).toMatch(/↑ 3 more lines/);
+});
+
+test("a new head keeps an open Markdown file's scroll, clamped to the new content", async () => {
+  const current = { sha: CODE_SHA };
+  const oldReadme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const bodyOf = (name: string, count: number): string =>
+    Array.from({ length: count }, (_, i) => `## ${name} ${String(i + 1).padStart(3, "0")}`).join("\n") + "\n";
+  const oldBody = bodyOf("old", 60);
+  const newBody = bodyOf("new", 60);
+  const shortBody = bodyOf("short", 1);
+  const entry = (sha: string, body: string) =>
+    fileTree([{ path: "guide.md", kind: "file" as const, sha, size: body.length }]);
+  const server = headServer(current);
+  const screen = await liveCode(branchTransport(server), {
+    columns: 120,
+    rows: 20,
+    cached: { head: BRANCH_HEAD, readme: oldReadme, trees: { [CODE_SHA]: entry("old-sha", oldBody) } },
+  });
+  screen.store.putBlobContents("acme/busy", "old-sha", { kind: "text", text: oldBody });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  for (let i = 0; i < 4; i += 1) screen.app.press("j");
+  const topBorder = (): string => screen.screen().find((line) => line.includes("guide.md") && line.includes("┏")) ?? "";
+  expect(topBorder()).toMatch(/↑ 4 more lines/);
+  expect(screen.text()).toContain("old 0");
+  const advance = async (sha: string, blobSha: string, body: string, readme: Readme): Promise<void> => {
+    screen.store.putBlobContents("acme/busy", blobSha, { kind: "text", text: body });
+    screen.store.putReadme("acme/busy", sha, readme);
+    screen.store.putCommitTree("acme/busy", sha, entry(blobSha, body));
+    server.head = { name: "main", sha };
+    current.sha = sha;
+    await screen.pollText();
+    await screen.flush();
+  };
+  await advance(NEXT_SHA, "new-sha", newBody, readmeOf("# New\n\nNew body.", "README.md", NEXT_SHA));
+  expect(topBorder()).toMatch(/↑ 4 more lines/);
+  expect(screen.text()).toContain("new 0");
+  expect(screen.text()).not.toContain("old 0");
+  const THIRD_SHA = "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3";
+  await advance(THIRD_SHA, "short-sha", shortBody, readmeOf("# Third\n\nThird body.", "README.md", THIRD_SHA));
+  expect(topBorder()).not.toContain("↑");
+  expect(screen.text()).toContain("short 001");
+  expect(screen.text()).not.toContain("new 0");
+  expect(blobRequests(server.requests)).toEqual([]);
+});
+
+test("resizing an open Markdown file behaves as the README does", async () => {
+  const body = Array.from({ length: 50 }, (_, i) => `Paragraph ${i + 1} ${"word ".repeat(30)}`).join("\n\n") + "\n";
+  const build = async (openGuide: boolean) => {
+    const clock = fakeClock();
+    const store = openStore(":memory:", clock);
+    store.track("acme/busy");
+    store.putBlobContents("acme/busy", "guide-sha", { kind: "text", text: body });
+    const cachedReadme = readmeOf(body, "README.md");
+    const tree = fileTree([
+      { path: "README.md", kind: "file", sha: "readme-sha", size: body.length },
+      { path: "guide.md", kind: "file", sha: "guide-sha", size: body.length },
+    ]);
+    const screen = await openCode(branchTransport({ requests: [], readmes: { [CODE_SHA]: cachedReadme } }), {
+      columns: 100,
+      rows: 18,
+      store,
+      clock,
+      cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+    });
+    if (openGuide) {
+      screen.app.press("g");
+      screen.app.press("f");
+      screen.app.press("j");
+      screen.app.press("enter");
+    }
+    for (let i = 0; i < 5; i += 1) screen.app.press("j");
+    return screen;
+  };
+  const viewOf = (screen: Awaited<ReturnType<typeof build>>, title: string): { rows: string[]; marks: string[] } => {
+    const lines = screen.screen();
+    const top = lines.findIndex((line) => line.includes(`┏ ${title}`));
+    const x = lines[top]!.indexOf("┏");
+    const rows: string[] = [];
+    for (let y = top + 1; y < lines.length && lines[y]![x] !== "┗"; y += 1) rows.push(lines[y]!.slice(x + 1, -1));
+    const marks = lines
+      .filter((line) => line.includes("┏") || line.includes("┗"))
+      .map((line) => /[↑↓][^↑↓]*$/.exec(line)?.[0] ?? "");
+    return { rows, marks };
+  };
+  const readme = await build(false);
+  const guide = await build(true);
+  for (const [columns, rows] of [[160, 18], [80, 24], [100, 18]] as const) {
+    readme.app.resize(columns, rows);
+    guide.app.resize(columns, rows);
+    expect(viewOf(guide, "guide.md")).toEqual(viewOf(readme, "README.md"));
+  }
+});
+
+test("a 1 MB Markdown file opens and scrolls", async () => {
+  const head = "# Big Markdown\n\n";
+  const block = "## Section\n\nSome **bold** text and a [link](https://example.com/x).\n\n";
+  let body = head + block.repeat(Math.floor((1_000_000 - head.length) / block.length));
+  body += "\n".repeat(1_000_000 - body.length);
+  expect(body.length).toBe(1_000_000);
+
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  store.putBlobContents("acme/busy", "big-sha", { kind: "text", text: body });
+  const cachedReadme = readmeOf("# Cached README\n", "README.md");
+  const tree = fileTree([{ path: "big.md", kind: "file", sha: "big-sha", size: body.length }]);
+  const screen = await openCode(branchTransport({ requests: [], readmes: { [CODE_SHA]: cachedReadme } }), {
+    columns: 120,
+    rows: 24,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  const topBorder = (): string => screen.screen().find((line) => line.includes("┏ big.md")) ?? "";
+  const bottomBorder = (): string => screen.screen().find((line) => line.includes("┗")) ?? "";
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("Big Markdown");
+  expect(screen.text()).toContain("Section");
+  expect(screen.text()).not.toContain("## Section");
+  expect(topBorder()).not.toContain("↑");
+  screen.app.press("d");
+  expect(topBorder()).toMatch(/↑ \d+ more lines/);
+  screen.app.press("G");
+  expect(bottomBorder()).not.toContain("↓");
+  screen.app.press("g");
+  screen.app.press("g");
+  expect(topBorder()).not.toContain("↑");
+  expect(screen.text()).toContain("Big Markdown");
+});
+
 test("an open file logs the text it shows, with the cut line capped", async () => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   store.track("acme/busy");
   store.putSetting("tui.overview.wrap", "off");
-  const long = `${"a".repeat(5000)}TAIL`;
+  const long = "a".repeat(5000) + "TAIL";
   store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: `short line\n${long}\n` });
   store.putBlobContents("acme/busy", "readme-sha", { kind: "text", text: "# Cached README\n" });
   const cachedReadme = readmeOf("# Cached README", "README.md");
@@ -3294,6 +3707,7 @@ test("a moved head keeps an open file's old text until the changed blob arrives,
   const screen = await liveCode(branchTransport(server), {
     columns: 120,
     rows: 24,
+    debug: true,
     cached: { head: BRANCH_HEAD, readme: oldReadme, trees: { [CODE_SHA]: fileTree([oldEntry]) } },
   });
   screen.store.putBlobContents("acme/busy", "old-sha", { kind: "text", text: oldBody });
@@ -3311,17 +3725,35 @@ test("a moved head keeps an open file's old text until the changed blob arrives,
   current.sha = NEXT_SHA;
   const pending = await screen.pollText();
   await screen.flush();
+  const oldUrl = `https://github.com/acme/busy/blob/${CODE_SHA}/app.ts`;
+  const newUrl = `https://github.com/acme/busy/blob/${NEXT_SHA}/app.ts`;
   expect(blobRequests(server.requests)).toHaveLength(1);
   expect(pending).toContain("old 005");
   expect(pending).not.toContain("new 005");
-  expect(pending).toContain("main @ b2c3d4e");
+  expect(pending).not.toContain("loading…");
+  // The corner, links and Debug metadata still name the commit the drawn text came from.
+  expect(pending).toContain("main @ a1b2c3d");
+  expect(pending).not.toContain("main @ b2c3d4e");
   expect(topBorder()).toMatch(/↑ 4 more lines/);
+  screen.app.press("o");
+  screen.app.press("y");
+  expect(screen.opened).toEqual([oldUrl]);
+  expect(screen.app.copied()).toEqual([oldUrl]);
+  const comment = await debugComment(screen, "old file text is still drawn");
+  expect(comment["stack"]).toEqual([{ s: "home" }, { s: "repo", r: "acme/busy", path: "app.ts", commit: CODE_SHA }]);
 
   gate.resolve(blobAnswer(newBody));
   const after = (await screen.flush()).join("\n");
   expect(after).toContain("new 005");
   expect(after).not.toContain("old 005");
+  expect(after).toContain("main @ b2c3d4e");
+  expect(after).not.toContain("main @ a1b2c3d");
   expect(topBorder()).toMatch(/↑ 4 more lines/);
+  screen.app.press("o");
+  screen.app.press("y");
+  expect(screen.opened).toEqual([oldUrl, newUrl]);
+  expect(screen.app.copied()).toEqual([oldUrl, newUrl]);
+  expect(blobRequests(server.requests)).toHaveLength(1);
 });
 
 test("a moved head's failed or rate-limited changed blob says so as an open file's read does", async () => {
@@ -3364,11 +3796,79 @@ test("a moved head's failed or rate-limited changed blob says so as an open file
   expect(failed.pending).toContain("could not load the file:");
   expect(failed.pending).toContain("blob boom");
   expect(failed.pending).not.toContain("old text line");
+  expect(failed.pending).toContain("main @ b2c3d4e");
 
   const limited = await run(() => jsonAnswer({ message: "API rate limit exceeded" }, 429, { "retry-after": "60" }));
   expect(limited.screen.poller.status().backedOffUntil).toEqual(new Date(limited.screen.clock() + 60_000));
   expect(limited.pending).toContain("loading…");
   expect(limited.pending).not.toContain("old text line");
+  expect(limited.pending).toContain("main @ b2c3d4e");
+});
+
+test("a third head landing while a changed blob loads wins over the second", async () => {
+  const THIRD_SHA = "c3d4e5f60718293a4b5c6d7e8f90123456789ab0";
+  const current = { sha: CODE_SHA };
+  const oldReadme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const oldEntry = { path: "app.ts", kind: "file" as const, sha: "old-sha", size: 15 };
+  const secondEntry = { path: "app.ts", kind: "file" as const, sha: "second-sha", size: 18 };
+  const thirdEntry = { path: "app.ts", kind: "file" as const, sha: "third-sha", size: 17 };
+  const gateSecond = deferred<GhResponse>();
+  const gateThird = deferred<GhResponse>();
+  const server = {
+    requests: [] as GhRequest[],
+    head: BRANCH_HEAD as DefaultBranchHead | null,
+    onRequest: (request: GhRequest): GhResponse | Promise<GhResponse> | undefined => {
+      if (request.path === COMMITS_PATH) return jsonAnswer([{ sha: current.sha }], 200, { etag: 'W/"head"' });
+      if (request.path === "repos/acme/busy/git/blobs/second-sha") return gateSecond.promise;
+      if (request.path === "repos/acme/busy/git/blobs/third-sha") return gateThird.promise;
+      return undefined;
+    },
+  };
+  const screen = await liveCode(branchTransport(server), {
+    columns: 120,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: oldReadme, trees: { [CODE_SHA]: fileTree([oldEntry]) } },
+  });
+  screen.store.putBlobContents("acme/busy", "old-sha", { kind: "text", text: "old text\n" });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("old text");
+
+  screen.store.putReadme("acme/busy", NEXT_SHA, readmeOf("# Next\n\nNew body.", "README.md", NEXT_SHA));
+  screen.store.putCommitTree("acme/busy", NEXT_SHA, fileTree([secondEntry]));
+  server.head = { name: "main", sha: NEXT_SHA };
+  current.sha = NEXT_SHA;
+  await screen.pollText();
+  let shown = (await screen.flush()).join("\n");
+  expect(shown).toContain("old text");
+  expect(shown).toContain("main @ a1b2c3d");
+
+  screen.store.putReadme("acme/busy", THIRD_SHA, readmeOf("# Third\n\nThird body.", "README.md", THIRD_SHA));
+  screen.store.putCommitTree("acme/busy", THIRD_SHA, fileTree([thirdEntry]));
+  server.head = { name: "main", sha: THIRD_SHA };
+  current.sha = THIRD_SHA;
+  await screen.pollText();
+  shown = (await screen.flush()).join("\n");
+  expect(shown).toContain("old text");
+  expect(shown).toContain("main @ a1b2c3d");
+  expect(blobRequests(server.requests)).toEqual([
+    "repos/acme/busy/git/blobs/second-sha",
+    "repos/acme/busy/git/blobs/third-sha",
+  ]);
+
+  gateSecond.resolve(blobAnswer("second text\n"));
+  shown = (await screen.flush()).join("\n");
+  expect(shown).toContain("old text");
+  expect(shown).not.toContain("second text");
+  expect(shown).toContain("main @ a1b2c3d");
+
+  gateThird.resolve(blobAnswer("third text\n"));
+  shown = (await screen.flush()).join("\n");
+  expect(shown).toContain("third text");
+  expect(shown).not.toContain("old text");
+  expect(shown).not.toContain("second text");
+  expect(shown).toContain("main @ c3d4e5f");
 });
 
 test("a moved head says an open file is not in this commit when its path is gone", async () => {
@@ -3396,6 +3896,37 @@ test("a moved head says an open file is not in this commit when its path is gone
   const after = await screen.pollText();
   await screen.flush();
   expect(after).toContain("not in this commit");
+  expect(after).toContain("┏ app.ts");
+  expect(after).toContain("main @ b2c3d4e");
+  expect(after).not.toContain("old text");
+  expect(blobRequests(server.requests)).toEqual([]);
+});
+
+test("a moved head's truncated tree says the open file is not in the part GitHub sent", async () => {
+  const current = { sha: CODE_SHA };
+  const oldReadme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const newReadme = readmeOf("# New\n\nNew body.", "README.md", NEXT_SHA);
+  const oldEntry = { path: "app.ts", kind: "file" as const, sha: "app-sha", size: 10 };
+  const server = headServer(current);
+  const screen = await liveCode(branchTransport(server), {
+    columns: 120,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: oldReadme, trees: { [CODE_SHA]: fileTree([oldEntry]) } },
+  });
+  screen.store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: "old text\n" });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("old text");
+
+  screen.store.putReadme("acme/busy", NEXT_SHA, newReadme);
+  screen.store.putCommitTree("acme/busy", NEXT_SHA, treeOf(["other.ts"], true));
+  server.head = { name: "main", sha: NEXT_SHA };
+  current.sha = NEXT_SHA;
+  const after = await screen.pollText();
+  await screen.flush();
+  expect(after).toContain("not in the part of the tree GitHub sent");
+  expect(after).not.toContain("not in this commit");
   expect(after).toContain("┏ app.ts");
   expect(after).toContain("main @ b2c3d4e");
   expect(after).not.toContain("old text");
@@ -3546,6 +4077,307 @@ test("an open file wraps with blank gutters, shares the README's wrap setting, a
   const back = paneRows();
   expect(back[0]).toMatch(/^┃\s+1 A{5}/);
   expect(back[1]).toMatch(/^┃\s+2 SECOND/);
+});
+
+/** Asks for a TypeScript block and settles once the highlighter and its grammar have landed. */
+const highlighted = async (): Promise<void> => {
+  if (highlightChunk("app.ts", "", null) !== null) return;
+  await new Promise<void>((resolve) => {
+    if (!whenHighlighted(resolve)) resolve();
+  });
+};
+
+const KEYWORD = "#cf222e";
+const STRING = "#0a3069";
+const COMMENT = "#6e7781";
+const PLAIN = "default";
+
+/** A Repository view with a cached `app.ts` holding `text`, opened in the Code tab. */
+const openApp = async (
+  text: string,
+  options: { name?: string; rows?: number; columns?: number; wrap?: boolean } = {},
+): Promise<Screen> => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  store.putSetting("tui.overview.wrap", options.wrap === false ? "off" : "on");
+  store.putBlobContents("acme/busy", "app-sha", { kind: "text", text });
+  const name = options.name ?? "app.ts";
+  const cachedReadme = readmeOf("# Cached README", "README.md");
+  const tree = fileTree([
+    { path: name, kind: "file", sha: "app-sha", size: text.length },
+    { path: "README.md", kind: "file", sha: "readme-sha", size: 16 },
+  ]);
+  const screen = await openCode(branchTransport({ requests: [], readmes: { [CODE_SHA]: cachedReadme } }), {
+    columns: options.columns ?? 120,
+    rows: options.rows ?? 24,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  screen.text();
+  return screen;
+};
+
+const fgOf = (screen: Screen, text: string): string | number | undefined => {
+  const lines = screen.app.screen();
+  for (let y = 0; y < lines.length; y += 1) {
+    const x = lines[y]!.indexOf(text);
+    if (x >= 0) return screen.app.cell(x, y).fg;
+  }
+  return undefined;
+};
+
+test("an open file draws a keyword in the Diff's colour", async () => {
+  await highlighted();
+  const screen = await openApp("const count = 1;\n", { wrap: false });
+  expect(fgOf(screen, "const count")).toBe(KEYWORD);
+});
+
+test("an open file wraps a long line with its tokens on the row each character is on", async () => {
+  await highlighted();
+  const line = `const label = "${"word ".repeat(30).trim()}";`;
+  const screen = await openApp(`${line}\n`, { columns: 100 });
+  const lines = screen.app.screen();
+  const y = lines.findIndex((row) => row.includes("const label"));
+  expect(y).toBeGreaterThan(0);
+  expect(screen.app.cell(lines[y]!.indexOf("const label"), y).fg).toBe(KEYWORD);
+  const x = lines[y + 1]!.indexOf("word");
+  expect(x).toBeGreaterThan(0);
+  expect(screen.app.cell(x, y + 1).fg).toBe(STRING);
+});
+
+test("an open file of an unknown language stays plain", async () => {
+  await highlighted();
+  const screen = await openApp("const count = 1;\n", { name: "app.zzz", wrap: false });
+  expect(fgOf(screen, "const count")).toBe(PLAIN);
+});
+
+/** A script in a process of its own, as `mock.module` leaves an entry in the registry for the whole
+ * process: it asks a language that will not load how the open file draws and how often it asks. */
+const UNLOADABLE_LANGUAGE = `
+import { mock } from "bun:test";
+const highlight = await import("./src/highlight.ts");
+let asked = 0;
+mock.module("./src/highlight.ts", () => ({
+  ...highlight,
+  highlightChunk: () => null,
+  whenHighlighted: () => { asked += 1; return false; },
+}));
+const { createTestApp } = await import("tui");
+const { openStore } = await import("./src/store/index.ts");
+const { fakeClock } = await import("./src/fake-clock.ts");
+const { createCodeFile } = await import("./src/tui/code-file.ts");
+const clock = fakeClock();
+const store = openStore(":memory:", clock);
+store.track("o/r");
+const body = "const count = 1;\\n";
+store.putBlobContents("o/r", "app-sha", { kind: "text", text: body }, clock());
+const sink = { line() {}, row() {}, title() {}, kind() {} };
+let file;
+let redraw = null;
+const app = createTestApp({
+  columns: 80,
+  rows: 20,
+  view(frame) {
+    redraw = () => frame.redraw();
+    file?.draw(frame, { x: 0, y: 0, columns: 80, rows: 20 }, sink);
+  },
+});
+file = createCodeFile({
+  store,
+  repo: "o/r",
+  clock,
+  redraw: () => redraw?.(),
+  poller: { status: () => ({ backedOffUntil: null, lastError: null, polling: false }), backOff() {}, wake() {} },
+  githubTransport: async () => ({ exitCode: 0, stdout: "{}", stderr: "" }),
+});
+file.open({ path: "a.ts", kind: "file", sha: "app-sha", size: body.length }, "a.ts", "c1");
+redraw();
+await app.settle();
+const rows = app.screen();
+const y = rows.findIndex((row) => row.includes("const count"));
+const fg = y < 0 ? null : app.cell(rows[y].indexOf("const count"), y).fg;
+const askedAtFirstDraw = asked;
+for (let i = 0; i < 3; i += 1) {
+  redraw();
+  await app.settle();
+}
+console.log(JSON.stringify({ fg, askedAtFirstDraw, asked }));
+store.close();
+`;
+
+test("an open file whose language will not load stays plain and asks for no more frames", () => {
+  const run = Bun.spawnSync({
+    cmd: [process.execPath, "-e", UNLOADABLE_LANGUAGE],
+    cwd: `${import.meta.dir}/../..`,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expect(run.stderr.toString()).toBe("");
+  expect(JSON.parse(run.stdout.toString())).toEqual({ fg: PLAIN, askedAtFirstDraw: 1, asked: 1 });
+});
+
+test("an open file carries a block comment's grammar state from above the screen", async () => {
+  await highlighted();
+  const body = ["const start = 1;", "/*", ...Array.from({ length: 30 }, (_, i) => `comment ${i + 1}`), "*/", ""].join("\n");
+  const screen = await openApp(body, { rows: 16, wrap: false });
+  screen.app.press("G");
+  screen.text();
+  expect(fgOf(screen, "comment 30")).toBe(COMMENT);
+});
+
+test("an open file cut sideways keeps a keyword's colour on the row it is on", async () => {
+  await highlighted();
+  const line = `const alpha = 1; ${"x".repeat(80)} const beta = 2;`;
+  const screen = await openApp(`${line}\n`, { columns: 80, wrap: false });
+  for (let i = 0; i < 24; i += 1) screen.app.press("right");
+  screen.text();
+  expect(fgOf(screen, "const beta")).toBe(KEYWORD);
+});
+
+test("a long open file shows its end plain, colours it as reading arrives, keeps keys, and stops asking when done", async () => {
+  await highlighted();
+  const body = `${Array.from({ length: 3000 }, (_, i) => `const line${i} = "${"word ".repeat(20).trim()}";`).join("\n")}\n`;
+  const before = codeLinesRead();
+  const screen = await openApp(body, { columns: 100 });
+  expect(codeLinesRead() - before).toBeLessThan(3000);
+  const topBorder = (): string => screen.app.screen().find((line) => line.includes("app.ts") && line.includes("┏")) ?? "";
+  screen.app.press("j");
+  screen.text();
+  expect(topBorder()).toMatch(/↑ 1 more line/);
+  screen.app.press("G");
+  screen.text();
+  expect(fgOf(screen, "const line2999")).toBe(PLAIN);
+  const plainRows = screen.app.screen();
+  expect(plainRows.join("\n")).toContain("const line2999");
+  for (let i = 0; i < 30 && fgOf(screen, "const line2999") !== KEYWORD; i += 1) screen.text();
+  expect(fgOf(screen, "const line2999")).toBe(KEYWORD);
+  expect(screen.app.screen()).toEqual(plainRows);
+  const generation = screen.app.frame.generation;
+  screen.app.settle();
+  expect(screen.app.frame.generation).toBe(generation);
+});
+
+test("closing an open file while its tokens are still being read stops and drops them", async () => {
+  await highlighted();
+  const body = `${Array.from({ length: 500 }, (_, i) => `const line${i} = ${i};`).join("\n")}\n`;
+  const before = codeLinesRead();
+  const screen = await openApp(body, { wrap: false });
+  const opened = codeLinesRead() - before;
+  expect(opened).toBeGreaterThan(0);
+  expect(opened).toBeLessThan(500);
+  screen.app.press("escape");
+  const closed = codeLinesRead();
+  for (let i = 0; i < 4; i += 1) screen.text();
+  expect(codeLinesRead()).toBe(closed);
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  screen.app.press("G");
+  for (let i = 0; i < 12 && fgOf(screen, "const line499") !== KEYWORD; i += 1) screen.text();
+  expect(fgOf(screen, "const line499")).toBe(KEYWORD);
+  expect(codeLinesRead() - closed).toBe(500);
+});
+
+test("a new head keeps an open file's tokens for the same blob and reads a new blob again", async () => {
+  await highlighted();
+  const current = { sha: CODE_SHA };
+  const oldReadme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const newReadme = readmeOf("# New\n\nNew body.", "README.md", NEXT_SHA);
+  const thirdSha = "c".repeat(40);
+  const thirdReadme = readmeOf("# Third\n\nThird body.", "README.md", thirdSha);
+  const bodyOf = (name: string): string => `${Array.from({ length: 1200 }, (_, i) => `const ${name}${i} = ${i};`).join("\n")}\n`;
+  const oldBody = bodyOf("old");
+  const newBody = bodyOf("new");
+  const oldEntry = { path: "app.ts", kind: "file" as const, sha: "old-sha", size: oldBody.length };
+  const newEntry = { path: "app.ts", kind: "file" as const, sha: "new-sha", size: newBody.length };
+  const server = headServer(current);
+  const screen = await liveCode(branchTransport(server), {
+    columns: 120,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: oldReadme, trees: { [CODE_SHA]: fileTree([oldEntry]) } },
+  });
+  screen.store.putBlobContents("acme/busy", "old-sha", { kind: "text", text: oldBody });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  screen.app.press("G");
+  for (let i = 0; i < 20 && fgOf(screen, "const old1199") !== KEYWORD; i += 1) screen.text();
+  expect(fgOf(screen, "const old1199")).toBe(KEYWORD);
+
+  screen.store.putReadme("acme/busy", NEXT_SHA, newReadme);
+  screen.store.putCommitTree("acme/busy", NEXT_SHA, fileTree([oldEntry]));
+  server.head = { name: "main", sha: NEXT_SHA };
+  current.sha = NEXT_SHA;
+  const same = await screen.pollText();
+  expect(same).toContain("main @ b2c3d4e");
+  expect(fgOf(screen, "const old1199")).toBe(KEYWORD);
+
+  screen.store.putBlobContents("acme/busy", "new-sha", { kind: "text", text: newBody });
+  screen.store.putReadme("acme/busy", thirdSha, thirdReadme);
+  screen.store.putCommitTree("acme/busy", thirdSha, fileTree([newEntry]));
+  server.head = { name: "main", sha: thirdSha };
+  current.sha = thirdSha;
+  await screen.pollText();
+  expect(fgOf(screen, "const new1199")).toBe(PLAIN);
+  for (let i = 0; i < 20 && fgOf(screen, "const new1199") !== KEYWORD; i += 1) screen.text();
+  expect(screen.app.screen().join("\n")).toContain("const new1199");
+  expect(fgOf(screen, "const new1199")).toBe(KEYWORD);
+});
+
+test("a new head keeps an open file's colours on screen while its changed blob is still loading", async () => {
+  await highlighted();
+  const current = { sha: CODE_SHA };
+  const oldReadme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const newReadme = readmeOf("# New\n\nNew body.", "README.md", NEXT_SHA);
+  const oldBody = `${Array.from({ length: 300 }, (_, i) => `const old${i} = ${i};`).join("\n")}\n`;
+  const oldEntry = { path: "app.ts", kind: "file" as const, sha: "old-sha", size: oldBody.length };
+  const newEntry = { path: "app.ts", kind: "file" as const, sha: "new-sha", size: 28 };
+  const gate = deferred<GhResponse>();
+  const server = {
+    requests: [] as GhRequest[],
+    head: BRANCH_HEAD as DefaultBranchHead | null,
+    onRequest: (request: GhRequest): GhResponse | Promise<GhResponse> | undefined => {
+      if (request.path === COMMITS_PATH) return jsonAnswer([{ sha: current.sha }], 200, { etag: 'W/"head"' });
+      if (request.path === "repos/acme/busy/git/blobs/new-sha") return gate.promise;
+      return undefined;
+    },
+  };
+  const screen = await liveCode(branchTransport(server), {
+    columns: 120,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: oldReadme, trees: { [CODE_SHA]: fileTree([oldEntry]) } },
+  });
+  screen.store.putBlobContents("acme/busy", "old-sha", { kind: "text", text: oldBody });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  screen.app.press("G");
+  for (let i = 0; i < 20 && fgOf(screen, "const old299") !== KEYWORD; i += 1) screen.text();
+  expect(fgOf(screen, "const old299")).toBe(KEYWORD);
+
+  const read = codeLinesRead();
+  screen.store.putReadme("acme/busy", NEXT_SHA, newReadme);
+  screen.store.putCommitTree("acme/busy", NEXT_SHA, fileTree([newEntry]));
+  server.head = { name: "main", sha: NEXT_SHA };
+  current.sha = NEXT_SHA;
+  const pending = await screen.pollText();
+  await screen.flush();
+  expect(blobRequests(server.requests)).toHaveLength(1);
+  expect(pending).toContain("const old299");
+  expect(fgOf(screen, "const old299")).toBe(KEYWORD);
+  expect(codeLinesRead()).toBe(read);
+
+  gate.resolve(blobAnswer("export const updated = true;\n"));
+  const after = (await screen.flush()).join("\n");
+  expect(after).toContain("export const updated");
+  expect(after).not.toContain("const old299");
 });
 
 test("resizing an open file keeps the first line on screen", async () => {
@@ -4334,6 +5166,33 @@ test("a drag on Code's divider sets the width, and ends when the divider goes aw
   expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("58");
 });
 
+test("Debug's ctrl-o ends a drag on Code's divider", async () => {
+  const readme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["src/", "src/app.ts", "README.md"]);
+  const store = openStore(":memory:", fakeClock());
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    debug: true,
+    store,
+    cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: tree } },
+  });
+  const start = codeDivider(screen);
+  expect(start).toBe(46);
+
+  // A press holds the divider; Debug answers ctrl-o ahead of Code, and escape leaves its pointer.
+  screen.app.input(`\x1b[<0;${start};10M`);
+  screen.app.press("ctrl+o");
+  screen.app.press("escape");
+  screen.screen();
+  // ctrl-o ended the drag: a later drag moves nothing and a release stores no width.
+  screen.app.input(`\x1b[<32;${start + 4};10M`);
+  screen.screen();
+  expect(codeDivider(screen)).toBe(start);
+  screen.app.input(`\x1b[<0;${start + 4};10m`);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBeNull();
+});
+
 test("a key that opens Help or Search ends a drag on Code's divider", async () => {
   const readme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const tree = treeOf(["src/", "src/app.ts", "README.md"]);
@@ -4485,6 +5344,18 @@ test("History takes the keys on gh, uses its commit's links, and closes a file f
   expect(screen.text()).toContain("app file");
   screen.app.press("g");
   screen.app.press("h");
+  screen.app.press("?");
+  const historyFileHelp = screen.text();
+  expect(historyFileHelp).toContain("move in the History list");
+  expect(historyFileHelp).toContain("switch between History, Files and the file");
+  expect(historyFileHelp).toContain("open the selected commit on GitHub");
+  expect(historyFileHelp).toContain("close the open file, from either pane");
+  screen.app.press("escape");
+  screen.app.press("o");
+  expect(screen.opened).toEqual([
+    `https://github.com/acme/busy/commit/${second}`,
+    `https://github.com/acme/busy/commit/${second}`,
+  ]);
   screen.app.press("escape");
   expect(screen.text()).toContain("Cached body.");
   screen.app.press("g");
@@ -4528,6 +5399,7 @@ test("Code's footer and help name the Files keys only where they work, at every 
     "focus the README",
     "switch between History, Files and the README",
     "narrow, widen or reset the left column",
+    "in Files, open a file, or focus the open one",
   ]) {
     expect(readmeHelp).toContain(words);
   }
@@ -4595,6 +5467,8 @@ test("an open file's footer keeps gr readme and ? help whole at every width, and
     }
     if (columns === 150) {
       expect(screen.text()).toContain("app file");
+      screen.app.press("g");
+      screen.app.press("o");
       screen.app.press("?");
       const help = screen.text();
       for (const words of [
@@ -4602,8 +5476,26 @@ test("an open file's footer keeps gr readme and ? help whole at every width, and
         "close the open file, from either pane",
         "in Files, open a file, or focus the open one",
         "reload the branch and repository, retry the file",
+        "scroll the file",
+        "wrap the file's code, or cut it",
+        "step the file's code sideways",
+        "open the file on GitHub",
+        "copy the file's link",
+        "focus the file",
+        "switch between History, Files and the file",
       ]) {
         expect(help).toContain(words);
+      }
+      for (const words of [
+        "scroll the README",
+        "wrap the README's code",
+        "step the README's code",
+        "open the README on GitHub",
+        "copy the README's link",
+        "focus the README",
+        "switch between History, Files and the README",
+      ]) {
+        expect(help).not.toContain(words);
       }
       for (const key of ["gr", "esc", "enter l", "R"]) expect(help).toContain(key);
       screen.app.press("escape");

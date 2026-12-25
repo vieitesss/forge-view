@@ -482,6 +482,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     breadcrumb: () => [deps.repo],
     draw,
     key,
+    endDrag: () => code.endDrag(),
     wantsMouse: () => state.tab === "code" && code.wantsMouse(),
     stop: () => unwatch(),
     // While `x` waits for its answer the footer is the question and nothing else: this screen says

@@ -35,7 +35,11 @@ export function unitAt(text: string, at: number, tabs = true): Unit {
   const code = text.charCodeAt(at);
   if (tabs && code === 0x09) return { at, end: at + 1, width: TAB_WIDTH, space: false, tab: true };
   if (code === 0x20) return { at, end: at + 1, width: 1, space: true, tab: false };
-  if (code > 0x20 && code < 0x7f) return { at, end: at + 1, width: 1, space: false, tab: false };
+  if (code > 0x20 && code < 0x7f) {
+    const next = at + 1;
+    // A joining mark or another non-ASCII character after it may make one cluster of both.
+    if (next >= text.length || text.charCodeAt(next) < 0x80) return { at, end: at + 1, width: 1, space: false, tab: false };
+  }
   const packed = clusterAt(text, at);
   return { at, end: clusterEnd(packed), width: clusterWidth(packed), space: false, tab: false };
 }
@@ -79,8 +83,9 @@ export function nextWrapRow(line: string, from: number, columns: number): WrapSt
     const tab = code === 0x09;
     let end = at + 1;
     let width = 1;
+    const joining = at + 1 < line.length && line.charCodeAt(at + 1) >= 0x80;
     if (tab) width = TAB_WIDTH;
-    else if (!space && (code <= 0x20 || code >= 0x7f)) {
+    else if (!space && (code <= 0x20 || code >= 0x7f || joining)) {
       const unit = unitAt(line, at);
       end = unit.end;
       width = unit.width;

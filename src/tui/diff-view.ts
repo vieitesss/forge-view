@@ -1,13 +1,13 @@
 // The Diff tab's view: the changed files as a tree on the left, their patches on the right, one
 // file's rows stacked or the old and new side by side. src/diff.ts reads the patches and pairs the
-// rows; this module owns what the keys do to what is drawn. The view the owner last chose, whether
-// the tree shows and whether lines wrap are remembered: `createDiffView` takes the settings they
-// are kept in, every draw and key reads them there, and `diffKey` writes a new one. A code line
-// starts cut at the pane's edge and `h`/`l` scroll it sideways, the gutter and its numbers staying
-// where they are; `w` wraps it instead, and the row it goes on in keeps the code column. `o`/`y`
-// name the cursor's line on GitHub, which the mount opens or copies. A code line's characters take
-// the colours its language gives them once `src/highlight.ts` has them; until then — and where the
-// tokens do not reach — the line keeps the ink its side of the patch gives it.
+// rows; this module owns what the keys do to what is drawn. The view the owner last chose and
+// whether lines wrap are remembered: `createDiffView` takes the settings they are kept in, every
+// draw and key reads them there, and `diffKey` writes a new one. A code line starts cut at the
+// pane's edge and `h`/`l` scroll it sideways, the gutter and its numbers staying where they are;
+// `w` wraps it instead, and the row it goes on in keeps the code column. `o`/`y` name the cursor's
+// line on GitHub, which the mount opens or copies. A code line's characters take the colours its
+// language gives them once `src/highlight.ts` has them; until then — and where the tokens do not
+// reach — the line keeps the ink its side of the patch gives it.
 
 import { paint, split, text, truncate, widthOf, type Color, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
 
@@ -18,13 +18,13 @@ import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
 import { BASE_ANCHOR, WORKING_TREE_ANCHOR, linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnswer, type NoteDraft, type NoteSide, type NoteWrite } from "../notes.ts";
 import type { Store } from "../store/index.ts";
-import { cutCells, cellsWidth, TAB_MARK, TAB_WIDTH, unitAt, wrapCells, type Cut, type Stretch } from "./cells.ts";
-import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, splitPanes, type Notice, type TabbedTitle, type TabTitle } from "./chrome.ts";
+import { cutCells, cellsWidth, wrapCells, type Stretch } from "./cells.ts";
+import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, type Notice, type TabbedTitle, type TabTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
 import { buildTree, clamp, drawTreeRows, flip, markOf, treeKey as keyTree, treeRows as rowsOf, type TreeNode, type TreeRow } from "./file-tree.ts";
-import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
 import type { DiffScope } from "./diff-scope.ts";
+import { drawInked } from "./draw-ink.ts";
 import type { PaneRow, PaneSink } from "./encode.ts";
 import { CONTINUED, FOLD } from "./icons.ts";
 import { movedTo, pageOf } from "./page.ts";
@@ -75,9 +75,8 @@ const CHOICES = {
   [DIFF_WRAP_SETTING]: ["on", "off"],
 } as const;
 
-/** What the Diff remembers, key by key, and what the value under it may be: one of a key's choices,
- * or a count of columns for the tree. */
-type DiffSettings = { [K in keyof typeof CHOICES]: (typeof CHOICES)[K][number] } & { [DIFF_TREE_WIDTH_SETTING]: string };
+/** What the Diff remembers, key by key: one of a key's choices. */
+type DiffSettings = { [K in keyof typeof CHOICES]: (typeof CHOICES)[K][number] };
 
 /** The part of the store the Diff's choices are kept in. */
 export type DiffSettingStore = Pick<Store, "setting" | "putSetting">;
@@ -98,9 +97,8 @@ const choiceOf = <K extends keyof typeof CHOICES>(settings: Pick<DiffSettingStor
 /** Whether the Files tree shows: the owner's choice, and shown until they make one. */
 export const treeShownIn = (settings: Pick<DiffSettingStore, "setting">): boolean => choiceOf(settings, DIFF_TREE_SETTING) !== "hidden";
 
-/** The tree's columns: its share of the Diff until the owner sets one, a `DIVIDER_STEP` at a time by
- * `<` and `>`, and never so narrow the tree has fewer than `TREE_MIN` columns or so wide the patch
- * has fewer than `PATCH_MIN`. */
+/** The tree's columns: its share of the Diff until the owner sets one, never so narrow the tree
+ * has fewer than `TREE_MIN` columns or so wide the patch has fewer than `PATCH_MIN`. */
 const TREE_SHARE = 30;
 const TREE_MIN = 20;
 const PATCH_MIN = 40;
@@ -227,21 +225,12 @@ export interface DiffView {
   /** The box a write just put in the Diff — `n12` — which the next draw puts the cursor on: the boxes
    * arrive with the page's next read of the store, so a view that just wrote does not hold it yet. */
   revealNote: string | null;
-  /** Whether the tree is on screen at all, as `F` last left it: read from the settings each time,
-   * like `treeWidth`, `wrap` and `split`, since a page over this one can change them. */
+  /** Whether the tree is on screen at all, as the page's `F` last left it: read from the settings
+   * each time, like `wrap` and `split`, since a page over this one can change them. */
   readonly treeShown: boolean;
-  /** The tree's columns: a drag's own while the mouse holds the edge, else the ones the settings keep;
-   * null follows the tree's own share of the Diff. The draw keeps it within what the two panes need. */
-  readonly treeWidth: number | null;
-  /** Where the drag has the tree's edge, which the settings take only when the button lets go: it says
-   * nothing once `dragging` is over. */
-  draggedWidth: number | null;
-  /** Where the last draw put the Diff: what the width's keys and the mouse measure the tree against.
-   * Null until the Diff has drawn. */
+  /** Where the last draw put the Diff: the box its Note composer opens over. Null until the Diff
+   * has drawn. */
   area: Rect | null;
-  /** Whether the mouse holds the tree's edge: a press on it starts the drag, and the button's
-   * let-go ends it. */
-  dragging: boolean;
   /** Whether long lines wrap under their code column instead of running off the edge, as `w` last
    * left it. */
   readonly wrap: boolean;
@@ -268,9 +257,9 @@ export interface DiffView {
 /** What the page gives the Diff: the settings the owner's choices are kept in, the PR's place on
  * GitHub, which the links name, and its Comments. */
 export interface DiffOptions {
-  /** The owner's choices, by `DIFF_VIEW_SETTING`, `DIFF_TREE_SETTING`, `DIFF_WRAP_SETTING` and
-   * `DIFF_TREE_WIDTH_SETTING`. Anything else under one, or nothing at all, is the default: the width
-   * decides the view, the tree shows, and lines are cut at the pane's edge. */
+  /** The owner's choices, by `DIFF_VIEW_SETTING`, `DIFF_TREE_SETTING` and `DIFF_WRAP_SETTING`.
+   * Anything else under one, or nothing at all, is the default: the width decides the view, the tree
+   * shows, and lines are cut at the pane's edge. */
   settings?: DiffSettingStore;
   /** The PR's repository, `owner/name`, and the commit its head is at: what a link to the cursor's
    * line names. Either missing, `o`/`y` say nothing. */
@@ -328,12 +317,7 @@ export function createDiffView(scope: DiffScope, files: readonly ChangedFile[], 
     get treeShown() {
       return treeShownIn(settings);
     },
-    get treeWidth() {
-      return this.dragging ? this.draggedWidth : treeWidthIn(settings);
-    },
-    draggedWidth: null,
     area: null,
-    dragging: false,
     get wrap() {
       return choiceOf(settings, DIFF_WRAP_SETTING) === "on";
     },
@@ -598,7 +582,7 @@ export interface DiffPanes {
 }
 
 /** Draws the Files tree and the patch in the rects a page chose for them, recording the box the
- * Diff spans for its width keys, its divider mouse and its Note composer. */
+ * Diff spans for its Note composer. */
 export function drawDiffPanes(
   frame: Frame,
   panes: DiffPanes,
@@ -613,10 +597,7 @@ export function drawDiffPanes(
   // inside it.
   view.area = panes.area;
   followSettings(view);
-  // A tree the page does not draw has no edge: the drag that held it ends with the last frame that
-  // drew it.
-  if (panes.tree === null) view.dragging = false;
-  else drawDiffTree(frame, panes.tree, view, log, focused);
+  if (panes.tree !== null) drawDiffTree(frame, panes.tree, view, log, focused);
   drawPatch(frame, panes.patch, view, theme, now, title, log, focused);
 }
 
@@ -1057,69 +1038,6 @@ function leftLimit(lines: readonly Line[], heightOf: (index: number) => number, 
   return widest <= columns ? 0 : widest - columns + 1;
 }
 
-/** The colour a token is drawn in, in the scheme the terminal chose: the highlighter hands back one
- * colour per scheme, and the palette says which the page it draws on is. */
-const tokenInk = (token: Token): Color => (palette().scheme === "dark" ? token.dark : token.light) as Color;
-
-/**
- * `slice` of a code line drawn from `x` on, each tab as a dim `TAB_MARK` and three spaces, and each other
- * character with the colour `tokens` gives the characters it covers, over the `base` style the line
- * would be drawn with otherwise. A cut says how many cells its head skips and how many it shows; a
- * wrapped stretch shows all of its own. Tokens cover the text they were made from: anything
- * uncovered keeps the line's ink.
- */
-function drawInked(frame: Frame, x: number, y: number, slice: Cut | Stretch, tokens: readonly Token[] | null, tone: (input: StyleInput) => number, base: StyleInput, muted: StyleInput, clip: Rect): void {
-  const { at, text: value } = slice;
-  const skip = "skip" in slice ? slice.skip : 0;
-  const width = "width" in slice ? slice.width : cellsWidth(value);
-  if (value === "" || width <= 0) return;
-  const arrow = tone({ ...base, ...muted, fg: muted.fg ?? "default" });
-  let tokenAt = 0;
-  let tokenStart = 0;
-  let tokenEnd = tokens?.[0]?.text.length ?? 0;
-  const tokenOf = (source: number): Token | null => {
-    if (tokens === null || at < 0) return null;
-    while (tokenAt < tokens.length && tokenEnd <= source) {
-      tokenStart = tokenEnd;
-      tokenAt++;
-      tokenEnd = tokenStart + (tokens[tokenAt]?.text.length ?? 0);
-    }
-    const token = tokens[tokenAt];
-    return token !== undefined && tokenStart <= source && source < tokenEnd ? token : null;
-  };
-  let offset = 0;
-  let remaining = width;
-  let first = true;
-  while (offset < value.length && remaining > 0) {
-    const unit = unitAt(value, offset);
-    const token = tokenOf(at < 0 ? -1 : at + offset);
-    const style = token === null ? tone(base) : tone({ ...base, fg: tokenInk(token) });
-    if (unit.tab) {
-      const head = first ? skip : 0;
-      let show = Math.min(TAB_WIDTH - head, remaining);
-      if (show <= 0) break;
-      if (head === 0) {
-        text(frame, x, y, TAB_MARK, arrow, clip);
-        x++;
-        show--;
-        remaining--;
-      }
-      if (show > 0) {
-        text(frame, x, y, " ".repeat(show), style, clip);
-        x += show;
-        remaining -= show;
-      }
-    } else {
-      if (unit.width > remaining) break;
-      text(frame, x, y, value.slice(offset, unit.end), style, clip);
-      x += unit.width;
-      remaining -= unit.width;
-    }
-    offset = unit.end;
-    first = false;
-  }
-}
-
 /** A code line cut to show from column `left` on, with the sketch's marks saying more of it is off to
  * the left and to the right, each token in the colour its language gave it. */
 function drawCut(frame: Frame, code: Code, row: Row, tokens: readonly Token[] | null, left: number, y: number, base: StyleInput, tone: (input: StyleInput) => number, muted: StyleInput, clip: Rect): void {
@@ -1322,8 +1240,8 @@ export function diffAnswer(
 
 /**
  * Where the rows a selection holds are, in one string: the row each pane's cursor is on, the anchors a
- * `z` chord asks the scroll for, the folds and the rows the boxes take, the view and the wrap, the
- * tree's width and whether it shows at all, and where the keys are — the question `d` asked about a row
+ * `z` chord asks the scroll for, the folds and the rows the boxes take, the view and the wrap,
+ * the tree's folds and whether it shows at all, and where the keys are — the question `d` asked about a row
  * is one of them, since the row it names is about to go. A key that leaves this string as it was moved
  * none of them: `y`/`o` name a line and `h`/`l`/`0` step sideways over the same rows, so none of the four
  * ends a selection. The sideways column is left out on purpose, and so is the selection's own end, which
@@ -1340,7 +1258,6 @@ const rowLayout = (view: DiffView): string =>
     view.wrap,
     view.split,
     view.treeShown,
-    view.treeWidth,
     [...view.folded].sort(),
     [...view.closed].sort(),
     view.boxes.map(boxRows),
@@ -1386,29 +1303,15 @@ function diffOwnKey(view: DiffView, key: Key, plain: boolean): boolean | PaneInt
     const anchor = plain ? (key.name === "enter" ? "top" : Z_CHORD[key.text]) : undefined;
     if (anchor !== undefined) return anchorKey(view, anchor);
   }
-  // The mouse moves the edge between the tree and the patch, whichever pane has the keys.
-  if (key.name === "mouse") return mouseKey(view, key);
   // `V` selects the cursor's code row and `c` writes a Note there: the patch's own keys, since both act
   // on the lines it shows.
   if (plain && key.text === "V") return startSelection(view);
   if (plain && key.text === "c") return startCompose(view);
 
-  if (key.name === "tab") {
-    // The tree is the only other side, so with it hidden there is nowhere to go.
-    if (!view.treeShown) return false;
-    view.focus = view.focus === "tree" ? "diff" : "tree";
-    return true;
-  }
-  if (plain && key.text === "F") {
-    remember(view, DIFF_TREE_SETTING, view.treeShown ? "hidden" : "shown");
-    if (!view.treeShown) view.focus = "diff";
-    return true;
-  }
-  // The tree's width is a choice like `F`: `<` and `>` move it four columns and `=` puts the share
-  // back. They are the tree's own keys, so a hidden tree has no width to move.
-  if (plain && key.alone && (key.text === "<" || key.text === ">" || key.text === "=")) return widthKey(view, key.text);
-  // `s` is a view choice like `F`, not a pane's: the last draw said which view is up, so the key
-  // flips it, and from now on the owner's choice wins at any width.
+  // `F` and `tab` are the page's, which owns which left pane shows and where the keys are; the
+  // Diff only draws the panes it is handed.
+  // `s` is a view choice, not a pane's: the last draw said which view is up, so the key flips it,
+  // and from now on the owner's choice wins at any width.
   if (plain && key.text === "s") {
     remember(view, DIFF_VIEW_SETTING, view.showsSplit ? "stacked" : "split");
     return true;
@@ -1455,56 +1358,6 @@ function anchorKey(view: DiffView, anchor: Anchor): boolean {
   const scroll = view.focus === "tree" ? view.tree : view.diff;
   scroll.anchor = anchor;
   return true;
-}
-
-/** Remembers the tree's width as the store spells it: its columns, or the empty value that means the
- * owner has chosen the tree's own share again. */
-const rememberWidth = (view: DiffView, width: number | null): void =>
-  remember(view, DIFF_TREE_WIDTH_SETTING, width === null ? "" : String(width));
-
-/** The tree's width as the divider holds it: its columns, or null for the tree's own share. */
-const dividerOf = (view: DiffView): Divider => ({ width: view.treeWidth, dragging: view.dragging });
-
-/** What the divider is told of this frame: the tree's columns as drawn, and the least and most the
- * two panes leave each other. */
-const treeRoom = (area: Rect, treeWidth: number | null): DividerRoom => ({
-  drawn: treeColumns(area.columns, treeWidth),
-  clamp: (width) => treeColumns(area.columns, width),
-});
-
-/**
- * `<`, `>` and `=` on the tree's width: four columns either way, and the share again. The keys step
- * from the width the last draw had room for, so a press at a pane's edge never takes the tree under
- * its least columns or the patch under its own. A diff no draw has shown has no width to move, and
- * neither has one whose tree is hidden.
- */
-function widthKey(view: DiffView, text: string): boolean {
-  const area = view.area;
-  if (area === null || !view.treeShown) return false;
-  const answer = dividerKey(dividerOf(view), text, treeRoom(area, view.treeWidth), null, (width) => rememberWidth(view, width));
-  if (answer === null) return false;
-  // A key pressed while the mouse holds the edge moves the drag's own width too.
-  view.draggedWidth = answer.state.width;
-  return true;
-}
-
-/**
- * The mouse on the tree's edge: the left button on its own column takes the width, a drag moves it,
- * and letting go ends the drag and remembers where it went. A press anywhere else, and a drag no
- * button holds, move nothing, so the Diff says it answered nothing. The page ends a drag whose edge
- * it stops drawing, as it does for its own panes.
- */
-function mouseKey(view: DiffView, key: Key): boolean {
-  const area = view.area;
-  if (area === null || !view.treeShown) return false;
-  // The edge is the blank column the split leaves between the panes, where the last draw put it.
-  const room = treeRoom(area, view.treeWidth);
-  const { edge } = splitPanes(area, [room.drawn, -100]);
-  const answer = dividerMouse(dividerOf(view), key, { ...room, edge }, (width) => rememberWidth(view, width));
-  if (answer === null) return false;
-  view.draggedWidth = answer.state.width;
-  view.dragging = answer.state.dragging;
-  return answer.answered;
 }
 
 /** `]`/`[` on the next or previous file, `}`/`{` on the next or previous hunk, whatever the focus.
@@ -1717,8 +1570,6 @@ export function keepPlace(view: DiffView, last: DiffView): void {
   view.left = last.left;
   view.roomy = last.roomy;
   view.area = last.area;
-  view.dragging = last.dragging;
-  view.draggedWidth = last.draggedWidth;
   view.halfZ = last.halfZ;
   view.composer = last.composer;
   view.deleting = last.deleting;
@@ -2075,14 +1926,11 @@ export const DIFF_SECTIONS: readonly HelpSection[] = [
     name: "Diff",
     entries: [
       ["a", "show all of the pull request's changes"],
-      ["tab / shift+tab", "focus tree / diff, or walk the Files, Diff and History beside it"],
       ["] / [", "next / previous file"],
       ["} / {", "next / previous hunk"],
       ["n / N", "next / previous Note or GitHub Comment, inline or outdated, opening the file that holds it"],
       ["zz / z space / z enter", "scroll so the cursor's row is centred, at the bottom, or at the top of the pane"],
       ["space", "fold/unfold: a folder or a file in the tree, the file under the patch's cursor, or a Note's box"],
-      ["F", "show/hide the tree (remembered)"],
-      ["< > =", "narrow, widen or reset the tree (remembered)"],
       ["s", "Split / Stacked (remembered)"],
       ["w", "wrap on/off (remembered)"],
       ["V", "select the cursor's line, to write a Note on more than one"],

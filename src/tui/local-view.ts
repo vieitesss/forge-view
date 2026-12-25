@@ -459,7 +459,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     const muted = styles.style(theme.muted);
     const rect = pageRect(frame, body);
     if (!column.columnShown()) column.endDrag();
-    if (diffView !== null) diffView.dragging = false;
 
     const loading = (pane: Rect): void => {
       if (pane.rows <= 0) return;
@@ -554,9 +553,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
   /** The page's keys: the focused pane's keys, the page's panes and `a`, and the `g` chords both
    * panes share. */
   function key(input: Key, frame: Frame): boolean | Intent {
-    // Any key that is not the mouse ends a divider drag, so a key like `?` or `/` opening its box
-    // over the page and closing again cannot leave the drag waiting for a release.
-    if (input.name !== "mouse") column.endDrag();
     const plain = !input.ctrl && !input.alt;
     const alone = input.alone;
     const branch = findBranch();
@@ -649,6 +645,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     breadcrumb: () => [repo, branchName],
     draw,
     key,
+    endDrag: () => column.endDrag(),
     hints: () =>
       column.focus === "history" ? LOCAL_HISTORY_HINTS : DIFF_HINTS,
     encode: () => {

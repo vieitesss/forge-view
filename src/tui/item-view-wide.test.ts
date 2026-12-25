@@ -938,6 +938,28 @@ test("a drag on the column's edge moves the Files tree, and the store keeps the 
   expect(page.store.setting("tui.diff.treeWidth")).toBe("55");
 });
 
+test("Debug's ctrl-o ends a drag on the Item page's divider", () => {
+  const page = show({ columns: 160, debug: true });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+  page.text();
+  page.app.press("3");
+  page.text();
+  const start = panesOf(page).divider;
+
+  // A press holds the divider; Debug answers ctrl-o ahead of the page, and escape leaves its pointer.
+  page.app.input(`\x1b[<0;${start + 1};10M`);
+  page.app.press("ctrl+o");
+  page.app.press("escape");
+  page.screen();
+  // ctrl-o ended the drag: a later drag moves nothing and a release stores no width.
+  page.app.input(`\x1b[<32;${start + 5};10M`);
+  page.screen();
+  expect(panesOf(page).divider).toBe(start);
+  page.app.input(`\x1b[<0;${start + 5};10m`);
+  expect(page.store.setting("tui.diff.treeWidth")).toBeNull();
+});
+
 test("a key that opens Help or Search ends a drag on the Item page's divider", () => {
   const page = show({ columns: 160 });
   page.store.track("acme/busy");

@@ -44,7 +44,7 @@ export interface CodeTab {
   refresh(): Promise<void>;
   /** Applies the scheduled default branch head check: reads only when the head moved or nothing is shown. */
   checked(check: DefaultBranchCheck): void;
-  /** The commit whose README is on screen, or null while none is. */
+  /** The commit whose drawn README or open file is on screen, or null while none is. */
   shownHead(): DefaultBranchHead | null;
   /** The open file's path and commit, or null while the README is shown. */
   shownFile(): { path: string; commit: string } | null;
@@ -74,6 +74,7 @@ const TOO_LARGE = "README is too large to show — press o to open it on GitHub.
 
 export function createCodeTab(deps: CodeDeps): CodeTab {
   const lines = markdownLines();
+  const fileLines = markdownLines();
   const scroll: ScrollBody = {
     top: 0,
     max: 0,
@@ -98,6 +99,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     clock: deps.clock,
     redraw: deps.redraw,
     githubTransport: deps.githubTransport,
+    markdown: fileLines,
   });
   const history = createCodeHistory(deps);
   const column = createWideColumn({
@@ -207,7 +209,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     const path = file.path();
     if (path === null) return;
     const entry = files.entry(path);
-    if (entry === null) file.missing(path, head.sha);
+    if (entry === null) file.missing(path, head.sha, files.loadedTruncated());
     else file.follow(entry, head.sha);
   }
 
@@ -327,9 +329,6 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     const plain = !input.ctrl && !input.alt;
     column.settleFocus();
     if (input.name === "mouse") return column.mouseKey(input, frame);
-    // Any key that is not the mouse ends a divider drag, so a key like `?` or `/` opening its box
-    // over Code and closing again cannot leave the drag waiting for a release.
-    column.endDrag();
     // `esc` closes an open file from either pane; with no file open it reaches the app's way back.
     if (input.name === "escape" && file.isOpen()) return showReadme();
     const answer = chord.feed(input);
@@ -536,13 +535,16 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     const focused = filesFocused();
     const inHistory = historyFocused();
     const onList = focused || inHistory;
+    const open = file.isOpen();
+    const pane = open ? "file" : "README";
+    const panePossessive = `${pane}'s`;
     return [
       {
         name: EVERYWHERE,
         entries: [
           [
             "j k, ↑ ↓",
-            focused ? "move in the tree" : inHistory ? "move in the History list" : "scroll the README",
+            focused ? "move in the tree" : inHistory ? "move in the History list" : `scroll the ${pane}`,
           ],
           ["d u, ctrl-d ctrl-u", "half a page"],
           [
@@ -563,32 +565,32 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
           ...(onList
             ? []
             : ([
-                ["w", "wrap the README's code, or cut it"],
-                ["← →", "step the README's code sideways"],
+                ["w", `wrap the ${panePossessive} code, or cut it`],
+                ["← →", `step the ${panePossessive} code sideways`],
               ] as HelpEntry[])),
           ["x", "untrack this repository"],
-          ["o", inHistory ? "open the selected commit on GitHub" : "open the README on GitHub"],
-          ["y", inHistory ? "copy the selected commit's link" : "copy the README's link"],
+          ["o", inHistory ? "open the selected commit on GitHub" : `open the ${pane} on GitHub`],
+          ["y", inHistory ? "copy the selected commit's link" : `copy the ${panePossessive} link`],
         ] as HelpEntry[],
       },
       {
         name: "Code",
         entries: [
-          ...(file.isOpen()
+          ...(open
             ? ([
                 ["gr", "close the file and show the README"],
                 ["esc", "close the open file, from either pane"],
-                ["enter l", "in Files, open a file, or focus the open one"],
               ] as HelpEntry[])
             : []),
+          ["enter l", "in Files, open a file, or focus the open one"],
           ...(column.columnShown()
-            ? [["tab / shift+tab", "switch between History, Files and the README"]] as HelpEntry[]
+            ? [["tab / shift+tab", `switch between History, Files and the ${pane}`]] as HelpEntry[]
             : []),
           ["H", "show or hide the History pane (remembered)"],
           ["gh", "focus the History list, showing it when hidden"],
           ["F", "show or hide the Files pane (remembered)"],
           ["gf", "focus the Files tree, showing it when hidden"],
-          ["go / gd", "focus the README"],
+          ["go / gd", `focus the ${pane}`],
           ...(column.columnShown() ? [["< > =", "narrow, widen or reset the left column"]] as HelpEntry[] : []),
         ] as HelpEntry[],
       },
@@ -612,7 +614,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
                 ["j k, ↑ ↓", "move in the History list"],
                 ["d u, ctrl-d ctrl-u", "half a page"],
                 ["gg / G", "first / last commit"],
-                ["tab / shift+tab", "switch to the Files pane or the README"],
+                ["tab / shift+tab", `switch to the Files pane or the ${pane}`],
                 ["o / y", "open or copy the selected commit on GitHub"],
               ] as HelpEntry[],
             },

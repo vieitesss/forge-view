@@ -263,6 +263,11 @@ const build = async (columns: number): Promise<Tui> => {
     },
   ];
   store.putCommitHistory("acme/busy", { sha: HEAD.oid, commits, nextCursor: null });
+  // A long cached blob so the open file answers its own scroll, wrap and sideways keys.
+  store.putBlobContents("acme/busy", "app-sha", {
+    kind: "text",
+    text: `${Array.from({ length: 80 }, (_, i) => `Line ${i + 1}.`).join("\n")}\n\n\`\`\`\n${"y".repeat(200)}\n\`\`\`\n`,
+  });
   const screen = (): string[] => {
     app.frame.redraw();
     app.settle();
@@ -318,12 +323,16 @@ const NO_PATCH = ["zz", "z"];
  * too: a break to fix in home.ts and repo-view.ts. */
 const PREVIEW_ONLY = ["←", "→"];
 
+/** `?` lists `enter` and `l` on Code because they work in the Files tree; the right pane refuses them. */
+const FILES_KEYS = ["enter", "l"];
+
 const STATES: readonly State[] = [
   { name: "Home", reach: [], headings: ["Home"], refused: [...NO_ISSUE, ...PREVIEW_ONLY] },
   {
     name: "the Repository view's Code",
     reach: ["r"],
     headings: ["Repository view", "Code"],
+    refused: FILES_KEYS,
   },
   {
     name: "the Repository view's Code with the Files tree focused",
@@ -331,14 +340,33 @@ const STATES: readonly State[] = [
     headings: ["Repository view", "Code", "Code, Files focused"],
   },
   {
+    name: "the Repository view's Code with the Files pane hidden",
+    reach: ["r", "F"],
+    headings: ["Repository view", "Code"],
+    refused: FILES_KEYS,
+  },
+  {
     name: "the Repository view's Code with the History pane focused",
     reach: ["r", "g", "h"],
     headings: ["Repository view", "Code", "Code, History focused"],
+    refused: FILES_KEYS,
   },
   {
     name: "the Repository view's Code with both left panes hidden",
     reach: ["r", "F", "H"],
     headings: ["Repository view", "Code"],
+    refused: FILES_KEYS,
+  },
+  {
+    name: "the Repository view's Code with a file open, keys on the file",
+    reach: ["r", "g", "f", "l", "j", "enter"],
+    headings: ["Repository view", "Code"],
+    refused: FILES_KEYS,
+  },
+  {
+    name: "the Repository view's Code with a file open, keys in Files",
+    reach: ["r", "g", "f", "l", "j", "enter", "g", "f"],
+    headings: ["Repository view", "Code", "Code, Files focused"],
   },
   {
     name: "the Repository view's PRs tab",
