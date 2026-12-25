@@ -18,10 +18,11 @@ import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
 import { BASE_ANCHOR, WORKING_TREE_ANCHOR, linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnswer, type NoteDraft, type NoteSide, type NoteWrite } from "../notes.ts";
 import type { Store } from "../store/index.ts";
-import { cutCells, cutText, cellsWidth, TAB_MARK, TAB_WIDTH, tailOf, unitAt, wrapCells, type Cut, type Stretch } from "./cells.ts";
+import { cutCells, cellsWidth, TAB_MARK, TAB_WIDTH, unitAt, wrapCells, type Cut, type Stretch } from "./cells.ts";
 import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, splitPanes, type Notice, type TabbedTitle, type TabTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
+import { buildTree, clamp, drawTreeRows, flip, markOf, treeKey as keyTree, treeRows as rowsOf, type TreeNode, type TreeRow } from "./file-tree.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
 import type { DiffScope } from "./diff-scope.ts";
 import type { PaneRow, PaneSink } from "./encode.ts";
@@ -394,31 +395,6 @@ export function revealLine(view: DiffView, path: string, line: number): void {
   view.diff.top = cursor;
 }
 
-/** A folder in the tree, with the folders that hold nothing but another folder folded into it. */
-interface Folder {
-  kind: "folder";
-  /** What the row says: `github/app`, under the `src` that holds it. */
-  label: string;
-  /** The folders folded into this row, as one path: `src/github/app`. This is what a fold names. */
-  path: string;
-  children: TreeNode[];
-}
-
-interface FileNode {
-  kind: "file";
-  /** The file's name alone: the folders above it are rows of their own. */
-  name: string;
-  entry: DiffFile;
-}
-
-type TreeNode = Folder | FileNode;
-
-/** A tree row as drawn: a node and how far in it sits. */
-interface TreeRow {
-  node: TreeNode;
-  depth: number;
-}
-
 /** A diff line as drawn: a file's header, one patch row across the pane, the two cells of a pair from
  * `pairRows`, one stop of a box of the pull request's Comments, or one line of the code an outdated box
  * was written on. */
@@ -432,67 +408,6 @@ type Line =
 /** A diff line that draws the patch: a file's header or one of its code rows, which a box is not and a
  * quote's code answers for on its own. */
 type PatchLine = Exclude<Line, { kind: "box" } | { kind: "quote" }>;
-
-const nameOf = (node: TreeNode): string => (node.kind === "folder" ? node.label : node.name);
-
-const byName = (a: TreeNode, b: TreeNode): number => (nameOf(a) < nameOf(b) ? -1 : nameOf(a) > nameOf(b) ? 1 : 0);
-
-/**
- * Folders before files, each by name, and every folder that holds one folder alone folded to one
- * row: the sketch's `.github/workflows/`, `src/` then `github/app/`.
- */
-function nest(nodes: TreeNode[]): TreeNode[] {
-  const folders = nodes.filter((node): node is Folder => node.kind === "folder").sort(byName).map(merge);
-  const files = nodes.filter((node): node is FileNode => node.kind === "file").sort(byName);
-  return [...folders, ...files];
-}
-
-function merge(folder: Folder): Folder {
-  let label = folder.label;
-  let path = folder.path;
-  let children = folder.children;
-  while (children.length === 1 && children[0]!.kind === "folder") {
-    const only = children[0] as Folder;
-    label = `${label}/${only.label}`;
-    path = only.path;
-    children = only.children;
-  }
-  return { kind: "folder", label, path, children: nest(children) };
-}
-
-/** The changed files as a tree, built once per draw from the paths GitHub sent. */
-function treeOf(files: DiffFile[]): TreeNode[] {
-  const root: TreeNode[] = [];
-  for (const entry of files) {
-    const parts = entry.file.path.split("/");
-    let level = root;
-    let path = "";
-    for (const part of parts.slice(0, -1)) {
-      path = path ? `${path}/${part}` : part;
-      let folder = level.find((node): node is Folder => node.kind === "folder" && node.path === path);
-      if (!folder) {
-        folder = { kind: "folder", label: part, path, children: [] };
-        level.push(folder);
-      }
-      level = folder.children;
-    }
-    level.push({ kind: "file", name: parts[parts.length - 1]!, entry });
-  }
-  return nest(root);
-}
-
-/** The tree's rows, top to bottom, with folded folders left out. */
-function treeRows(view: DiffView): TreeRow[] {
-  const rows: TreeRow[] = [];
-  const walk = (nodes: TreeNode[], depth: number): void => {
-    for (const node of nodes) {
-      rows.push({ node, depth });
-      if (node.kind === "folder" && !view.closed.has(node.path)) walk(node.children, depth + 1);
-    }
-  };
-  walk(treeOf(view.files), 0);
-  return rows;
-}
 
 /** The lines the last draw showed, and what it showed them for: the files by identity, what was
  * folded, the view, and the boxes' own folds. `folded` is a set the keys change where it sits, so
@@ -600,8 +515,6 @@ function diffLines(view: DiffView): Line[] {
   drawn = { files: view.files, folded, split: view.showsSplit, boxes: view.boxes, boxFolds, lines };
   return lines;
 }
-
-const clamp = (value: number, last: number): number => Math.max(0, Math.min(Math.max(0, last), value));
 
 /**
  * The line the pane starts at when the cursor's line sits where `anchor` asks: the rows its own line
@@ -729,60 +642,15 @@ export function drawDiff(
   drawDiffPanes(frame, { area: rect, tree: panes?.first ?? null, patch: panes?.second ?? rect }, view, theme, now, title, log, focused);
 }
 
-/** Where a name's extension starts: the first dot of its last segment, so `.test.ts` is one
- * extension and a dot in a folder above the name is not this name's business. `-1` when it has
- * none. */
-function extensionAt(name: string): number {
-  const segment = name.lastIndexOf("/") + 1;
-  const dot = name.indexOf(".", segment);
-  return dot > segment ? dot : -1;
-}
-
-/**
- * `name` cut to `columns` cells in the middle: its start, an ellipsis, its tail and, while there is
- * room for it, its extension. A tree that cut the tail alone drew two files of one folder alike
- * (`uid-…` twice), where the words that tell them apart sit past the start. The extension is paid
- * for before the room is split, and only while the name's own words keep three columns either side
- * of the mark: in a narrow tree `.test.ts` would fill the whole tail and say nothing the next file's
- * row does not say too, so the tail comes from the stem alone there (`uid…tems`, `uid…-ctl`). Both
- * ends come from one text at two places that never meet, so a stem too short to hold both gives way
- * to the whole name (`file…name`) rather than to its own start drawn twice (`file…file`).
- */
-export function truncateMiddle(name: string, columns: number): string {
-  if (widthOf(name) <= columns) return name;
-  // No room for a start, a mark and a tail: cut the tail, as any label too long for its pane goes.
-  if (columns < 3) return truncate(name, columns);
-  const room = columns - 1;
-  const dot = extensionAt(name);
-  const own = dot > 0 ? name.slice(dot) : "";
-  const whole = own !== "" && widthOf(own) + 6 <= room;
-  // Without the room for it, the tail is taken from the stem: `.test.ts` on its own says nothing the
-  // next file's row does not say too, and the word in front of it is what tells them apart.
-  const stem = dot > 0 ? name.slice(0, dot) : name;
-  const rest = room - (whole ? widthOf(own) : 0);
-  // The head and the tail are cut from one text at two places that never meet, so no character of the
-  // name is drawn twice. A stem no wider than the room cannot hold both: the whole name is cut
-  // instead (`file…name`), where cutting the stem alone drew its start at both ends (`file…file`).
-  const source = widthOf(stem) > rest ? stem : name;
-  const head = Math.floor(rest / 2);
-  return `${cutText(source, 0, head).text}…${tailOf(source, rest - head)}${whole ? own : ""}`;
-}
-
-/**
- * A folder's chain cut to `columns`: the deepest folder is the one that names the rows under it, so
- * it stays whole and the folders between it and the first are what goes (`e2e/…/github`), rather
- * than a cut that lands inside a segment (`e2e/_…s__/github`).
- */
-function shortenChain(label: string, columns: number): string {
-  if (widthOf(label) <= columns) return label;
-  const parts = label.split("/");
-  const elided = `${parts[0]}/…/${parts.at(-1)}`;
-  return parts.length > 2 && widthOf(elided) <= columns ? elided : truncateMiddle(label, columns);
+/** The tree's rows as the Diff asks for them: its changed files built into a tree and folded folders
+ * left out. */
+function treeRows(view: DiffView): TreeRow<DiffFile>[] {
+  return rowsOf(buildTree(view.files.map((entry) => ({ path: entry.file.path, entry }))), view.closed);
 }
 
 /** One tree row as the file writes it: a folder by its chain and whether it is folded, a file by its
  * whole path and the counts beside it, and how many of its Notes are still open. */
-const treeRowOf = (node: TreeNode, notes: number, folded: boolean): PaneRow =>
+const treeRowOf = (node: TreeNode<DiffFile>, notes: number, folded: boolean): PaneRow =>
   node.kind === "folder"
     ? [`${node.label}/`, folded ? "folded" : "open"]
     : [node.entry.file.path, `+${node.entry.file.additions} −${node.entry.file.deletions}`, ...(notes > 0 ? [`notes ${notes}`] : [])];
@@ -798,9 +666,6 @@ export function drawDiffTree(frame: Frame, rect: Rect, view: DiffView, log?: Pan
   // a Debug comment reads are the tree's own, so the counts row is the box's, not a row of its own.
   log?.open("tree", rect, { bd: "s", t: title });
   if (inner.columns <= 0 || inner.rows <= 0) return;
-  const { focusBg, markBg, tone: tones } = palette();
-  const band = styles.style({ bg: focusBg });
-  const faint = styles.style({ bg: markBg });
 
   // The tree's name sits on the box's top border; the whole Diff's counts keep the row under it.
   const added = view.files.reduce((sum, entry) => sum + entry.file.additions, 0);
@@ -821,43 +686,14 @@ export function drawDiffTree(frame: Frame, rect: Rect, view: DiffView, log?: Pan
   if (!focused) followPatch(view, rows);
   const height = Math.max(0, inner.rows - 1);
   settle(view.tree, () => 1, rows.length, height);
-
-  rows.slice(view.tree.top, view.tree.top + height).forEach((row, index) => {
-    const y = inner.y + 1 + index;
-    const here = view.tree.top + index === view.tree.cursor;
-    const on = focused && here;
-    // The tree's cursor is a band while the keys are in it, and the same row in a fainter tone while
-    // they are in the patch: "you are here" either way, without the band the keys are on.
-    const marked = !focused && here;
-    if (on) paint(frame, { x: inner.x, y, columns: inner.columns, rows: 1 }, band);
-    else if (marked) paint(frame, { x: inner.x, y, columns: inner.columns, rows: 1 }, faint);
-    // Every style carries the band, so the cursor runs unbroken under the counts it holds.
-    const under = (input: StyleInput): StyleInput => (marked ? { ...input, bg: markBg } : input);
-    const tone = (input: StyleInput): number => styles.style(on ? { ...input, bg: focusBg } : under(input));
-    const x = inner.x + row.depth * 2;
-    const node = row.node;
-    const noted = node.kind === "file" ? (open.get(node.entry.file.path) ?? 0) : 0;
-    log?.line(treeRowOf(node, noted, node.kind === "folder" && view.closed.has(node.path)));
-    // A folder leads with its fold marker; a file keeps that column blank, so both indent alike.
-    if (node.kind === "folder") {
-      const mark = view.closed.has(node.path) ? FOLD.closed : FOLD.open;
-      // The mark, the folder's chain and its slash: a chain longer than its row keeps its start and
-      // its deepest folder, which is the one that names the rows under it.
-      const room = Math.max(0, inner.x + inner.columns - x - widthOf(mark) - 2);
-      text(frame, x, y, `${mark} ${shortenChain(node.label, room)}/`, tone({ bold: on }), inner);
-      return;
-    }
-    const countsX = drawCounts(frame, inner, y, node.entry.file.additions, node.entry.file.deletions, tone);
-    // The columns between a file's indent and its counts, and the name cut to them. The two cells that
-    // set the name past the fold marker's column stay even when the name does not fit, so a cut name
-    // and its whole siblings start in one column; those two cells come out of the name instead.
-    const room = Math.max(0, countsX - 1 - x);
-    const pad = Math.min(2, room);
-    // A file's open Notes follow its name, in what the counts on the right leave of the row.
-    const mark = noted > 0 ? " · " + noted : "";
-    const name = truncateMiddle(node.name, Math.max(0, room - pad - widthOf(mark)));
-    text(frame, x, y, " ".repeat(pad) + name, tone({ bold: on }), inner);
-    if (mark !== "") text(frame, x + pad + widthOf(name), y, mark, tone({ fg: tones.muted }), inner);
+  const notesOn = (node: TreeNode<DiffFile>): number => (node.kind === "file" ? (open.get(node.entry.file.path) ?? 0) : 0);
+  drawTreeRows(frame, inner, rows, view.closed, view.tree, inner.y + 1, height, focused, {
+    counts: (frame, inner, y, node, tone) => drawCounts(frame, inner, y, node.entry.file.additions, node.entry.file.deletions, tone),
+    note: (node) => {
+      const noted = notesOn(node);
+      return noted > 0 ? ` · ${noted}` : "";
+    },
+    row: (node, folded) => log?.line(treeRowOf(node, notesOn(node), folded)),
   });
   // The cursor and the scroll the tree's keys stand on, as the file writes them.
   log?.at({ cur: view.tree.cursor, sc: view.tree.top });
@@ -1626,7 +1462,7 @@ function diffOwnKey(view: DiffView, key: Key, plain: boolean): boolean | PaneInt
     return true;
   }
 
-  return view.focus === "tree" ? treeKey(view, key, plain) : patchKey(view, key, plain);
+  return view.focus === "tree" ? treeKey(view, key) : patchKey(view, key, plain);
 }
 
 /** The two keys that complete a held `z` and type a character, and where each puts the cursor's row;
@@ -1765,27 +1601,8 @@ function foldedFile(lines: readonly Line[], view: DiffView, step: 1 | -1): strin
 function followPatch(view: DiffView, rows = treeRows(view)): void {
   const entry = fileAt(diffLines(view), view.diff.cursor);
   if (!entry) return;
-  const at = markOf(rows, entry);
+  const at = markOf(rows, entry.file.path);
   if (at !== null) view.tree.cursor = at;
-}
-
-/** The row that marks `entry` in the drawn `rows`: its own, or — a file inside a closed folder has no
- * row of its own — the row of the closed folder that holds it. Null when no row of the tree holds
- * the file at all. */
-function markOf(rows: TreeRow[], entry: DiffFile): number | null {
-  const own = rows.findIndex((row) => row.node.kind === "file" && row.node.entry === entry);
-  return own >= 0 ? own : holdingRow(rows, entry.file.path);
-}
-
-/** The drawn folder row that holds `path`: the deepest one whose own path is a prefix of it on a
- * segment boundary, so `a/b` never holds `a/bc/x.ts`. A file inside a closed folder has no row of
- * its own, so this is its row; null when no drawn folder holds it. */
-function holdingRow(rows: TreeRow[], path: string): number | null {
-  let held: number | null = null;
-  rows.forEach((row, at) => {
-    if (row.node.kind === "folder" && path.startsWith(`${row.node.path}/`)) held = at;
-  });
-  return held;
 }
 
 /**
@@ -1940,9 +1757,8 @@ export function keepPlace(view: DiffView, last: DiffView): void {
     if (was !== undefined && was.comment.resolved === box.comment.resolved) box.folded = was.folded;
   }
 
-  const rowPath = ({ node }: TreeRow): string => (node.kind === "folder" ? node.path : node.entry.file.path);
   const wasRow = treeRows(last)[last.tree.cursor];
-  const row = wasRow === undefined ? -1 : treeRows(view).findIndex((each) => rowPath(each) === rowPath(wasRow));
+  const row = wasRow === undefined ? -1 : treeRows(view).findIndex((each) => each.node.path === wasRow.node.path);
   view.tree = { ...last.tree, cursor: row < 0 ? last.tree.cursor : row };
   view.tree.top = Math.max(0, last.tree.top + view.tree.cursor - last.tree.cursor);
 
@@ -2059,14 +1875,6 @@ function noteDraft(view: DiffView, head: string, lines: readonly Line[], picked:
   };
 }
 
-/** Flips one name's fold in the set that holds it — a folder in `closed`, a file in `folded` — and
- * says what it is now: true folded, false open again. */
-function flip(set: Set<string>, name: string): boolean {
-  const folded = !set.delete(name);
-  if (folded) set.add(name);
-  return folded;
-}
-
 /** What the Diff says when a box key would write something Forge View may not write: GitHub Comments are
  * GitHub's, and only what the owner wrote is the owner's to change or delete. */
 const GITHUB_READ_ONLY = "GitHub Comments are read-only in Forge View";
@@ -2179,52 +1987,18 @@ function openComposer(view: DiffView, title: ComposeTitle, save: ComposeSave, bo
   return true;
 }
 
-function treeKey(view: DiffView, key: Key, plain: boolean): boolean {
-  const rows = treeRows(view);
-  const last = rows.length - 1;
-  if (moveKey(view.tree, key, last)) return true;
-
-  const at = clamp(view.tree.cursor, last);
-  const row = rows[at];
-  if (!row) return false;
-  const node = row.node;
-
-  // `space` is the one fold toggle: the folder's open state, or the file's patch in the diff, which
-  // the keys do not leave the tree for.
-  if (plain && key.text === " ") {
-    if (node.kind === "folder") flip(view.closed, node.path);
-    else flip(view.folded, node.entry.file.path);
-    return true;
-  }
-  // `enter` and `l` never fold a folder back: `l` unfolds it, and `enter` is nothing there. On a
-  // file both go to its patch, where the keys then are and the cursor sits on its header.
-  if (key.name === "enter" || (plain && key.text === "l")) {
-    if (node.kind === "folder") {
-      if (plain && key.text === "l") view.closed.delete(node.path);
-      return true;
-    }
-    const entry = node.entry;
-    view.folded.delete(entry.file.path);
-    view.focus = "diff";
-    const header = diffLines(view).findIndex((line) => line.kind === "file" && line.entry === entry);
-    view.diff.cursor = Math.max(0, header);
-    view.diff.top = view.diff.cursor;
-    return true;
-  }
-  // `h` climbs: an open folder closes, and a closed folder or a file goes to the folder that holds
-  // it, so a repeated `h` walks up the tree folding as it goes and stops at the top. A merged chain
-  // like `skills/firestartr/firestartr/` is one row, and its own path never holds itself, so a closed
-  // folder lands on the row it sits under rather than on a segment of its path.
-  if (plain && key.text === "h") {
-    if (node.kind === "folder" && !view.closed.has(node.path)) {
-      view.closed.add(node.path);
-      return true;
-    }
-    const above = holdingRow(rows, node.kind === "folder" ? node.path : node.entry.file.path);
-    if (above !== null) view.tree.cursor = above;
-    return true;
-  }
-  return false;
+function treeKey(view: DiffView, key: Key): boolean {
+  return keyTree(treeRows(view), view.tree, view.closed, key, {
+    fold: (node) => flip(view.folded, node.path),
+    open: (node) => {
+      const entry = node.entry;
+      view.folded.delete(node.path);
+      view.focus = "diff";
+      const header = diffLines(view).findIndex((line) => line.kind === "file" && line.entry === entry);
+      view.diff.cursor = Math.max(0, header);
+      view.diff.top = view.diff.cursor;
+    },
+  });
 }
 
 function patchKey(view: DiffView, key: Key, plain: boolean): boolean {
