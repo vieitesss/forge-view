@@ -13,6 +13,7 @@ import type { Store } from "../store/index.ts";
 import { drawClosedTab, drawPane, drawPaneMarks, drawRail, drawWord, paneTitleWords } from "./chrome.ts";
 import { gChord } from "./chord.ts";
 import { createCodeFile } from "./code-file.ts";
+import { encodeSegments } from "./diff-view.ts";
 import { createCodeFiles, FILES_TITLE } from "./code-files.ts";
 import type { PaneSink } from "./encode.ts";
 import { markdownLines } from "./markdown.ts";
@@ -163,8 +164,17 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     return file.path() ?? (view.kind === "readme" ? view.readme.path : "Code");
   }
 
-  /** The README's GitHub page, when one is on screen. */
+  /** The GitHub page of the open file, or of the README when no file is open. */
   function urlOf(): string | null {
+    if (file.isOpen()) {
+      const commit = file.commit();
+      const path = file.path();
+      if (commit !== null && path !== null) {
+        const at = encodeSegments(commit);
+        if (file.isSubmodule()) return `https://github.com/${deps.repo}/tree/${at}`;
+        return `https://github.com/${deps.repo}/blob/${at}/${encodeSegments(path)}`;
+      }
+    }
     return view.kind === "readme" ? view.readme.htmlUrl : null;
   }
 

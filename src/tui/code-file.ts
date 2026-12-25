@@ -111,6 +111,10 @@ export interface CodeFile {
   close(): void;
   /** The open file's path, or null. */
   path(): string | null;
+  /** The commit the open file belongs to, or null. */
+  commit(): string | null;
+  /** Whether the open entry is a submodule. */
+  isSubmodule(): boolean;
   /** Starts a waiting read once the poller's back-off has cleared. */
   retry(): void;
   /** Rereads a failed open file, as Enter in Files or `R` asks. */
@@ -383,6 +387,8 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     isOpen: () => open !== null,
     close,
     path: () => open?.path ?? null,
+    commit: () => open?.commit ?? null,
+    isSubmodule: () => open?.entry.kind === "submodule",
     retry,
     reread,
     key: (input) => {

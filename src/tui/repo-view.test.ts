@@ -2978,6 +2978,82 @@ test("esc with no file open leaves Code, and q and h still leave it with a file 
   }
 });
 
+test("o and y on an open file use its GitHub page at the shown commit from either pane", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const path = "src/my file#1?.ts";
+  store.putBlobContents("acme/busy", "weird-sha", { kind: "text", text: "weird line\n" });
+  const cachedReadme = readmeOf("# Cached README", "README.md");
+  const tree = fileTree([{ path, kind: "file", sha: "weird-sha", size: 11 }]);
+  const requests: GhRequest[] = [];
+  const transport = branchTransport({ requests, readmes: { [CODE_SHA]: cachedReadme } });
+  const screen = await openCode(transport, {
+    columns: 120,
+    rows: 24,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  const expected = `https://github.com/acme/busy/blob/${CODE_SHA}/src/my%20file%231%3F.ts`;
+
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("l");
+  screen.app.press("j");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("weird line");
+  expect(screen.text()).toMatch(/┏ src\/my file#1\?\.ts ━/);
+
+  screen.app.press("o");
+  expect(screen.opened).toEqual([expected]);
+
+  screen.app.press("g");
+  screen.app.press("f");
+  expect(screen.text()).toMatch(/┌ src\/my file#1\?\.ts ─/);
+  screen.app.press("y");
+  expect(screen.app.copied()).toEqual([expected]);
+});
+
+test("o and y on an open submodule use its tree page, and a too-large file still opens", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const cachedReadme = readmeOf("# Cached README", "README.md");
+  const tree = fileTree([
+    { path: "big.bin", kind: "file", sha: "big-sha", size: 2_500_000 },
+    { path: "sub", kind: "submodule", sha: "sub-sha", size: null },
+  ]);
+  const requests: GhRequest[] = [];
+  const transport = branchTransport({ requests, readmes: { [CODE_SHA]: cachedReadme } });
+  const screen = await openCode(transport, {
+    columns: 120,
+    rows: 24,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("file too large to show · 2.5 MB");
+  screen.app.press("o");
+  expect(screen.opened).toEqual([`https://github.com/acme/busy/blob/${CODE_SHA}/big.bin`]);
+
+  screen.app.press("escape");
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("submodule · no contents here");
+  const treeUrl = `https://github.com/acme/busy/tree/${CODE_SHA}`;
+  screen.app.press("o");
+  expect(screen.opened).toEqual([`https://github.com/acme/busy/blob/${CODE_SHA}/big.bin`, treeUrl]);
+  screen.app.press("y");
+  expect(screen.app.copied()).toEqual([treeUrl]);
+});
+
 test("an open file wraps with blank gutters, shares the README's wrap setting, and steps sideways unwrapped", async () => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
