@@ -13,9 +13,11 @@ import type { Store } from "../store/index.ts";
 import { drawClosedTab, drawPane, drawPaneMarks, drawRail, drawWord, paneTitleWords } from "./chrome.ts";
 import { gChord } from "./chord.ts";
 import { createCodeFile } from "./code-file.ts";
-import { encodeSegments } from "./diff-view.ts";
 import { createCodeFiles, FILES_TITLE } from "./code-files.ts";
+import { createCodeHistory, HISTORY_TITLE } from "./code-history.ts";
+import { encodeSegments } from "./diff-view.ts";
 import type { PaneSink } from "./encode.ts";
+import { ITEM_HISTORY_SETTING } from "./item-view.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
 import { drawMarkdownBody, keyScrollBody, type ScrollBody } from "./scroll-body.ts";
@@ -99,8 +101,10 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     githubTransport: deps.githubTransport,
     markdown: fileLines,
   });
+  const history = createCodeHistory(deps);
   const column = createWideColumn({
     store: deps.store,
+    historySetting: ITEM_HISTORY_SETTING,
     hasFiles: () => true,
     diffView: () => null,
     forgetChord: () => chord.forget(),
@@ -124,6 +128,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     retryRead = false;
     readmeSettled = false;
     files.clear();
+    history.clear();
     file.close();
   }
 
@@ -171,8 +176,9 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     return file.path() ?? (view.kind === "readme" ? view.readme.path : "Code");
   }
 
-  /** The GitHub page of the open file, or of the README when no file is open. */
+  /** The GitHub page of the focused commit, open file, or README when no file is open. */
   function urlOf(): string | null {
+    if (historyFocused()) return history.url();
     if (file.isOpen()) {
       const commit = file.commit();
       const path = file.path();
@@ -189,6 +195,14 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   function syncFiles(): void {
     const head = viewHead();
     files.sync(head?.sha ?? null, readmeSettled && !(refreshScheduled || reading));
+  }
+
+  /** Keeps the History pane's cached first page in step with the commit on screen and reads the
+   * first page once the README has settled and its tree is on hand or has failed. */
+  function syncHistory(): void {
+    const head = viewHead();
+    const ready = head !== null && readmeSettled && !(refreshScheduled || reading) && files.settled(head.sha);
+    history.sync(head?.sha ?? null, ready);
   }
 
   /** Follows an open file's path into the commit the README now shows, once its tree is loaded. */
@@ -226,12 +240,12 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     return column.focus === "files" && column.filesShown();
   }
 
-  /** Whether the Files pane is drawn beside the README. */
-  function filesShown(): boolean {
-    return column.filesShown();
+  /** The pane with the keys is the History list, drawn above the Files tree. */
+  function historyFocused(): boolean {
+    return column.focus === "history" && column.historyShown();
   }
 
-  /** Draws the page: the Files pane beside the README in the left column. */
+  /** Draws the page: the History and Files panes beside the README in the left column. */
   function draw(frame: Frame, box: Rect, log: PaneSink): void {
     if (!cacheRead) readCache();
     // An untracked repository is drawn as untracked at once, even if it left the Allowlist after
@@ -254,11 +268,20 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     syncWrap();
     syncFiles();
     syncFile();
+    syncHistory();
     const before = column.focus;
     column.settleFocus();
     if (column.focus !== before) chord.forget();
     const layout = column.columnOf(pageRect(frame, box));
-    if (layout.rail !== null) drawRail(frame, layout.rail, ["F"]);
+    if (layout.rail !== null) drawRail(frame, layout.rail, ["H", "F"]);
+    if (layout.history !== null) {
+      if (layout.historyFolded) {
+        drawClosedTab(frame, layout.history, HISTORY_TITLE);
+        log.open("hist", layout.history, { t: paneTitleWords(HISTORY_TITLE) });
+      } else {
+        history.draw(frame, layout.history, log, filesWord(), column.focus === "history");
+      }
+    }
     if (layout.files !== null) {
       if (layout.filesFolded) {
         drawClosedTab(frame, layout.files, FILES_TITLE);
@@ -270,7 +293,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     const readmeBox = layout.right;
     const title = titleOf();
     log.open("code", readmeBox, { bd: "s", t: title });
-    const inner = drawPane(frame, readmeBox, { title, focused: !filesFocused() });
+    const inner = drawPane(frame, readmeBox, { title, focused: column.focus === "diff" });
     const failure =
       error === null || inner.rows <= 0
         ? []
@@ -314,15 +337,14 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     const answer = chord.feed(input);
     if (answer === "held") return true;
     if (answer === "gg") {
+      if (historyFocused()) return history.top();
       if (filesFocused()) return files.top();
       if (file.isOpen()) return file.top();
       scroll.top = 0;
       return true;
     }
     if (answer === "second" && plain) {
-      // Code has no History pane, so `gh` is consumed here rather than reaching the app's `h` or
-      // the tree below it.
-      if (input.text === "h") return true;
+      if (input.text === "h") return column.focusLeft("history");
       if (input.text === "r" && file.isOpen()) return showReadme();
       if (input.text === "p") return showTab("prs");
       if (input.text === "i") return showTab("issues");
@@ -338,7 +360,9 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     }
     // The column answers F, tab and the width keys wherever the keys sit.
     if (column.paneKey(input, frame)) return true;
-    if (filesFocused()) {
+    if (historyFocused()) {
+      if (history.key(input)) return true;
+    } else if (filesFocused()) {
       if (
         files.key(input, (entry, path) => {
           const head = viewHead();
@@ -413,7 +437,11 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       deps.redraw();
     }
     const head = viewHead();
-    if (head !== null) files.retry(head.sha);
+    if (head !== null) {
+      files.retry(head.sha);
+      history.retry(head.sha);
+      if (readmeSettled && !reading && files.settled(head.sha)) history.sync(head.sha, true);
+    }
     file.retry();
   }
 
@@ -440,6 +468,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         retryRead = false;
         readmeSettled = false;
         files.clear();
+        history.clear();
         file.close();
         return;
       }
@@ -455,7 +484,10 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       error = null;
       retryRead = false;
       readmeSettled = true;
-      files.readAfterReadme(head.sha);
+      void files.readAfterReadme(head.sha).then(() => {
+        const shown = viewHead();
+        if (shown !== null && shown.sha === head.sha && isTracked()) history.readAfterTree(head.sha);
+      });
     } catch (failure) {
       if (failure instanceof RateLimited) deps.poller.backOff(failure);
       error = failure instanceof Error ? failure.message : String(failure);
@@ -470,13 +502,28 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
    * common tail. `o y link` and `R reload` are the tail's, as on every screen. */
   function hints(): string {
     const open = file.isOpen() ? ["gr readme"] : [];
+    if (historyFocused()) {
+      return [
+        ...open,
+        "j/k move",
+        "d/u page",
+        "gg/G ends",
+        "tab",
+        "H history",
+        "gh history",
+        "F files",
+        "gf files",
+        "go/gd",
+        "< > =",
+      ].join(" · ");
+    }
     if (filesFocused()) {
-      return [...open, "j/k move", "space fold", "l unfold", "h climb", "tab", "F files", "gf files", "go/gd", "< > =", "x untrack"].join(" · ");
+      return [...open, "j/k move", "space fold", "l unfold", "h climb", "tab", "H history", "F files", "gf files", "go/gd", "< > =", "x untrack"].join(" · ");
     }
     const keys = [...open, "j/k scroll", "d/u page", "gg/G ends", "w wrap"];
-    if (filesShown()) keys.push("tab");
-    keys.push("F files", "gf files", "go/gd");
-    if (filesShown()) keys.push("< > =", "1/2/3 gp/gi");
+    if (column.columnShown()) keys.push("tab");
+    keys.push("H history", "F files", "gf files", "go/gd");
+    if (column.columnShown()) keys.push("< > =", "1/2/3 gp/gi");
     else keys.push("1/2/3 gp/gi", "x untrack");
     return keys.join(" · ");
   }
@@ -490,6 +537,8 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
    * Repository view's own, as the Code tab takes them. */
   function help(): readonly HelpSection[] {
     const focused = filesFocused();
+    const inHistory = historyFocused();
+    const onList = focused || inHistory;
     const open = file.isOpen();
     const pane = open ? "file" : "README";
     const panePossessive = `${pane}'s`;
@@ -497,9 +546,15 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       {
         name: EVERYWHERE,
         entries: [
-          ["j k, ↑ ↓", focused ? "move in the tree" : `scroll the ${pane}`],
+          [
+            "j k, ↑ ↓",
+            focused ? "move in the tree" : inHistory ? "move in the History list" : `scroll the ${pane}`,
+          ],
           ["d u, ctrl-d ctrl-u", "half a page"],
-          ["gg / G", focused ? "first / last row" : "first line / last line"],
+          [
+            "gg / G",
+            focused ? "first / last row" : inHistory ? "first / last commit" : "first line / last line",
+          ],
           ["/", "open Search"],
           ["R", file.isOpen() ? "reload the branch and repository, retry the file" : "reload the default branch and this repository"],
           ["?", "this help (? or esc closes it)"],
@@ -511,15 +566,15 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         name: "Repository view",
         entries: [
           ["1 2 3, gp gi", "Code / PRs / Issues"],
-          ...(focused
+          ...(onList
             ? []
             : ([
                 ["w", `wrap the ${panePossessive} code, or cut it`],
                 ["← →", `step the ${panePossessive} code sideways`],
               ] as HelpEntry[])),
           ["x", "untrack this repository"],
-          ["o", `open the ${pane} on GitHub`],
-          ["y", `copy the ${panePossessive} link`],
+          ["o", inHistory ? "open the selected commit on GitHub" : `open the ${pane} on GitHub`],
+          ["y", inHistory ? "copy the selected commit's link" : `copy the ${panePossessive} link`],
         ] as HelpEntry[],
       },
       {
@@ -532,11 +587,15 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
               ] as HelpEntry[])
             : []),
           ["enter l", "in Files, open a file, or focus the open one"],
-          ...(filesShown() ? [["tab / shift+tab", `switch between the Files pane and the ${pane}`]] as HelpEntry[] : []),
+          ...(column.columnShown()
+            ? [["tab / shift+tab", `switch between History, Files and the ${pane}`]] as HelpEntry[]
+            : []),
+          ["H", "show or hide the History pane (remembered)"],
+          ["gh", "focus the History list, showing it when hidden"],
           ["F", "show or hide the Files pane (remembered)"],
           ["gf", "focus the Files tree, showing it when hidden"],
           ["go / gd", `focus the ${pane}`],
-          ...(filesShown() ? [["< > =", "narrow, widen or reset the left column"]] as HelpEntry[] : []),
+          ...(column.columnShown() ? [["< > =", "narrow, widen or reset the left column"]] as HelpEntry[] : []),
         ] as HelpEntry[],
       },
       ...(focused
@@ -547,6 +606,20 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
                 ["space", "fold or unfold the folder"],
                 ["l", "unfold the folder"],
                 ["h", "close an open folder, or go to the folder that holds the row"],
+              ] as HelpEntry[],
+            },
+          ]
+        : []),
+      ...(inHistory
+        ? [
+            {
+              name: "Code, History focused",
+              entries: [
+                ["j k, ↑ ↓", "move in the History list"],
+                ["d u, ctrl-d ctrl-u", "half a page"],
+                ["gg / G", "first / last commit"],
+                ["tab / shift+tab", `switch to the Files pane or the ${pane}`],
+                ["o / y", "open or copy the selected commit on GitHub"],
               ] as HelpEntry[],
             },
           ]

@@ -31,6 +31,7 @@ import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING } from "./diff-view.ts";
 import { NO_COMMITS } from "./github-testing.ts";
 import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
+import { ITEM_HISTORY_SETTING } from "./item-view.ts";
 import { LIGHT } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import { repoScreen } from "./repo-view.ts";
@@ -231,6 +232,34 @@ const jsonAnswer = (body: unknown, status = 200, headers: Record<string, string>
 const headAnswer = (head: DefaultBranchHead | null): GhResponse =>
   jsonAnswer({ data: { repository: { defaultBranchRef: head === null ? null : { name: head.name, target: { oid: head.sha } } } } });
 
+const historyPage = (
+  commits: readonly { oid: string; headline: string }[],
+  endCursor: string | null = null,
+): GhResponse =>
+  jsonAnswer({
+    data: {
+      repository: {
+        nameWithOwner: "acme/busy",
+        object: {
+          history: {
+            pageInfo: { hasNextPage: endCursor !== null, endCursor },
+            nodes: commits.map(({ oid, headline }) => ({
+              oid,
+              abbreviatedOid: oid.slice(0, 7),
+              message: headline,
+              committedDate: "2026-11-30T23:00:00.000Z",
+              url: `https://github.com/acme/busy/commit/${oid}`,
+              author: { name: "owner", user: { login: "owner" } },
+              associatedPullRequests: { nodes: [] },
+            })),
+          },
+        },
+      },
+    },
+  });
+
+const historyAnswer = (sha: string): GhResponse => historyPage([{ oid: sha, headline: "A commit" }]);
+
 const readmeAnswer = (readme: Readme | null): GhResponse =>
   readme === null
     ? jsonAnswer("not found", 404)
@@ -269,7 +298,13 @@ const branchTransport = (options: {
     options.requests.push(request);
     const override = await options.onRequest?.(request);
     if (override !== undefined) return override;
-    if (request.path === "graphql") return headAnswer(options.head === undefined ? BRANCH_HEAD : options.head);
+    if (request.path === "graphql") {
+      const body = request.body ?? "";
+      if (body.includes("query CommitHistory")) {
+        return historyAnswer((JSON.parse(body) as { variables: { sha: string } }).variables.sha);
+      }
+      return headAnswer(options.head === undefined ? BRANCH_HEAD : options.head);
+    }
     const ref = /^repos\/acme\/busy\/readme\?ref=(.+)$/.exec(request.path)?.[1];
     if (ref !== undefined) return readmeAnswer(options.readmes?.[ref] ?? null);
     const treeRef = /^repos\/acme\/busy\/git\/trees\/([^?]+)\?recursive=1$/.exec(request.path)?.[1];
@@ -355,6 +390,7 @@ const liveCode = async (
   transport: GhTransport,
   options: {
     cached?: { head: DefaultBranchHead | null; readme?: Readme | null; trees?: Record<string, CommitTree> };
+    history?: Parameters<Store["putCommitHistory"]>[1];
     itemAsRepo?: boolean;
     backedOffFor?: number;
     debug?: boolean;
@@ -373,6 +409,7 @@ const liveCode = async (
     }
     for (const [sha, tree] of Object.entries(options.cached.trees ?? {})) store.putCommitTree("acme/busy", sha, tree);
   }
+  if (options.history !== undefined) store.putCommitHistory("acme/busy", options.history);
   const timer = liveTimer();
   const poller = createPoller({
     store,
@@ -1239,6 +1276,7 @@ test("Code opens on the cached README at once, then reads the head once after th
   expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
     "POST graphql",
     `GET repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`,
+    "POST graphql",
   ]);
   expect(after).toContain("Cached body.");
   expect(after).toContain("main @ a1b2c3d · fetched just now");
@@ -1248,7 +1286,7 @@ test("Code opens on the cached README at once, then reads the head once after th
   screen.app.press("2");
   screen.app.press("1");
   await screen.tick();
-  expect(requests).toHaveLength(2);
+  expect(requests).toHaveLength(3);
 });
 
 test("R twice while a Code read is in flight makes one head request", async () => {
@@ -1259,13 +1297,15 @@ test("R twice while a Code read is in flight makes one head request", async () =
     requests,
     head: BRANCH_HEAD,
     readmes: { [CODE_SHA]: cachedReadme },
-    onRequest: (request) => (request.path === "graphql" ? gate.promise : undefined),
+    onRequest: (request) =>
+      request.path === "graphql" && !(request.body ?? "").includes("query CommitHistory") ? gate.promise : undefined,
   });
   const screen = await openCode(transport, { columns: 120, rows: 30, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
 
   // The first frame's read reaches the head request and waits there.
   await screen.tick();
-  const headRequests = (): number => requests.filter((request) => request.path === "graphql").length;
+  const headRequests = (): number =>
+    requests.filter((request) => request.path === "graphql" && !(request.body ?? "").includes("query CommitHistory")).length;
   expect(headRequests()).toBe(1);
 
   // Each R asks to reload while that read is in flight; both must wait for it, not start another.
@@ -1299,6 +1339,7 @@ test("Code says loading until its head and README arrive, and says a commit has 
     `GET repos/acme/busy/readme?ref=${CODE_SHA}`,
     `GET repos/acme/busy/commits/${CODE_SHA}`,
     `GET repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`,
+    "POST graphql",
   ]);
   expect(after).toContain("This commit has no README.");
   expect(after).not.toContain("loading…");
@@ -1337,6 +1378,7 @@ test("Code says a cached commit has no README at once and only checks its head",
   expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
     "POST graphql",
     `GET repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`,
+    "POST graphql",
   ]);
   expect(after).toContain("This commit has no README.");
   expect(trail(screen)).toContain("main @ a1b2c3d");
@@ -1552,6 +1594,7 @@ test("a rate-limited read backs off, keeps the README, and starts no read until 
     "POST graphql",
     `GET repos/acme/busy/readme?ref=${NEXT_SHA}`,
     `GET repos/acme/busy/git/trees/${NEXT_SHA}?recursive=1`,
+    "POST graphql",
   ]);
   expect(after).toContain("New body.");
   expect(after).not.toContain("Old body.");
@@ -1656,7 +1699,7 @@ test("Item keys do nothing on Code and its footer and help do not offer them", a
   const screen = await openCode(NO_COMMITS, { columns: 160, rows: 30, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
 
   expect(screen.screen().at(-1)).toBe(
-    "j/k scroll · d/u page · gg/G ends · w wrap · tab · F files · gf files · go/gd · < > = · 1/2/3 gp/gi · o y link · R reload · / search · ? help · q back",
+    "j/k scroll · d/u page · gg/G ends · w wrap · tab · H history · F files · gf files · go/gd · < > = · o y link · R reload · / search · ? help · q back",
   );
   const before = screen.text();
   for (const key of ["c", "L", "t", "p", "enter"]) {
@@ -2011,7 +2054,7 @@ test("a failed head read retries on the next check even when the head has not mo
   server.requests.length = 0;
 
   const retried = await screen.pollText();
-  expect(server.requests.map((request) => request.path)).toEqual([COMMITS_PATH, "graphql"]);
+  expect(server.requests.map((request) => request.path)).toEqual([COMMITS_PATH, "graphql", "graphql"]);
   expect(retried).toContain("Old body.");
   expect(retried).not.toContain("could not refresh");
 });
@@ -2033,12 +2076,328 @@ test("Code reads the commit's tree after its README at 40 columns, then from the
     "POST graphql",
     `GET repos/acme/busy/readme?ref=${CODE_SHA}`,
     `GET repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`,
+    "POST graphql",
   ]);
   expect(screen.store.getCommitTree("acme/busy", CODE_SHA)?.value.entries.map((entry) => entry.path)).toEqual(["README.md", "src", "src/app.ts"]);
 
   const second = await openCode(transport, { columns: 150, rows: 24, store: screen.store, clock: screen.clock });
   await second.tick();
   expect(treePaths()).toHaveLength(1);
+});
+
+test("Code reads the History pane after its tree, says a failure, and retries on R", async () => {
+  const requests: GhRequest[] = [];
+  let historyFails = true;
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: readmeOf("# README\n\nBody.") },
+    trees: { [CODE_SHA]: rawTree(["README.md"]) },
+    onRequest: (request) =>
+      historyFails && request.path === "graphql" && (request.body ?? "").includes("query CommitHistory")
+        ? jsonAnswer({ message: "history boom" }, 500)
+        : undefined,
+  });
+  const screen = await openCode(transport, { columns: 150, rows: 30 });
+  await screen.tick();
+  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+    "POST graphql",
+    `GET repos/acme/busy/readme?ref=${CODE_SHA}`,
+    `GET repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`,
+    "POST graphql",
+  ]);
+  expect(screen.text()).toContain("could not load the history:");
+  expect(screen.text()).toContain("history boom");
+  expect(screen.text()).toContain("Body.");
+
+  historyFails = false;
+  screen.app.press("R");
+  await screen.tick();
+  expect(screen.text()).toContain("A commit");
+  expect(screen.text()).not.toContain("could not load the history:");
+});
+
+test("Code pages History on demand and retries a failed next page on R", async () => {
+  const requests: GhRequest[] = [];
+  let fail = true;
+  const commits = Array.from({ length: 12 }, (_, i) => ({ oid: (i + 1).toString(16).padStart(40, "a"), headline: `Commit ${i + 1}` }));
+  const base = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: readmeOf("# Cached README\n\nCached body.") },
+    trees: { [CODE_SHA]: rawTree(["README.md"]) },
+  });
+  const transport: GhTransport = async (request) => {
+    if (request.path === "graphql" && (request.body ?? "").includes("query CommitHistory")) {
+      const vars = (JSON.parse(request.body ?? "{}") as { variables: { after: string | null } }).variables;
+      if (vars.after === null) {
+        requests.push(request);
+        return historyPage(commits, "page-2");
+      }
+      if (fail) {
+        requests.push(request);
+        return jsonAnswer({ message: "page boom" }, 500);
+      }
+      requests.push(request);
+      return historyPage([{ oid: "f".repeat(40), headline: "Commit 13" }]);
+    }
+    return base(request);
+  };
+  const screen = await openCode(transport, { columns: 120, rows: 24, cached: { head: BRANCH_HEAD } });
+  await screen.tick();
+  const historyRequests = (): number =>
+    requests.filter((request) => request.path === "graphql" && (request.body ?? "").includes("query CommitHistory")).length;
+  expect(historyRequests()).toBe(1);
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("j");
+  screen.app.press("j");
+  await screen.tick();
+  expect(historyRequests()).toBe(2);
+  expect(screen.text()).toContain("could not load the history:");
+  fail = false;
+  screen.app.press("R");
+  await screen.tick();
+  expect(historyRequests()).toBe(3);
+  screen.app.press("G");
+  expect(screen.text()).toContain("Commit 13");
+  expect(screen.text()).not.toContain("could not load the history:");
+  expect(historyRequests()).toBe(3);
+});
+
+const historyRequestsOf = (requests: readonly GhRequest[]): number =>
+  requests.filter((request) => request.path === "graphql" && (request.body ?? "").includes("query CommitHistory")).length;
+
+test("Code reads History once a cached README and tree settle with the head unchanged, and not again on the next entry", async () => {
+  const requests: GhRequest[] = [];
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.");
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    onRequest: (request) =>
+      request.path === COMMITS_PATH ? jsonAnswer([{ sha: CODE_SHA }], 200, { etag: 'W/"head"' }) : undefined,
+  });
+  const screen = await liveCode(transport, {
+    columns: 150,
+    rows: 24,
+    backedOffFor: 60_000,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+  expect(historyRequestsOf(requests)).toBe(0);
+
+  const loaded = await screen.pollText();
+  expect(historyRequestsOf(requests)).toBe(1);
+  expect(loaded).toContain("A commit");
+
+  screen.app.press("2");
+  screen.app.press("1");
+  await screen.tick();
+  expect(historyRequestsOf(requests)).toBe(1);
+  expect(screen.text()).toContain("A commit");
+});
+
+test("Code replaces an older head's cached History page with the current head's once", async () => {
+  const requests: GhRequest[] = [];
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.");
+  const oldSha = "9".repeat(40);
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    onRequest: (request) =>
+      request.path === COMMITS_PATH ? jsonAnswer([{ sha: CODE_SHA }], 200, { etag: 'W/"head"' }) : undefined,
+  });
+  const screen = await liveCode(transport, {
+    columns: 150,
+    rows: 24,
+    backedOffFor: 60_000,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+    history: {
+      sha: oldSha,
+      nextCursor: null,
+      commits: [
+        {
+          oid: oldSha,
+          abbreviatedOid: oldSha.slice(0, 7),
+          message: "Old head commit",
+          headline: "Old head commit",
+          author: "ada",
+          committedDate: "2026-11-30T22:00:00.000Z",
+          url: `https://github.com/acme/busy/commit/${oldSha}`,
+          pullRequest: null,
+        },
+      ],
+    },
+  });
+  expect(screen.text()).toContain("Old head commit");
+  expect(historyRequestsOf(requests)).toBe(0);
+
+  const loaded = await screen.pollText();
+  expect(historyRequestsOf(requests)).toBe(1);
+  expect(loaded).toContain("A commit");
+  expect(loaded).not.toContain("Old head commit");
+  expect(screen.store.getCommitHistory("acme/busy")?.value.sha).toBe(CODE_SHA);
+
+  await screen.tick();
+  expect(historyRequestsOf(requests)).toBe(1);
+});
+
+test("Code reads History once after a failed tree on a fresh store", async () => {
+  const requests: GhRequest[] = [];
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: readmeOf("# README\n\nBody.") },
+    onRequest: (request) => (request.path.includes("/git/trees/") ? jsonAnswer("tree boom", 500) : undefined),
+  });
+  const screen = await openCode(transport, { columns: 150, rows: 24 });
+  await screen.tick();
+  expect(historyRequestsOf(requests)).toBe(1);
+  expect(screen.text()).toContain("A commit");
+  expect(screen.text()).toContain("could not load the files:");
+  const treeAt = requests.findIndex((request) => request.path.includes("/git/trees/"));
+  const historyAt = requests.findIndex((request) => request.path === "graphql" && (request.body ?? "").includes("query CommitHistory"));
+  expect(treeAt).toBeGreaterThanOrEqual(0);
+  expect(historyAt).toBeGreaterThan(treeAt);
+
+  await screen.tick();
+  expect(historyRequestsOf(requests)).toBe(1);
+});
+
+test("Code reads History once after a failed tree on a warm store", async () => {
+  const requests: GhRequest[] = [];
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.");
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    onRequest: (request) => (request.path.includes("/git/trees/") ? jsonAnswer("tree boom", 500) : undefined),
+  });
+  const screen = await openCode(transport, { columns: 150, rows: 24, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+  await screen.tick();
+  expect(historyRequestsOf(requests)).toBe(1);
+  expect(screen.text()).toContain("A commit");
+  expect(screen.text()).toContain("could not load the files:");
+  const treeAt = requests.findIndex((request) => request.path.includes("/git/trees/"));
+  const historyAt = requests.findIndex((request) => request.path === "graphql" && (request.body ?? "").includes("query CommitHistory"));
+  expect(historyAt).toBeGreaterThan(treeAt);
+});
+
+test("Code waits out a tree rate limit before reading History once on a fresh store", async () => {
+  const requests: GhRequest[] = [];
+  let trees = 0;
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: readmeOf("# README\n\nBody.") },
+    trees: { [CODE_SHA]: rawTree(["README.md"]) },
+    onRequest: (request) => {
+      if (request.path === COMMITS_PATH) return jsonAnswer([{ sha: CODE_SHA }], 200, { etag: 'W/"head"' });
+      if (!request.path.includes("/git/trees/")) return undefined;
+      trees += 1;
+      return trees === 1 ? jsonAnswer({ message: "API rate limit exceeded" }, 429, { "retry-after": "60" }) : undefined;
+    },
+  });
+  const screen = await liveCode(transport, { columns: 150, rows: 24 });
+  expect(historyRequestsOf(requests)).toBe(0);
+
+  const loaded = await screen.pollText();
+  expect(historyRequestsOf(requests)).toBe(1);
+  expect(loaded).toContain("A commit");
+  expect(requests.filter((request) => request.path.includes("/git/trees/"))).toHaveLength(2);
+  const treeAt = requests.map((request) => request.path.includes("/git/trees/")).lastIndexOf(true);
+  const historyAt = requests.findIndex((request) => request.path === "graphql" && (request.body ?? "").includes("query CommitHistory"));
+  expect(historyAt).toBeGreaterThan(treeAt);
+  expect(screen.store.getCommitHistory("acme/busy")?.value.sha).toBe(CODE_SHA);
+});
+
+test("Code waits out a tree rate limit before reading History once on a warm store", async () => {
+  const requests: GhRequest[] = [];
+  let trees = 0;
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.");
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    trees: { [CODE_SHA]: rawTree(["README.md"]) },
+    onRequest: (request) => {
+      if (request.path === COMMITS_PATH) return jsonAnswer([{ sha: CODE_SHA }], 200, { etag: 'W/"head"' });
+      if (!request.path.includes("/git/trees/")) return undefined;
+      trees += 1;
+      return trees === 1 ? jsonAnswer({ message: "API rate limit exceeded" }, 429, { "retry-after": "60" }) : undefined;
+    },
+  });
+  const screen = await liveCode(transport, {
+    columns: 150,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme },
+  });
+  expect(historyRequestsOf(requests)).toBe(0);
+
+  const loaded = await screen.pollText();
+  expect(historyRequestsOf(requests)).toBe(1);
+  expect(loaded).toContain("A commit");
+  expect(requests.filter((request) => request.path.includes("/git/trees/"))).toHaveLength(2);
+  const treeAt = requests.map((request) => request.path.includes("/git/trees/")).lastIndexOf(true);
+  const historyAt = requests.findIndex((request) => request.path === "graphql" && (request.body ?? "").includes("query CommitHistory"));
+  expect(historyAt).toBeGreaterThan(treeAt);
+});
+
+test("R retries a failed first History page on a warm store", async () => {
+  const requests: GhRequest[] = [];
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.");
+  let fail = true;
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    trees: { [CODE_SHA]: rawTree(["README.md"]) },
+    onRequest: (request) =>
+      fail && request.path === "graphql" && (request.body ?? "").includes("query CommitHistory")
+        ? jsonAnswer({ message: "history boom" }, 500)
+        : undefined,
+  });
+  const screen = await openCode(transport, {
+    columns: 150,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+  await screen.tick();
+  expect(historyRequestsOf(requests)).toBe(1);
+  expect(screen.text()).toContain("could not load the history:");
+  expect(screen.text()).toContain("history boom");
+
+  fail = false;
+  screen.app.press("R");
+  await screen.tick();
+  expect(historyRequestsOf(requests)).toBe(2);
+  expect(screen.text()).toContain("A commit");
+  expect(screen.text()).not.toContain("could not load the history:");
+});
+
+test("leaving Code for PRs before History lands keeps its page when Code returns", async () => {
+  const requests: GhRequest[] = [];
+  const gate = deferred<GhResponse>();
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: readmeOf("# README\n\nBody.") },
+    trees: { [CODE_SHA]: rawTree(["README.md"]) },
+    onRequest: (request) =>
+      request.path === "graphql" && (request.body ?? "").includes("query CommitHistory") ? gate.promise : undefined,
+  });
+  const screen = await openCode(transport, { columns: 150, rows: 24 });
+  await screen.tick();
+  expect(historyRequestsOf(requests)).toBe(1);
+
+  screen.app.press("2");
+  gate.resolve(historyAnswer(CODE_SHA));
+  await screen.tick();
+  screen.app.press("1");
+  await screen.tick();
+  expect(historyRequestsOf(requests)).toBe(1);
+  expect(screen.text()).toContain("A commit");
 });
 
 test("Code requests its tree at 40 columns and reads it once from the cache", async () => {
@@ -2345,7 +2704,7 @@ test("a new Code tree keeps opened folders open and its cursor on its path at th
   const cursorY = (): number => screen.screen().findIndex((_, y) => screen.app.cell(2, y).bg === LIGHT.focusBg);
   const beforeY = cursorY();
   expect(screen.text()).toContain("15.ts");
-  expect(screen.text()).toContain("10 more lines");
+  expect(screen.text()).toContain("14 more lines");
   expect(screen.text()).not.toContain("one.ts");
 
   // Narrowing to 100 columns keeps the tree drawn; the new tree lands with the old state kept.
@@ -2359,12 +2718,12 @@ test("a new Code tree keeps opened folders open and its cursor on its path at th
   screen.app.press("f");
   const after = screen.text();
   expect(after).toContain("15.ts");
-  expect(after).toContain("11 more lines");
+  expect(after).toContain("15 more lines");
   expect(screen.screen()[cursorY()]).toContain("15.ts");
   expect(cursorY()).toBe(beforeY);
   screen.app.press("G");
   const bottom = screen.text();
-  expect(bottom).toContain("b/");
+  expect(bottom).toContain("z.ts");
   expect(bottom).not.toContain("one.ts");
   expect(bottom).toContain("c/");
   expect(bottom).not.toContain("new.ts");
@@ -3524,7 +3883,8 @@ test("a moved head keeps an open file on the same blob with no read and no movem
   const after = await screen.pollText();
   await screen.flush();
   expect(after).toContain("main @ b2c3d4e");
-  expect(after.split("\n").slice(1)).toEqual(before.split("\n").slice(1));
+  const steady = (lines: string[]): string[] => lines.map((line) => line.replace(/[ab]1b2c3d|[ab]2c3d4e/g, "head"));
+  expect(steady(after.split("\n").slice(1))).toEqual(steady(before.split("\n").slice(1)));
   expect(blobRequests(server.requests)).toEqual([]);
 });
 
@@ -4649,9 +5009,10 @@ test("Code's pane fills the body under the tabs at every width", async () => {
     const lines = screen.screen();
     const top = lines[2] ?? "";
     const bottom = lines[rows - 3] ?? "";
-    expect(top).toContain("F Files");
+    expect(top).toContain("H History");
     expect(top).toContain("README.md");
-    expect(top.indexOf("F Files")).toBeLessThan(top.indexOf("README.md"));
+    expect(top.indexOf("H History")).toBeLessThan(top.indexOf("README.md"));
+    expect(lines.some((line) => line.includes("F Files"))).toBe(true);
     expect(bottom).toContain("┗");
     expect(screen.app.cell(0, 2).text).toBe(" ");
     expect(screen.app.cell(columns - 1, 2).text).toBe(" ");
@@ -4674,7 +5035,8 @@ test("a Repository view on Code records its Files pane in the Debug comment", as
   });
 
   const comment = await debugComment(screen, "the Files pane is missing");
-  expect(panesOf(comment)).toEqual(["top", "tree", "code", "remark", "foot"]);
+  expect(panesOf(comment)).toEqual(["top", "hist", "tree", "code", "remark", "foot"]);
+  expect(paneOf(comment, "hist")).toMatchObject({ bd: "s", t: "H History" });
   const pane = paneOf(comment, "tree");
   expect(pane).toMatchObject({ bd: "s", t: "F Files", cur: 0 });
   expect(pane["rows"]).toEqual([["docs/", "folded"], ["src/", "folded"], "README.md"]);
@@ -4688,9 +5050,10 @@ test("Code draws the Files pane beside the README at 40 columns and every width"
   for (const columns of [40, 62, 63, 80, 126, 149, 150]) {
     const screen = await openCode(NO_COMMITS, { columns, rows: 24, cached });
     const top = screen.screen()[2] ?? "";
-    expect(top).toContain("F Files");
+    expect(top).toContain("H History");
     expect(top).toContain("README.md");
-    expect(top.indexOf("F Files")).toBeLessThan(top.indexOf("README.md"));
+    expect(top.indexOf("H History")).toBeLessThan(top.indexOf("README.md"));
+    expect(screen.text()).toContain("F Files");
     expect(screen.app.cell(0, 2).text).toBe(" ");
     expect(screen.app.cell(columns - 1, 2).text).toBe(" ");
     expect(screen.app.cell(1, 2).text).toBe("┌");
@@ -4753,10 +5116,10 @@ test("Code takes the README's and Files' keys and keeps whole-word footer hints 
     screen.app.press("G");
     expect(screen.text()).toContain("Line 40.");
     screen.app.press("F");
-    expect(screen.text()).not.toContain("F Files");
+    expect(screen.text()).toContain("─ F Files");
     expect(store.setting(DIFF_TREE_SETTING)).toBe("hidden");
     screen.app.press("F");
-    expect(screen.text()).toContain("F Files");
+    expect(screen.text()).toContain("┌ F Files");
   }
 });
 
@@ -4825,37 +5188,32 @@ test("Code's Files pane says loading until the tree arrives at 40 columns and 15
   }
 });
 
-test("Code remembers the Files width and shows the rail when hidden at every width", async () => {
+test("Code remembers the Files width and shows the rail when both left panes are hidden at every width", async () => {
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const tree = treeOf(["src/", "src/app.ts", "README.md"]);
-  const clock = fakeClock();
-  const store = openStore(":memory:", clock);
+  const store = openStore(":memory:", fakeClock());
   store.putSetting(DIFF_TREE_WIDTH_SETTING, "30");
   store.putSetting(DIFF_TREE_SETTING, "hidden");
+  store.putSetting(ITEM_HISTORY_SETTING, "hidden");
   const screen = await openCode(NO_COMMITS, {
     columns: 120,
     rows: 24,
     store,
-    clock,
     cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
   });
 
-  expect(screen.text()).not.toContain("F Files");
-  expect(screen.app.cell(1, 2).text).toBe("F");
+  expect(screen.app.cell(1, 2).text).toBe("H");
   expect(screen.app.cell(3, 2).text).toBe("┏");
-  expect(screen.app.cell(118, 2).text).toBe("┓");
-  expect(screen.text()).toContain("README.md");
-
   store.putSetting(DIFF_TREE_SETTING, "shown");
   screen.text();
-  expect(screen.text()).toContain("F Files");
+  expect(screen.app.cell(1, 2).text).toBe("─");
+  store.putSetting(ITEM_HISTORY_SETTING, "shown");
+  screen.text();
   expect(screen.app.cell(1, 2).text).toBe("┌");
-  expect(screen.app.cell(30, 2).text).toBe("┐");
   expect(screen.app.cell(32, 2).text).toBe("┏");
-  expect(screen.app.cell(118, 2).text).toBe("┓");
 });
 
-test("F hides and shows Code's Files pane from either pane, and moves the keys off a pane it hides", async () => {
+test("F hides Files, H hides History, and gh and tab move the keys between them", async () => {
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const tree = treeOf(["docs/", "docs/guide.md", "src/", "src/app.ts", "README.md"]);
   const store = openStore(":memory:", fakeClock());
@@ -4866,67 +5224,60 @@ test("F hides and shows Code's Files pane from either pane, and moves the keys o
     store,
     cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
   });
-  const corners = (): string => {
+  const leftOf = (title: string): string => {
+    const index = screen.screen().findIndex((line) => line.includes(title));
+    return index < 0 ? "" : screen.app.cell(1, index).text;
+  };
+  const right = (): string => {
     screen.screen();
-    return `${screen.app.cell(1, 2).text}${screen.app.cell(32, 2).text}`;
+    return screen.app.cell(32, 2).text;
   };
 
-  // From the README, F hides Files and leaves the keys on the README, over the rail.
-  expect(corners()).toBe("┌┏");
+  expect(`${leftOf("H History")}${leftOf("F Files")}${right()}`).toBe("┌┌┏");
   screen.app.press("F");
-  expect(screen.text()).not.toContain("F Files");
-  expect(screen.app.cell(1, 2).text).toBe("F");
-  expect(screen.app.cell(3, 2).text).toBe("┏");
+  expect(screen.text()).toContain("─ F Files");
   expect(store.setting(DIFF_TREE_SETTING)).toBe("hidden");
-
-  // F from the README brings Files back, with the width it had, and the keys stay on the README.
   screen.app.press("F");
-  expect(corners()).toBe("┌┏");
-  expect(screen.app.cell(30, 2).text).toBe("┐");
-  expect(store.setting(DIFF_TREE_SETTING)).toBe("shown");
+  expect(leftOf("F Files")).toBe("┌");
 
-  // From the Files pane, F hides it and hands the keys to the README.
   screen.app.press("g");
   screen.app.press("f");
-  expect(corners()).toBe("┏┌");
+  expect(leftOf("F Files")).toBe("┏");
   screen.app.press("F");
-  expect(screen.app.cell(1, 2).text).toBe("F");
-  expect(screen.app.cell(3, 2).text).toBe("┏");
-  expect(store.setting(DIFF_TREE_SETTING)).toBe("hidden");
+  expect(right()).toBe("┏");
   screen.app.press("F");
-  expect(corners()).toBe("┌┏");
 
-  // H and gh are not keys on Code, from either pane; gh must not climb the open tree either.
   screen.app.press("g");
   screen.app.press("f");
   screen.app.press("space");
   expect(screen.text()).toContain("guide.md");
-  const before = screen.text();
-  screen.app.press("H");
-  expect(screen.text()).toBe(before);
   screen.app.press("g");
   screen.app.press("h");
-  expect(screen.text()).toBe(before);
-  expect(trail(screen)).toContain("acme/busy");
-  screen.app.press("g");
-  screen.app.press("d");
-  const readme = screen.text();
+  expect(leftOf("H History")).toBe("┏");
   screen.app.press("H");
+  expect(screen.text()).toContain("─ H History");
+  expect(right()).toBe("┏");
+  expect(store.setting(ITEM_HISTORY_SETTING)).toBe("hidden");
+
   screen.app.press("g");
   screen.app.press("h");
-  expect(screen.text()).toBe(readme);
-  expect(trail(screen)).toContain("acme/busy");
+  expect(store.setting(ITEM_HISTORY_SETTING)).toBe("shown");
+  expect(leftOf("H History")).toBe("┏");
+  screen.app.press("tab");
+  expect(leftOf("F Files")).toBe("┏");
+  screen.app.press("tab");
+  expect(right()).toBe("┏");
+  screen.app.press("tab");
+  expect(leftOf("H History")).toBe("┏");
 
   // At 149 columns Files stays drawn, and F hides and shows it as it does at 150.
   screen.app.resize(149, 24);
-  expect(screen.text()).toContain("F Files");
+  screen.app.press("g");
+  screen.app.press("h");
+  expect(screen.text()).toContain("┌ F Files");
   screen.app.press("F");
-  expect(screen.text()).not.toContain("F Files");
-  expect(screen.app.cell(1, 2).text).toBe("F");
+  expect(screen.text()).toContain("─ F Files");
   expect(store.setting(DIFF_TREE_SETTING)).toBe("hidden");
-  screen.app.press("F");
-  expect(screen.text()).toContain("F Files");
-  expect(store.setting(DIFF_TREE_SETTING)).toBe("shown");
 });
 
 test("Code's width keys move the column from either pane at every width", async () => {
@@ -5133,10 +5484,16 @@ test("Code asks for the mouse only while its divider shows, at every width", asy
   screen.text();
   expect(screen.mouse).toEqual([true, false, true]);
 
-  // The rail has no divider, and showing Files asks for the mouse again.
+  // Folding Files leaves History and the divider; hiding History too gives the rail and the mouse.
   screen.app.press("F");
   screen.text();
+  expect(screen.mouse).toEqual([true, false, true]);
+  screen.app.press("H");
+  screen.text();
   expect(screen.mouse).toEqual([true, false, true, false]);
+  screen.app.press("H");
+  screen.text();
+  expect(screen.mouse).toEqual([true, false, true, false, true]);
   screen.app.press("F");
   screen.text();
   expect(screen.mouse).toEqual([true, false, true, false, true]);
@@ -5149,11 +5506,14 @@ test("Code asks for the mouse only while its divider shows, at every width", asy
   screen.text();
   expect(screen.mouse).toEqual([true, false, true, false, true]);
 
-  // Hiding Files at 40 columns gives the mouse back, and showing it asks again.
+  // Hiding both left panes at 40 columns gives the mouse back, and showing History asks again.
+  screen.app.press("H");
+  screen.text();
+  expect(screen.mouse).toEqual([true, false, true, false, true]);
   screen.app.press("F");
   screen.text();
   expect(screen.mouse).toEqual([true, false, true, false, true, false]);
-  screen.app.press("F");
+  screen.app.press("H");
   screen.text();
   expect(screen.mouse).toEqual([true, false, true, false, true, false, true]);
 
@@ -5185,6 +5545,69 @@ test("Code at 40 columns takes the mouse and clamps its divider", async () => {
   expect(screen.text()).toContain("F Files");
 });
 
+test("History takes the keys on gh, uses its commit's links, and closes a file from there", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const first = "a".repeat(40);
+  const second = "b".repeat(40);
+  const commits = [
+    { oid: first, abbreviatedOid: "aaaaaaa", headline: "First subject", author: "ada", committedDate: "2026-11-30T22:00:00.000Z", url: `https://github.com/acme/busy/commit/${first}`, message: "First subject", pullRequest: null },
+    { oid: second, abbreviatedOid: "bbbbbbb", headline: "Second subject", author: "grace", committedDate: "2026-11-30T23:00:00.000Z", url: `https://github.com/acme/busy/commit/${second}`, message: "Second subject", pullRequest: null },
+  ];
+  store.putCommitHistory("acme/busy", { sha: CODE_SHA, commits, nextCursor: null });
+  store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: "app file\n" });
+  const tree = fileTree([{ path: "app.ts", kind: "file", sha: "app-sha", size: 9 }]);
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+
+  screen.app.press("g");
+  screen.app.press("h");
+  expect(screen.screen().at(-1) ?? "").toContain("j/k move · d/u page · gg/G ends · tab · H history · gh history");
+  screen.app.press("j");
+  screen.app.press("o");
+  expect(screen.opened).toEqual([`https://github.com/acme/busy/commit/${second}`]);
+  screen.app.press("y");
+  expect(screen.app.copied()).toEqual([`https://github.com/acme/busy/commit/${second}`]);
+  screen.app.press("?");
+  expect(screen.text()).toContain("move in the History list");
+  expect(screen.text()).toContain("Code, History focused");
+  screen.app.press("escape");
+
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("app file");
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("?");
+  const historyFileHelp = screen.text();
+  expect(historyFileHelp).toContain("move in the History list");
+  expect(historyFileHelp).toContain("switch between History, Files and the file");
+  expect(historyFileHelp).toContain("open the selected commit on GitHub");
+  expect(historyFileHelp).toContain("close the open file, from either pane");
+  screen.app.press("escape");
+  screen.app.press("o");
+  expect(screen.opened).toEqual([
+    `https://github.com/acme/busy/commit/${second}`,
+    `https://github.com/acme/busy/commit/${second}`,
+  ]);
+  screen.app.press("escape");
+  expect(screen.text()).toContain("Cached body.");
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("g");
+  screen.app.press("r");
+  expect(screen.text()).toContain("Cached body.");
+});
+
 test("Code's footer and help name the Files keys only where they work, at every width", async () => {
   const cachedReadme = readmeOf(`# Cached README\n\n\`\`\`\n${"x".repeat(200)}\n\`\`\`\n`, "README.md");
   const tree = treeOf(["docs/", "docs/guide.md", "src/", "src/app.ts", "README.md"]);
@@ -5204,15 +5627,17 @@ test("Code's footer and help name the Files keys only where they work, at every 
   };
 
   // On the README the footer and `?` offer the wide column keys, not the Files tree's own keys.
-  expect(footer()).toContain("tab · F files · gf files · go/gd · < > =");
+  expect(footer()).toContain("tab · H history · F files · gf files · go/gd · < > =");
   for (const words of ["space fold", "l unfold", "h climb"]) expect(footer()).not.toContain(words);
   const readmeHelp = help();
   expect(readmeHelp).toContain("Keys on the Repository view");
   for (const words of [
+    "show or hide the History pane",
+    "focus the History list",
     "show or hide the Files pane",
     "focus the Files tree",
     "focus the README",
-    "switch between the Files pane and the README",
+    "switch between History, Files and the README",
     "narrow, widen or reset the left column",
     "in Files, open a file, or focus the open one",
   ]) {
@@ -5225,7 +5650,7 @@ test("Code's footer and help name the Files keys only where they work, at every 
   // With the keys in the Files tree the footer and `?` switch to its keys and drop the README's wrap.
   screen.app.press("g");
   screen.app.press("f");
-  expect(footer()).toContain("j/k move · space fold · l unfold · h climb · tab · F files · gf files · go/gd · < > =");
+  expect(footer()).toContain("j/k move · space fold · l unfold · h climb · tab · H history · F files · gf files · go/gd · < > =");
   expect(footer()).not.toContain("w wrap");
   const filesHelp = help();
   for (const words of ["move in the tree", "fold or unfold the folder", "unfold the folder", "close an open folder"]) {
@@ -5234,20 +5659,22 @@ test("Code's footer and help name the Files keys only where they work, at every 
 
   // Hidden to the rail: F, gf and go/gd still work; tab, the width and the tree's keys do not.
   screen.app.press("F");
-  expect(footer()).toContain("F files · gf files · go/gd");
+  expect(footer()).toContain("tab · H history · F files · gf files · go/gd");
+  screen.app.press("H");
+  expect(footer()).toContain("H history · F files · gf files · go/gd");
   for (const words of ["tab", "< > =", "space fold", "j/k move"]) expect(footer()).not.toContain(words);
   const railHelp = help();
   expect(railHelp).toContain("show or hide the Files pane");
-  expect(railHelp).not.toContain("switch between the Files pane and the README");
+  expect(railHelp).not.toContain("switch between History, Files and the README");
   expect(railHelp).not.toContain("fold or unfold the folder");
 
   // Resizing to 149 columns leaves the rail, its footer and its help as they are.
   screen.app.resize(149, 24);
-  expect(footer()).toContain("F files · gf files · go/gd");
+  expect(footer()).toContain("H history · F files · gf files · go/gd");
   for (const words of [" tab", "< > =", "space fold", "j/k move"]) expect(footer()).not.toContain(words);
   const narrowHelp = help();
   expect(narrowHelp).toContain("show or hide the Files pane");
-  expect(narrowHelp).not.toContain("switch between the Files pane and the README");
+  expect(narrowHelp).not.toContain("switch between History, Files and the README");
   expect(narrowHelp).not.toContain("fold or unfold the folder");
 });
 
@@ -5277,6 +5704,7 @@ test("an open file's footer keeps gr readme and ? help whole at every width, and
       expect(parts).toContain("gr readme");
       expect(parts).toContain("? help");
       expect(parts).toContain("q back");
+      if (columns === 126) expect(parts).toContain("H history");
     }
     if (columns === 150) {
       expect(screen.text()).toContain("app file");
@@ -5295,7 +5723,7 @@ test("an open file's footer keeps gr readme and ? help whole at every width, and
         "open the file on GitHub",
         "copy the file's link",
         "focus the file",
-        "switch between the Files pane and the file",
+        "switch between History, Files and the file",
       ]) {
         expect(help).toContain(words);
       }
@@ -5306,7 +5734,7 @@ test("an open file's footer keeps gr readme and ? help whole at every width, and
         "open the README on GitHub",
         "copy the README's link",
         "focus the README",
-        "switch between the Files pane and the README",
+        "switch between History, Files and the README",
       ]) {
         expect(help).not.toContain(words);
       }
@@ -5336,12 +5764,14 @@ test("Code remembers hidden Files and the column width in a reopened store", asy
 
     const secondStore = openStore(path, fakeClock());
     const second = await openCode(NO_COMMITS, { columns: 150, rows: 24, store: secondStore, cached });
-    expect(second.text()).not.toContain("F Files");
-    expect(second.app.cell(1, 2).text).toBe("F");
-    expect(second.app.cell(3, 2).text).toBe("┏");
+    expect(second.text()).toContain("─ F Files");
+    expect(second.text()).not.toContain("┌ F Files");
+    expect(second.app.cell(1, 2).text).toBe("┌");
+    expect(second.app.cell(48, 2).text).toBe("┐");
+    expect(second.app.cell(50, 2).text).toBe("┏");
 
     second.app.press("F");
-    expect(second.text()).toContain("F Files");
+    expect(second.text()).toContain("┌ F Files");
     expect(second.app.cell(48, 2).text).toBe("┐");
     expect(second.app.cell(50, 2).text).toBe("┏");
     await new Promise<void>((resolve) => setImmediate(resolve));
@@ -5371,7 +5801,7 @@ test("the README keeps its keys on Code beside Files at every width", async () =
   expect(screen.opened).toEqual([`https://github.com/acme/busy/blob/${CODE_SHA}/README.md`]);
 });
 
-test("Code moves the keys and the heavy border between Files and the README", async () => {
+test("Code moves the keys and the heavy border between History, Files and the README", async () => {
   const body = Array.from({ length: 40 }, (_, i) => `Line ${i + 1}.`).join("\n\n");
   const cachedReadme = readmeOf(`# Cached\n\n${body}`, "README.md");
   const store = openStore(":memory:", fakeClock());
@@ -5382,53 +5812,65 @@ test("Code moves the keys and the heavy border between Files and the README", as
     store,
     cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: treeOf(["src/", "src/app.ts", "README.md"]) } },
   });
+  const borderOf = (title: string): string => {
+    const index = screen.screen().findIndex((line) => line.includes(title));
+    return index < 0 ? "" : screen.app.cell(1, index).text;
+  };
   const corners = (): string => {
     screen.screen();
-    return `${screen.app.cell(1, 2).text}${screen.app.cell(32, 2).text}`;
+    return `${borderOf("H History")}${borderOf("F Files")}${screen.app.cell(32, 2).text}`;
   };
 
-  expect(corners()).toBe("┌┏");
+  expect(corners()).toBe("┌┌┏");
   screen.app.press("g");
-  screen.app.press("f");
-  expect(corners()).toBe("┏┌");
-  screen.app.press("tab");
-  expect(corners()).toBe("┌┏");
-  screen.app.press("shift+tab");
-  expect(corners()).toBe("┏┌");
+  screen.app.press("h");
+  expect(corners()).toBe("┏┌┌");
   screen.app.press("g");
   screen.app.press("d");
-  expect(corners()).toBe("┌┏");
+  expect(corners()).toBe("┌┌┏");
+  screen.app.press("g");
+  screen.app.press("f");
+  expect(corners()).toBe("┌┏┌");
+  screen.app.press("tab");
+  expect(corners()).toBe("┌┌┏");
+  screen.app.press("shift+tab");
+  expect(corners()).toBe("┌┏┌");
+  screen.app.press("g");
+  screen.app.press("d");
+  expect(corners()).toBe("┌┌┏");
   screen.app.press("g");
   screen.app.press("f");
   screen.app.press("g");
   screen.app.press("o");
-  expect(corners()).toBe("┌┏");
+  expect(corners()).toBe("┌┌┏");
 
-  // Narrowing to 149 columns keeps Files beside the README, and tab still moves the keys off it.
+  // Narrowing to 149 columns keeps History and Files beside the README, and tab still moves the keys.
   screen.app.resize(149, 24);
   screen.screen();
+  expect(screen.text()).toContain("H History");
   expect(screen.text()).toContain("F Files");
-  expect(corners()).toBe("┌┏");
+  expect(corners()).toBe("┌┌┏");
   screen.app.press("g");
   screen.app.press("f");
-  expect(corners()).toBe("┏┌");
+  expect(corners()).toBe("┌┏┌");
   screen.app.press("tab");
-  expect(corners()).toBe("┌┏");
+  expect(corners()).toBe("┌┌┏");
   screen.app.press("G");
   expect(screen.text()).toContain("Line 40.");
 
-  // Widening back to 150 columns keeps Files beside the README.
+  // Widening back to 150 columns keeps both left panes beside the README.
   screen.app.resize(150, 24);
-  expect(corners()).toBe("┌┏");
+  expect(corners()).toBe("┌┌┏");
 
   // Hiding the Files pane by its setting moves the keys off the pane that is not drawn.
   screen.app.press("g");
   screen.app.press("f");
-  expect(corners()).toBe("┏┌");
+  expect(corners()).toBe("┌┏┌");
   store.putSetting(DIFF_TREE_SETTING, "hidden");
   screen.screen();
-  expect(screen.app.cell(1, 2).text).toBe("F");
-  expect(screen.app.cell(3, 2).text).toBe("┏");
+  expect(screen.text()).toContain("─ F Files");
+  expect(screen.app.cell(1, 2).text).toBe("┌");
+  expect(screen.app.cell(32, 2).text).toBe("┏");
   screen.app.press("G");
   expect(screen.text()).toContain("Line 40.");
 });
@@ -5550,7 +5992,9 @@ test("Code's Files tree takes treeKey and gg, keeps its cursor in sight, and mar
   screen.app.press("f");
   const topBorder = (): string => (screen.screen().find((line) => line.includes(" F Files ")) ?? "").slice(0, 31);
   const bottomBorder = (): string => {
-    const line = screen.screen().find((row) => /[└┗]/.test(row.slice(0, 31))) ?? "";
+    const lines = screen.screen();
+    const top = lines.findIndex((row) => row.includes(" F Files "));
+    const line = lines.slice(top + 1).find((row) => /[└┗]/.test(row.slice(0, 31))) ?? "";
     return line.slice(0, 31);
   };
   const cursorRow = (): string => {
@@ -5625,20 +6069,20 @@ test("the Code tab draws the whole screen with Files beside the README at 150 co
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home › acme/busy                                                                                                     main @ a1b2c3d · fetched just now
      1 Code    2 PRs · open · 1    3 Issues · open · 0
-     ┌ F Files ─────────────────────────────────┐ ┏ README.md ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-     │▸ docs/                                   │ ┃Cached README                                                                                        ┃
+     ┌ H History ───────────────────────────────┐ ┏ README.md ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │loading…                                  │ ┃Cached README                                                                                        ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃Cached body.                                                                                         ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     └──────────────────────────────────────────┘ ┃                                                                                                     ┃
+     ┌ F Files ─────────────────────────────────┐ ┃                                                                                                     ┃
+     │▸ docs/                                   │ ┃                                                                                                     ┃
      │▸ src/                                    │ ┃                                                                                                     ┃
-     │  README.md                               │ ┃Cached body.                                                                                         ┃
-     │                                          │ ┃                                                                                                     ┃
-     │                                          │ ┃                                                                                                     ┃
-     │                                          │ ┃                                                                                                     ┃
-     │                                          │ ┃                                                                                                     ┃
-     │                                          │ ┃                                                                                                     ┃
-     │                                          │ ┃                                                                                                     ┃
-     │                                          │ ┃                                                                                                     ┃
-     │                                          │ ┃                                                                                                     ┃
-     │                                          │ ┃                                                                                                     ┃
-     │                                          │ ┃                                                                                                     ┃
+     │  README.md                               │ ┃                                                                                                     ┃
      │                                          │ ┃                                                                                                     ┃
      │                                          │ ┃                                                                                                     ┃
      │                                          │ ┃                                                                                                     ┃
@@ -5646,7 +6090,7 @@ test("the Code tab draws the whole screen with Files beside the README at 150 co
      │                                          │ ┃                                                                                                     ┃
      └──────────────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
     ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j/k scroll · d/u page · gg/G ends · w wrap · tab · F files · gf files · go/gd · < > = · 1/2/3 gp/gi · o y link · R reload · / search · ? help · q back"
+    j/k scroll · d/u page · gg/G ends · w wrap · tab · H history · F files · gf files · go/gd · < > = · o y link · R reload · / search · ? help · q back"
   `);
 });
 
@@ -5694,18 +6138,18 @@ test("Code's Files pane warns when GitHub shortened the listing at every width",
   }
 });
 
-test("Code's Files pane says no commits and not tracked as the README does, at every width", async () => {
+test("Code's History, Files and README say no commits and not tracked alike, at every width", async () => {
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const tree = treeOf(["src/", "src/app.ts", "README.md"]);
   const cached = { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } };
   for (const columns of [40, 150]) {
     const noCommits = await openCode(NO_COMMITS, { columns, rows: 24, cached: { head: null } });
-    expect(noCommits.text().split("This repository").length - 1).toBe(2);
+    expect(noCommits.text().split("This repository").length - 1).toBe(3);
 
     const screen = await openCode(NO_COMMITS, { columns, rows: 24, cached });
     screen.store.untrack("acme/busy");
     const untracked = screen.text();
-    expect(untracked.split("not tracked").length - 1).toBe(2);
+    expect(untracked.split("not tracked").length - 1).toBe(3);
     expect(untracked).not.toContain("app.ts");
   }
 });
@@ -5739,10 +6183,47 @@ test("a Repository view on Code writes its Debug comment without tab or list and
 
   const comment = await debugComment(screen, "the README body starts one row too low");
   expect(comment["stack"]).toEqual([{ s: "home" }, { s: "repo", r: "acme/busy" }]);
-  expect(panesOf(comment)).toEqual(["top", "tree", "code", "remark", "foot"]);
+  expect(panesOf(comment)).toEqual(["top", "hist", "tree", "code", "remark", "foot"]);
+  expect(paneOf(comment, "hist")).toMatchObject({ bd: "s", t: "H History" });
   expect(paneOf(comment, "tree")).toMatchObject({ bd: "s", t: "F Files" });
   expect(paneOf(comment, "code")).toMatchObject({ p: "code", bd: "s", t: "README.md" });
   expect(paneOf(comment, "code")["rows"]).toContain("Cached body.");
+});
+
+test("the History pane records its cursor, scroll and drawn rows in the Debug comment", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const commits = Array.from({ length: 20 }, (_, i) => {
+    const oid = (i + 1).toString(16).padStart(40, "a");
+    return {
+      oid,
+      abbreviatedOid: oid.slice(0, 7),
+      headline: `Commit ${i + 1}`,
+      author: "ada",
+      committedDate: "2026-11-30T23:00:00.000Z",
+      url: `https://github.com/acme/busy/commit/${oid}`,
+      message: `Commit ${i + 1}`,
+      pullRequest: null,
+    };
+  });
+  store.putCommitHistory("acme/busy", { sha: CODE_SHA, commits, nextCursor: null });
+  const screen = await openCode(NO_COMMITS, {
+    columns: 120,
+    rows: 24,
+    debug: true,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme },
+  });
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("G");
+
+  const comment = await debugComment(screen, "the History cursor scrolled out of sight");
+  const hist = paneOf(comment, "hist");
+  expect(hist).toMatchObject({ bd: "s", t: "H History", cur: 19 });
+  expect(hist["sc"]).toBeGreaterThan(0);
+  expect(JSON.stringify(hist["rows"])).toContain("Commit 20");
 });
 
 test("the Code tab draws the whole screen", async () => {
@@ -5752,7 +6233,7 @@ test("the Code tab draws the whole screen", async () => {
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home › acme/busy                                                                       main @ a1b2c3d · fetched just now
      1 Code    2 PRs · open · 1    3 Issues · open · 0
-     ┌ F Files ────────────────────────┐ ┏ README.md ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     ┌ H History ──────────────────────┐ ┏ README.md ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
      │loading…                         │ ┃Cached README                                                                   ┃
      │                                 │ ┃                                                                                ┃
      │                                 │ ┃Cached body.                                                                    ┃
@@ -5761,9 +6242,9 @@ test("the Code tab draws the whole screen", async () => {
      │                                 │ ┃                                                                                ┃
      │                                 │ ┃                                                                                ┃
      │                                 │ ┃                                                                                ┃
-     │                                 │ ┃                                                                                ┃
-     │                                 │ ┃                                                                                ┃
-     │                                 │ ┃                                                                                ┃
+     └─────────────────────────────────┘ ┃                                                                                ┃
+     ┌ F Files ────────────────────────┐ ┃                                                                                ┃
+     │loading…                         │ ┃                                                                                ┃
      │                                 │ ┃                                                                                ┃
      │                                 │ ┃                                                                                ┃
      │                                 │ ┃                                                                                ┃
@@ -5773,7 +6254,7 @@ test("the Code tab draws the whole screen", async () => {
      │                                 │ ┃                                                                                ┃
      └─────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j/k scroll · d/u page · gg/G ends · w wrap · tab · F files · gf files · o y link · R reload · / search · ? help · q back"
+    j/k scroll · d/u page · gg/G ends · w wrap · tab · H history · o y link · R reload · / search · ? help · q back"
   `);
 });
 

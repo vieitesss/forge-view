@@ -15,7 +15,7 @@ import { expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
-import type { ChangedFile, Commit, FullItem, GhTransport, ItemDetail, ListedPR, RepoItems } from "../github/index.ts";
+import type { ChangedFile, Commit, FullItem, GhTransport, HistoryCommit, ItemDetail, ListedPR, RepoItems } from "../github/index.ts";
 import type { LocalBranch } from "../local/index.ts";
 import { openStore } from "../store/index.ts";
 import { screenStack } from "./app.ts";
@@ -247,6 +247,22 @@ const build = async (columns: number): Promise<Tui> => {
     ],
     truncated: false,
   });
+  // A cached History page, so the Code tab's History pane has two commits to move on and open.
+  const earlier = "d".repeat(40);
+  const commits: HistoryCommit[] = [
+    { ...HEAD, message: HEAD.headline, pullRequest: null },
+    {
+      ...HEAD,
+      oid: earlier,
+      abbreviatedOid: "ddddddd",
+      headline: "Earlier change",
+      message: "Earlier change",
+      committedDate: ago(12 * MINUTE),
+      url: `https://github.com/acme/busy/commit/${earlier}`,
+      pullRequest: null,
+    },
+  ];
+  store.putCommitHistory("acme/busy", { sha: HEAD.oid, commits, nextCursor: null });
   // A long cached blob so the open file answers its own scroll, wrap and sideways keys.
   store.putBlobContents("acme/busy", "app-sha", {
     kind: "text",
@@ -326,6 +342,18 @@ const STATES: readonly State[] = [
   {
     name: "the Repository view's Code with the Files pane hidden",
     reach: ["r", "F"],
+    headings: ["Repository view", "Code"],
+    refused: FILES_KEYS,
+  },
+  {
+    name: "the Repository view's Code with the History pane focused",
+    reach: ["r", "g", "h"],
+    headings: ["Repository view", "Code", "Code, History focused"],
+    refused: FILES_KEYS,
+  },
+  {
+    name: "the Repository view's Code with both left panes hidden",
+    reach: ["r", "F", "H"],
     headings: ["Repository view", "Code"],
     refused: FILES_KEYS,
   },

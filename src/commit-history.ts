@@ -10,8 +10,9 @@ import type { Store } from "./store/index.ts";
 /**
  * One page of a Tracked Repository's commits from `sha`. The first page (`after` null) is the
  * cached row when it was read from this same sha, else a GitHub read that replaces the row; a
- * later page is read from GitHub and not cached. Null — with no request or write — outside the
- * Allowlist.
+ * later page is read from GitHub and not cached. `keep` tells whether the caller still wants the
+ * page: one it dropped is returned null and replaces nothing. Null — with no request or write —
+ * outside the Allowlist.
  */
 export async function commitHistory(
   store: Store,
@@ -20,6 +21,7 @@ export async function commitHistory(
   after: string | null = null,
   transport: GhTransport = defaultTransport,
   clock: Clock = systemClock,
+  keep: () => boolean = () => true,
 ): Promise<CommitHistoryPage | null> {
   const { id } = requireRepo(repo);
   const tracked = (): boolean => store.trackedRepositories().includes(id);
@@ -29,7 +31,7 @@ export async function commitHistory(
     if (cached !== null && cached.value.sha === sha) return cached.value;
   }
   const fresh = await fetchCommitHistory(id, sha, after, transport, clock);
-  if (!tracked()) return null;
+  if (!tracked() || !keep()) return null;
   if (after === null && !store.putCommitHistory(id, fresh)) return null;
   return fresh;
 }

@@ -68,6 +68,8 @@ interface LoadedTree {
 export interface CodeFiles {
   /** The commit whose tree is loaded, or null while none is. */
   loadedSha(): string | null;
+  /** Whether `sha`'s tree is on hand or its read failed (including a back-off deferral). */
+  settled(sha: string): boolean;
   /** The entry at `path` in the loaded tree, or null when the tree lacks it or is not loaded. */
   entry(path: string): TreeEntry | null;
   /** Whether GitHub truncated the loaded tree, so a path it lacks may still exist. */
@@ -76,8 +78,8 @@ export interface CodeFiles {
    * settled and no head read is in flight); called on every draw so a cached tree is picked up at
    * once. */
   sync(headSha: string | null, ready: boolean): void;
-  /** Starts the tree read for `sha` after its README landed. */
-  readAfterReadme(sha: string): void;
+  /** Starts the tree read for `sha` after its README landed, settling once its tree is on hand. */
+  readAfterReadme(sha: string): Promise<void>;
   /** Retries a failed tree read for `sha` on the next head check. */
   retry(sha: string): void;
   /** Drops the tree when the repository has no commits or is no longer tracked. */
@@ -96,6 +98,7 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
   let failedFor: string | null = null;
   let failedMessage: string | null = null;
   let reading: string | null = null;
+  let pending: Promise<void> | null = null;
   let wanted: string | null = null;
   let generation = 0;
 
@@ -157,7 +160,7 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
     return true;
   }
 
-  async function startRead(sha: string): Promise<void> {
+  function startRead(sha: string): Promise<void> {
     if (deps.poller.status().backedOffUntil !== null) {
       // No tree request leaves while the poller is backed off. Remember the tree wants a read so
       // the first head check after the back-off retries it.
@@ -165,27 +168,32 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
         failedFor = sha;
         failedMessage = null;
       }
-      return;
+      return Promise.resolve();
     }
     const mine = ++generation;
     reading = sha;
     failedFor = null;
     failedMessage = null;
-    try {
-      const tree = await commitTree(deps.store, deps.repo, sha, deps.githubTransport, deps.clock);
-      if (mine !== generation || wanted !== sha || tree === null) return;
-      adopt(sha, tree);
-    } catch (failure) {
-      if (mine !== generation || wanted !== sha) return;
-      if (failure instanceof RateLimited) deps.poller.backOff(failure);
-      failedFor = sha;
-      failedMessage = failure instanceof Error ? failure.message : String(failure);
-    } finally {
-      if (mine === generation) {
-        reading = null;
-        deps.redraw();
+    const run = (async (): Promise<void> => {
+      try {
+        const tree = await commitTree(deps.store, deps.repo, sha, deps.githubTransport, deps.clock);
+        if (mine !== generation || wanted !== sha || tree === null) return;
+        adopt(sha, tree);
+      } catch (failure) {
+        if (mine !== generation || wanted !== sha) return;
+        if (failure instanceof RateLimited) deps.poller.backOff(failure);
+        failedFor = sha;
+        failedMessage = failure instanceof Error ? failure.message : String(failure);
+      } finally {
+        if (mine === generation) {
+          reading = null;
+          pending = null;
+          deps.redraw();
+        }
       }
-    }
+    })();
+    pending = run;
+    return run;
   }
 
   function sync(headSha: string | null, ready: boolean): void {
@@ -196,16 +204,17 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
     if (ready && failedFor !== headSha) void startRead(headSha);
   }
 
-  function readAfterReadme(sha: string): void {
+  function readAfterReadme(sha: string): Promise<void> {
     wanted = sha;
-    if (!isTracked()) return;
+    if (!isTracked()) return Promise.resolve();
     if (loaded?.sha === sha) {
       failedFor = null;
       failedMessage = null;
-      return;
+      return Promise.resolve();
     }
-    if (adoptCached(sha)) return;
-    if (reading !== sha) void startRead(sha);
+    if (adoptCached(sha)) return Promise.resolve();
+    if (reading !== sha) return startRead(sha);
+    return pending ?? Promise.resolve();
   }
 
   function retry(sha: string): void {
@@ -230,6 +239,7 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
     failedFor = null;
     failedMessage = null;
     reading = null;
+    pending = null;
     wanted = null;
   }
 
@@ -311,6 +321,7 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
 
   return {
     loadedSha: () => loaded?.sha ?? null,
+    settled: (sha) => loaded?.sha === sha || failedFor === sha,
     entry: (path) => loaded?.entries.get(path) ?? null,
     loadedTruncated: () => loaded?.truncated ?? false,
     sync,
