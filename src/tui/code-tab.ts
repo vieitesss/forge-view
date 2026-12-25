@@ -17,7 +17,7 @@ import type { PaneSink } from "./encode.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
 import { drawMarkdownBody, keyScrollBody, type ScrollBody } from "./scroll-body.ts";
-import type { Intent, RefreshPoller } from "./screen.ts";
+import { EVERYWHERE, type HelpEntry, type HelpSection, type Intent, type RefreshPoller } from "./screen.ts";
 import { createWideColumn, isWide, pageRect } from "./wide-page.ts";
 import { keepWrap, wrapOf } from "./wrap.ts";
 
@@ -42,12 +42,11 @@ export interface CodeTab {
   checked(check: DefaultBranchCheck): void;
   /** The commit whose README is on screen, or null while none is. */
   shownHead(): DefaultBranchHead | null;
-  /** Whether the last frame or key was drawn at the wide page's width. */
-  wide(): boolean;
-  /** Whether the keys sit in the Files tree beside the README. */
-  filesFocused(): boolean;
-  /** Whether the Files pane is drawn beside the README at this width. */
-  filesShown(): boolean;
+  /** What the footer says on the Code tab: the focused pane's keys, the wide column's own keys
+   * where they work, then the app's common tail. */
+  hints(): string;
+  /** Every key the Code tab answers, for `?`, in the sections the keymap names. */
+  help(): readonly HelpSection[];
   /** Ends a divider drag when the Code tab stops drawing the divider. */
   endDrag(): void;
   /** Whether the Code tab wants the terminal's mouse reports: only while the divider shows. */
@@ -409,15 +408,95 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     }
   }
 
+  /** What the footer says on the Code tab: the focused pane's keys, the wide column's own keys
+   * where they work, then the app's common tail. `o y link` and `R reload` are the tail's, as on every
+   * screen. */
+  function hints(): string {
+    if (!isWide(columns)) return ["j/k scroll", "d/u page", "gg/G ends", "w wrap", "1/2/3 gp/gi", "x untrack"].join(" · ");
+    if (filesFocused()) {
+      return ["j/k move", "space fold", "l unfold", "h climb", "tab", "F files", "gf files", "go/gd", "< > =", "x untrack"].join(" · ");
+    }
+    const keys = ["j/k scroll", "d/u page", "gg/G ends", "w wrap"];
+    if (filesShown()) keys.push("tab");
+    keys.push("F files", "gf files", "go/gd");
+    if (filesShown()) keys.push("< > =", "1/2/3 gp/gi");
+    else keys.push("1/2/3 gp/gi", "x untrack");
+    return keys.join(" · ");
+  }
+
+  /** This tab's keys, grouped as the keymap groups them: the ones every screen answers, then the
+   * Repository view's own, as the Code tab takes them. */
+  function help(): readonly HelpSection[] {
+    const wide = isWide(columns);
+    const focused = filesFocused();
+    return [
+      {
+        name: EVERYWHERE,
+        entries: [
+          ["j k, ↑ ↓", focused ? "move in the tree" : "scroll the README"],
+          ["d u, ctrl-d ctrl-u", "half a page"],
+          ["gg / G", focused ? "first / last row" : "first line / last line"],
+          ["/", "open Search"],
+          ["R", "reload the default branch and this repository"],
+          ["?", "this help (? or esc closes it)"],
+          ["q h esc", "back"],
+          ["ctrl-c", "quit"],
+        ],
+      },
+      {
+        name: "Repository view",
+        entries: [
+          ["1 2 3, gp gi", "Code / PRs / Issues"],
+          ...(focused
+            ? []
+            : ([
+                ["w", "wrap the README's code, or cut it"],
+                ["← →", "step the README's code sideways"],
+              ] as HelpEntry[])),
+          ["x", "untrack this repository"],
+          ["o", "open the README on GitHub"],
+          ["y", "copy the README's link"],
+        ] as HelpEntry[],
+      },
+      ...(wide
+        ? [
+            {
+              name: "Code",
+              entries: [
+                ...(filesShown()
+                  ? [["tab / shift+tab", "switch between the Files pane and the README"]] as HelpEntry[]
+                  : []),
+                ["F", "show or hide the Files pane (remembered)"],
+                ["gf", "focus the Files tree, showing it when hidden"],
+                ["go / gd", "focus the README"],
+                ...(filesShown() ? [["< > =", "narrow, widen or reset the left column"]] as HelpEntry[] : []),
+              ] as HelpEntry[],
+            },
+          ]
+        : []),
+      ...(focused
+        ? [
+            {
+              name: "Code, Files focused",
+              entries: [
+                ["space", "fold or unfold the folder"],
+                ["l", "unfold the folder"],
+                ["h", "close an open folder, or go to the folder that holds the row"],
+              ] as HelpEntry[],
+            },
+          ]
+        : []),
+    ];
+  }
+
   return {
     draw,
     key,
     refresh,
     checked,
     shownHead,
-    wide: () => isWide(columns),
-    filesFocused,
-    filesShown,
+    hints,
+    help,
     endDrag: () => column.endDrag(),
     wantsMouse: () => isWide(columns) && column.columnShown(),
   };
