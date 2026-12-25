@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import type { Key, KeyName } from "tui";
+import { widthOf, type Key, type KeyName } from "tui";
 
-import { buildTree, treeKey, treeRows, type TreeLeaf, type TreeNode } from "./file-tree.ts";
+import { buildTree, treeKey, treeRows, truncateMiddle, type TreeLeaf, type TreeNode } from "./file-tree.ts";
 
 const key = (text: string, name: KeyName = "char"): Key => ({
   name,
@@ -169,4 +169,26 @@ test("100,000 paths build once without scanning siblings and give rows again and
     expect(treeRows(tree, closed)).toHaveLength(105_001 - 16);
   }
   expect(CountedLeaf.reads).toBe(reads);
+});
+
+test("a name whose extension cannot be kept is cut whole, so its start is never also its tail", () => {
+  // The audit's two: a long extension, and a name that is dots all the way down. `extensionAt` takes
+  // the first dot, so both have a stem far shorter than the room; cut from that stem alone, the row
+  // showed its own start twice and dropped the end of the name (`file…file`, `a…a`).
+  for (const name of ["file.verylongextensionname", "a.b.c.d.e.f.g.h"])
+    for (const columns of [4, 9, 14]) {
+      const cut = truncateMiddle(name, columns);
+      expect(widthOf(cut)).toBeLessThanOrEqual(columns);
+      const [head, tail, third] = cut.split("…");
+      // One mark, a start and an end, and nothing after them.
+      expect(third).toBeUndefined();
+      // The start is the name's own first characters, and the end comes from the name after it: the
+      // two never meet, so no character of the name is drawn on the row twice.
+      expect(name.startsWith(head!)).toBe(true);
+      expect(name.slice(head!.length)).toContain(tail!);
+      expect(tail).not.toBe("");
+    }
+  // At 9 columns the long extension gives way and the dotted name keeps its two ends.
+  expect(truncateMiddle("file.verylongextensionname", 9)).toBe("file…name");
+  expect(truncateMiddle("a.b.c.d.e.f.g.h", 9)).toBe("a.b.….g.h");
 });
