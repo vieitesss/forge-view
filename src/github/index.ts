@@ -45,6 +45,7 @@ export type {
   MergeState,
   MergeStateStatus,
   PullRequest,
+  Readme,
   RepoItems,
   ReviewDecision,
   Review,

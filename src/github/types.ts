@@ -243,6 +243,15 @@ export interface DefaultBranchHead {
   sha: string;
 }
 
+/** The README GitHub picks for a commit: its path, decoded text and its GitHub page. */
+export interface Readme {
+  path: string;
+  /** The README decoded as UTF-8, as the file stands at the commit. */
+  text: string;
+  /** GitHub's page for the README, as GitHub gave it. */
+  htmlUrl: string;
+}
+
 export interface Commit {
   oid: string;
   abbreviatedOid: string;
