@@ -289,6 +289,7 @@ query DefaultBranch($owner: String!, $name: String!) {
 export const COMMIT_HISTORY_QUERY = `
 query CommitHistory($owner: String!, $name: String!, $sha: GitObjectID!, $after: String) {
   repository(owner: $owner, name: $name) {
+    nameWithOwner
     object(oid: $sha) {
       ... on Commit {
         history(first: 50, after: $after) {

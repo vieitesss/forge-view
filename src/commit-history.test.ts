@@ -17,6 +17,7 @@ const page = (sha: string, nextCursor: string | null): GhResponse =>
   answer({
     data: {
       repository: {
+        nameWithOwner: "acme/widgets",
         object: {
           history: {
             pageInfo: { hasNextPage: nextCursor !== null, endCursor: nextCursor },

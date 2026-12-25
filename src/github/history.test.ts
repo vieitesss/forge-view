@@ -11,8 +11,12 @@ const answer = (body: unknown, status = 200): GhResponse => ({
   headers: {},
 });
 
-const pageAnswer = (nodes: unknown[], pageInfo: { hasNextPage: boolean; endCursor: string | null }): GhResponse =>
-  answer({ data: { repository: { object: { history: { nodes, pageInfo } } } } });
+const pageAnswer = (
+  nodes: unknown[],
+  pageInfo: { hasNextPage: boolean; endCursor: string | null },
+  nameWithOwner = "acme/widgets",
+): GhResponse =>
+  answer({ data: { repository: { nameWithOwner, object: { history: { nodes, pageInfo } } } } });
 
 const rawCommit = (oid: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
   oid,
@@ -103,8 +107,34 @@ test("one GraphQL request reads 50 commits from the sha, with their PRs, message
   expect(body.query).toContain("... on Commit");
   expect(body.query).toContain("history(first: 50, after: $after)");
   expect(body.query).toContain("associatedPullRequests");
+  expect(body.query).toContain("nameWithOwner");
   expect(body.query).not.toContain("isCrossRepository");
   expect(body.variables).toEqual({ owner: "acme", name: "widgets", sha: SHA, after: null });
+});
+
+test("a renamed repository keeps its own pull requests and still ignores another's", async () => {
+  const transport: GhTransport = async () =>
+    pageAnswer(
+      [
+        rawCommit("aaaaaaaaaaaa", {
+          associatedPullRequests: {
+            nodes: [
+              rawPullRequest({ repository: { nameWithOwner: "vercel/next.js" } }),
+              rawPullRequest({ number: 8, repository: { nameWithOwner: "third/repo" } }),
+            ],
+          },
+        }),
+        rawCommit("bbbbbbbbbbbb", {
+          associatedPullRequests: { nodes: [rawPullRequest({ repository: { nameWithOwner: "third/repo" } })] },
+        }),
+      ],
+      { hasNextPage: false, endCursor: null },
+      "vercel/next.js",
+    );
+
+  const page = await fetchCommitHistory("zeit/next.js", SHA, null, transport);
+  expect(page.commits[0]?.pullRequest).toEqual({ number: 7, title: "Merge it" });
+  expect(page.commits[1]?.pullRequest).toBeNull();
 });
 
 test("the next page sends its cursor, and the last page has no next cursor", async () => {

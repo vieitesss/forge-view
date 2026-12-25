@@ -21,6 +21,7 @@ interface RawHistoryCommit extends RawCommit {
 
 interface RawHistory {
   repository: {
+    nameWithOwner: string;
     object: {
       history?: {
         pageInfo: { hasNextPage: boolean; endCursor: string | null };
@@ -49,17 +50,21 @@ export async function fetchCommitHistory(
   transport: GhTransport = defaultTransport,
   clock: Clock = systemClock,
 ): Promise<CommitHistoryPage> {
-  const { id, owner, name } = requireRepo(repo);
+  const { owner, name } = requireRepo(repo);
   const data = await graphql<RawHistory>(
     transport,
     COMMIT_HISTORY_QUERY,
     { owner, name, sha, after },
     clock,
   );
-  const history = data.repository?.object?.history;
-  if (history === undefined || history === null) throw new Error(`No commit ${sha} in ${repo}`);
+  const repository = data.repository;
+  const history = repository?.object?.history;
+  if (repository === undefined || repository === null || history === undefined || history === null) {
+    throw new Error(`No commit ${sha} in ${repo}`);
+  }
+  const canonicalRepo = foldRepo(repository.nameWithOwner);
   const commits = history.nodes.flatMap((raw): HistoryCommit[] =>
-    raw === null ? [] : [{ ...toCommit(raw), message: raw.message, pullRequest: pullRequestOf(raw, id) }],
+    raw === null ? [] : [{ ...toCommit(raw), message: raw.message, pullRequest: pullRequestOf(raw, canonicalRepo) }],
   );
   const nextCursor = history.pageInfo.hasNextPage ? history.pageInfo.endCursor : null;
   return { commits, nextCursor, sha };
