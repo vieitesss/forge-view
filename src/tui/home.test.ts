@@ -1741,7 +1741,6 @@ test("`w` in a Repository view over Home cuts Home's Preview when the keys come 
   expect(screen.text()).toContain("tailmark");
 
   screen.app.press("r");
-  screen.app.press("2");
   screen.app.press("w");
   expect(screen.store.setting("tui.overview.wrap")).toBe("off");
   screen.app.press("q");

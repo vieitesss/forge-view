@@ -984,17 +984,23 @@ test("Code says a cached commit has no commits, and names no commit in the corne
   expect(trail(screen)).not.toContain("main @");
 });
 
-test("Code says README is too large, titles it with its path, and names its commit", async () => {
+test("Code says README is too large, titles it with its path, and still opens and copies it", async () => {
+  const cachedReadme = readmeOf(null, "README.md");
   const screen = await openCode({
     columns: 120,
-    rows: 24,
-    cached: { head: BRANCH_HEAD, readme: readmeOf(null) },
+    rows: 30,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme },
   });
 
   const text = screen.text();
   expect(text).toContain("┏ README.md");
   expect(text).toContain("README is too large to show — press o to open it on GitHub.");
-  expect(trail(screen)).toContain("main @ a1b2c3d");
+  expect(text).toContain("main @ a1b2c3d · fetched just now");
+
+  screen.app.press("o");
+  expect(screen.opened).toEqual([cachedReadme.htmlUrl]);
+  screen.app.press("y");
+  expect(screen.app.copied()).toEqual([cachedReadme.htmlUrl]);
 });
 
 test("Code says not tracked once the repository leaves the Allowlist", async () => {
@@ -1008,27 +1014,101 @@ test("Code says not tracked once the repository leaves the Allowlist", async () 
   expect(trail(screen)).not.toContain("main @");
 });
 
-test("o opens the README and y copies its link, while too large a README still offers both", async () => {
-  for (const cachedReadme of [readmeOf("# Busy README\n\nCached body.", "docs/README.md"), readmeOf(null, "docs/README.md")]) {
-    const screen = await openCode({ columns: 120, rows: 24, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
-    const url = `https://github.com/acme/busy/blob/${CODE_SHA}/docs/README.md`;
-    screen.app.press("o");
-    expect(screen.opened).toEqual([url]);
-    screen.app.press("y");
-    expect(screen.app.copied()).toEqual([url]);
-  }
-});
+test("o opens the README, y copies its link, and x asks before untracking from Code", async () => {
+  const cachedReadme = readmeOf("# Read me\n\nBody.", "docs/README.md");
+  const screen = await openCode({
+    columns: 120,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme },
+  });
 
-test("x asks before untracking from Code", async () => {
-  const cachedReadme = readmeOf("# Busy README\n\nCached body.");
-  const screen = await openCode({ columns: 120, rows: 24, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+  screen.app.press("o");
+  expect(screen.opened).toEqual([cachedReadme.htmlUrl]);
+
+  screen.app.press("y");
+  expect(screen.app.copied()).toEqual([cachedReadme.htmlUrl]);
+  expect(screen.text()).toContain("Copied");
 
   screen.app.press("x");
-  expect(screen.text()).toContain("Untrack acme/busy? y/n");
+  expect(screen.screen().at(-1)).toContain("Untrack acme/busy? y/n");
+  screen.app.press("n");
+  expect(screen.store.trackedRepositories()).toEqual(["acme/busy"]);
+
+  screen.app.press("x");
   screen.app.press("y");
   expect(screen.store.trackedRepositories()).toEqual([]);
-  expect(trail(screen)).not.toContain("acme/busy");
-  expect(screen.text()).not.toContain("Cached body.");
+  expect(screen.text()).toContain("No Tracked Repositories yet");
+});
+
+test("Code scrolls the README with j/k, d/u, gg/G, marks the border, and keeps its scroll across tabs", async () => {
+  const paragraphs = Array.from({ length: 80 }, (_, index) => `Paragraph ${index + 1}.`).join("\n\n");
+  const cachedReadme = readmeOf(paragraphs, "README.md");
+  const screen = await openCode({
+    columns: 100,
+    rows: 18,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme },
+  });
+
+  const topBorder = (): string => screen.screen().find((line) => line.startsWith("┏")) ?? "";
+  const bottomBorder = (): string => screen.screen().find((line) => line.startsWith("┗")) ?? "";
+  const linesAbove = (): number => Number(/↑ (\d+)/.exec(topBorder())?.[1] ?? 0);
+
+  expect(screen.text()).toContain("Paragraph 1.");
+  expect(screen.text()).not.toContain("Paragraph 80.");
+  expect(topBorder()).not.toContain("↑");
+  expect(bottomBorder()).toMatch(/↓ \d+ more lines?/);
+
+  screen.app.press("j");
+  expect(topBorder()).toMatch(/↑ 1 more line/);
+  expect(screen.text()).toContain("Paragraph 2.");
+
+  screen.app.press("d");
+  expect(linesAbove()).toBeGreaterThan(1);
+
+  screen.app.press("G");
+  expect(topBorder()).toContain("↑");
+  expect(bottomBorder()).not.toContain("↓");
+  expect(screen.text()).toContain("Paragraph 80.");
+
+  screen.app.press("g");
+  screen.app.press("g");
+  expect(topBorder()).not.toContain("↑");
+  expect(screen.text()).toContain("Paragraph 1.");
+  expect(screen.text()).not.toContain("Paragraph 80.");
+
+  // The bottom is kept when the keys visit another tab and come back.
+  screen.app.press("G");
+  const bottom = screen.text();
+  screen.app.press("2");
+  expect(screen.text()).toContain("Open PRs");
+  screen.app.press("1");
+  expect(screen.text()).toBe(bottom);
+});
+
+test("w toggles the shared wrap setting, and arrows step long code lines only while wrap is off", async () => {
+  const longCode = `${"x".repeat(100)}TAILMARK`;
+  const cachedReadme = readmeOf(`# Wide\n\n\`\`\`ts\nconst line = "${longCode}";\n\`\`\`\n`, "README.md");
+  const screen = await openCode({
+    columns: 80,
+    rows: 20,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme },
+  });
+
+  expect(screen.text()).toContain("TAILMARK");
+
+  screen.app.press("w");
+  expect(screen.store.setting("tui.overview.wrap")).toBe("off");
+  expect(screen.text()).not.toContain("TAILMARK");
+  expect(screen.text()).toContain("const line =");
+  // Wrapping off, the code is one row cut at the pane edge; `→` steps it sideways.
+  for (let index = 0; index < 30; index += 1) screen.app.press("right");
+  expect(screen.text()).toContain("TAILMARK");
+  for (let index = 0; index < 30; index += 1) screen.app.press("left");
+  expect(screen.text()).not.toContain("TAILMARK");
+
+  screen.app.press("w");
+  expect(screen.store.setting("tui.overview.wrap")).toBe("on");
+  expect(screen.text()).toContain("TAILMARK");
 });
 
 test("Item keys do nothing on Code and its footer and help do not offer them", async () => {
@@ -1036,7 +1116,7 @@ test("Item keys do nothing on Code and its footer and help do not offer them", a
   const screen = await openCode({ columns: 160, rows: 30, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
 
   expect(screen.screen().at(-1)).toBe(
-    "1/2/3 gp/gi · x untrack · o y link · R reload · / search · ? help · q back",
+    "j/k scroll · d/u page · gg/G ends · w wrap · 1/2/3 gp/gi · x untrack · o y link · R reload · / search · ? help · q back",
   );
   const before = screen.text();
   for (const key of ["c", "L", "t", "p", "enter", "tab"]) {
@@ -1048,6 +1128,7 @@ test("Item keys do nothing on Code and its footer and help do not offer them", a
   screen.app.press("?");
   const help = screen.text();
   expect(help).toContain("Keys on the Repository view");
+  expect(help).toContain("scroll the README");
   for (const item of [
     "open the Item",
     "open or closed, this tab only",
@@ -1121,6 +1202,6 @@ test("the Code tab draws the whole screen", async () => {
     ┃                                                                                                                      ┃
     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    1/2/3 gp/gi · x untrack · o y link · R reload · / search · ? help · q back"
+    j/k scroll · d/u page · gg/G ends · w wrap · 1/2/3 gp/gi · x untrack · o y link · R reload · / search · ? help · q back"
   `);
 });

@@ -10,9 +10,9 @@ import { drawPane, drawPaneMarks } from "./chrome.ts";
 import { gChord } from "./chord.ts";
 import type { PaneSink } from "./encode.ts";
 import { markdownLines } from "./markdown.ts";
-import { drawMarkdownBody, type OverviewScroll } from "./scroll-body.ts";
+import { drawMarkdownBody, keyOverview, type OverviewScroll } from "./scroll-body.ts";
 import type { Intent } from "./screen.ts";
-import { wrapOf } from "./wrap.ts";
+import { keepWrap, wrapOf } from "./wrap.ts";
 
 /** What the Code tab reads and writes: the store it caches in, and how it opens a link. */
 export interface CodeDeps {
@@ -54,6 +54,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   let cacheRead = false;
 
   const isTracked = (): boolean => deps.store.trackedRepositories().includes(deps.repo);
+  const rememberWrap = (wrap: boolean): void => keepWrap(deps.store, wrap);
 
   /** Reads the cache once, on the first draw: the head's README if it was kept, else whatever the
    * cache says about the head, else loading. */
@@ -144,11 +145,16 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   function key(input: Key, frame: Frame, showTab: (tab: "prs" | "issues") => boolean): boolean | Intent {
     const plain = !input.ctrl && !input.alt;
     const answer = chord.feed(input);
-    if (answer === "held" || answer === "gg") return true;
+    if (answer === "held") return true;
+    if (answer === "gg") {
+      scroll.top = 0;
+      return true;
+    }
     if (answer === "second" && plain) {
       if (input.text === "p") return showTab("prs");
       if (input.text === "i") return showTab("issues");
     }
+    if (keyOverview(scroll, input, rememberWrap)) return true;
     if (plain && input.alone) {
       const url = urlOf();
       if (input.text === "o" && url !== null) {

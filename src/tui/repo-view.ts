@@ -64,9 +64,10 @@ const keysLine = (drawn: boolean, focus: PaneFocus): string => {
   ].join(" · ");
 };
 
-/** What the footer says on the Code tab, then the app's common tail: `o y link` and `R reload`
- * are the tail's, as on every screen. */
-const codeKeysLine = (): string => ["1/2/3 gp/gi", "x untrack"].join(" · ");
+/** What the footer says on the Code tab: the README's own keys, then the app's common tail. `o y
+ * link` and `R reload` are the tail's, as on every screen. */
+const codeKeysLine = (): string =>
+  ["j/k scroll", "d/u page", "gg/G ends", "w wrap", "1/2/3 gp/gi", "x untrack"].join(" · ");
 
 /** What a tab's list draws, top to bottom: its Items, then the lines that stand under them. */
 type RepoRow =
@@ -435,6 +436,9 @@ export function repoScreen(deps: RepoDeps): Screen {
         {
           name: EVERYWHERE,
           entries: [
+            ["j k, ↑ ↓", "scroll the README"],
+            ["d u, ctrl-d ctrl-u", "half a page"],
+            ["gg / G", "first line / last line"],
             ["/", "open Search"],
             ["R", "reload this repository"],
             ["?", "this help (? or esc closes it)"],
@@ -446,6 +450,8 @@ export function repoScreen(deps: RepoDeps): Screen {
           name: "Repository view",
           entries: [
             ["1 2 3, gp gi", "Code / PRs / Issues"],
+            ["w", "wrap the README's code, or cut it"],
+            ["← →", "step the README's code sideways"],
             ["x", "untrack this repository"],
             ["o", "open the README on GitHub"],
             ["y", "copy the README's link"],

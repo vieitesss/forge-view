@@ -15,7 +15,7 @@ Everywhere outside a text field. The overlay keeps the keys that reach past the 
 
 | Key | Action |
 |---|---|
-| `j`/`k`, `↑`/`↓` | move in a list; scroll on a text screen (Overview, Diff) |
+| `j`/`k`, `↑`/`↓` | move in a list; scroll on a text screen (Overview, Diff, Code) |
 | `d`/`u`, `ctrl-d`/`ctrl-u` | move half a page, on the same target as `j`/`k` |
 | `gg` / `G` | first / last row or line |
 | `enter`, `l` | open the focused Item, repository header or Local branch row (lists); `l` unfolds (History, Diff tree) |
@@ -90,8 +90,8 @@ here and nowhere in the box.
 | `L` | open the focused Item's Links list, over the Preview |
 | `t` | open the focused Item's Labels list, over the Preview |
 | `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
-| `w` | wrap the Preview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, the setting the Overview shares; on by default) |
-| `←` / `→` | step the Preview's code sideways by 4 columns while wrapping is off, with the keys in the Preview; the prose around it stays put |
+| `w` | wrap the README's or Preview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, shared with the Overview; on by default) |
+| `←` / `→` | step the README's or Preview's code sideways by 4 columns while wrapping is off; the prose around it stays put |
 | `tab` / `shift+tab` | switch focus between the list and the Preview; with the Preview focused, the list keys scroll it. A repository header's Preview is a summary nothing scrolls, so `tab` leaves the keys in the list |
 | `p` | unpin the Pinned Issue |
 | `o` | open on GitHub |
@@ -113,6 +113,7 @@ untracked repository and a README too large to inline each say so in the pane.
 |---|---|
 | `enter`, `l` | open the Item (PRs and Issues tabs) |
 | `1`/`2`/`3`, `gp`/`gi` | switch between the Code, PRs and Issues tabs (`gp`/`gi` reach PRs and Issues) |
+| `j`/`k`, `d`/`u`, `gg`/`G` | scroll the README on Code (`j`/`k`, `d`/`u`, `gg`/`G` as under Everywhere) |
 | `L` | open the focused Item's Links list, over the Preview |
 | `t` | open the focused Item's Labels list, over the Preview |
 | `tab` / `shift+tab` | switch focus between the list and the Preview |
