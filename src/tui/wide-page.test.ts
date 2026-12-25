@@ -215,6 +215,23 @@ test("the wide column's mouse and width keys do nothing on a rail or below 150 c
   expect(column.mouseKey(mouse("drag", 50), frame)).toBe(false);
 });
 
+test("a page that draws its divider at every width takes the mouse below 150 columns", () => {
+  const store = settingsOf({ [DIFF_TREE_WIDTH_SETTING]: "30" });
+  const column = createWideColumn({
+    store,
+    historySetting: "tui.test.history",
+    hasFiles: () => true,
+    diffView: () => null,
+    forgetChord: () => {},
+    mouseAtEveryWidth: true,
+  });
+  const narrow = frameOf(120);
+  // At 120 columns the page has 118; the tree's 30 columns put its edge at column 31.
+  expect(column.mouseKey(mouse("press", 31), narrow)).toBe(true);
+  expect(column.mouseKey(mouse("drag", 35), narrow)).toBe(true);
+  expect(column.widthSetting()).toBe("34");
+});
+
 test("the wide column owns its panes' visibility, focus and keys", () => {
   const store = settingsOf();
   const historySetting = "tui.test.history";
