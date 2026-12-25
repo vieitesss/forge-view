@@ -257,6 +257,11 @@ export interface CommitTree {
   truncated: boolean;
 }
 
+/** What a blob's bytes decode to: its text, or its size when they are binary. */
+export type BlobContents =
+  | { kind: "text"; text: string }
+  | { kind: "binary"; size: number };
+
 /** A Tracked Repository's default branch: its name as GitHub gives it and its head commit's sha. */
 export interface DefaultBranchHead {
   name: string;
