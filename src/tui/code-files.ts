@@ -43,13 +43,14 @@ interface LoadedTree {
 
 /** The Files pane's read state: the tree on screen, the read on its way, and the failure to retry. */
 export interface CodeFiles {
-  /** Reads the cache for the commit on screen and starts a miss's read when the README has settled
-   * and the page is wide; called on every draw so a width change picks up a cached tree at once. */
-  sync(headSha: string | null, wide: boolean, settled: boolean, busy: boolean): void;
+  /** Reads the cache for the commit on screen and starts a miss's read when `ready` (the README has
+   * settled and no head read is in flight) and the page is wide; called on every draw so a width
+   * change picks up a cached tree at once. */
+  sync(headSha: string | null, wide: boolean, ready: boolean): void;
   /** Starts the tree read for `sha` after its README landed, when the page is wide. */
   readAfterReadme(sha: string): void;
-  /** Retries a failed tree read for `sha` on the next head check; true when it answered. */
-  retry(sha: string): boolean;
+  /** Retries a failed tree read for `sha` on the next head check. */
+  retry(sha: string): void;
   /** Drops the tree when the repository has no commits or is no longer tracked. */
   clear(): void;
   /** Draws the pane: the tree, or the word that stands in its place; `baseWord` overrides the tree
@@ -86,6 +87,14 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
     failedMessage = null;
   }
 
+  /** Adopts the cached tree for `sha` when there is one; true when it did. */
+  function adoptCached(sha: string): boolean {
+    const cached = deps.store.getCommitTree(deps.repo, sha);
+    if (cached === null) return false;
+    adopt(sha, cached.value);
+    return true;
+  }
+
   async function startRead(sha: string): Promise<void> {
     if (deps.poller.status().backedOffUntil !== null) {
       // No tree request leaves while the poller is backed off. Remember the tree wants a read so
@@ -117,17 +126,13 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
     }
   }
 
-  function sync(headSha: string | null, nextWide: boolean, settled: boolean, busy: boolean): void {
+  function sync(headSha: string | null, nextWide: boolean, ready: boolean): void {
     wide = nextWide;
     wanted = headSha;
     if (!wide || headSha === null || !isTracked()) return;
     if (loaded?.sha === headSha || reading === headSha) return;
-    const cached = deps.store.getCommitTree(deps.repo, headSha);
-    if (cached !== null) {
-      adopt(headSha, cached.value);
-      return;
-    }
-    if (settled && !busy && failedFor !== headSha) void startRead(headSha);
+    if (adoptCached(headSha)) return;
+    if (ready && failedFor !== headSha) void startRead(headSha);
   }
 
   function readAfterReadme(sha: string): void {
@@ -138,31 +143,24 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
       failedMessage = null;
       return;
     }
-    const cached = deps.store.getCommitTree(deps.repo, sha);
-    if (cached !== null) {
-      adopt(sha, cached.value);
-      return;
-    }
+    if (adoptCached(sha)) return;
     if (reading !== sha) void startRead(sha);
   }
 
-  function retry(sha: string): boolean {
-    if (failedFor !== sha) return false;
+  function retry(sha: string): void {
+    if (failedFor !== sha) return;
     wanted = sha;
     if (loaded?.sha === sha) {
       failedFor = null;
       failedMessage = null;
       deps.redraw();
-      return true;
+      return;
     }
-    const cached = deps.store.getCommitTree(deps.repo, sha);
-    if (cached !== null) {
-      adopt(sha, cached.value);
+    if (adoptCached(sha)) {
       deps.redraw();
-      return true;
+      return;
     }
     if (reading !== sha) void startRead(sha);
-    return true;
   }
 
   function clear(): void {

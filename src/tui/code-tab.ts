@@ -154,7 +154,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   /** Keeps the Files pane's tree in step with the commit on screen and the width drawn. */
   function syncFiles(): void {
     const head = shownHead();
-    files.sync(head?.sha ?? null, isWide(columns), readmeSettled, refreshScheduled || reading);
+    files.sync(head?.sha ?? null, isWide(columns), readmeSettled && !(refreshScheduled || reading));
   }
 
   /** What the Files pane says when the repository has no commit's tree to show. */
