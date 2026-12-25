@@ -14,7 +14,7 @@ import { gChord } from "./chord.ts";
 import type { PaneSink } from "./encode.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
-import { drawMarkdownBody, keyOverview, type OverviewScroll } from "./scroll-body.ts";
+import { drawMarkdownBody, keyScrollBody, type ScrollBody } from "./scroll-body.ts";
 import type { Intent, RefreshPoller } from "./screen.ts";
 import { keepWrap, wrapOf } from "./wrap.ts";
 
@@ -52,7 +52,7 @@ const TOO_LARGE = "README is too large to show — press o to open it on GitHub.
 
 export function createCodeTab(deps: CodeDeps): CodeTab {
   const lines = markdownLines();
-  const scroll: OverviewScroll = {
+  const scroll: ScrollBody = {
     top: 0,
     max: 0,
     page: 1,
@@ -186,7 +186,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       if (input.text === "p") return showTab("prs");
       if (input.text === "i") return showTab("issues");
     }
-    if (keyOverview(scroll, input, rememberWrap)) return true;
+    if (keyScrollBody(scroll, input, rememberWrap)) return true;
     if (plain && input.alone) {
       const url = urlOf();
       if (input.text === "o" && url !== null) {

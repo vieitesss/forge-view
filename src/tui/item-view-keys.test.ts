@@ -10,7 +10,7 @@ import { EPOCH, fakeClock } from "../fake-clock.ts";
 import type { FullItem, ItemDetail, Link } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import type { Notice } from "./chrome.ts";
-import { keyOverview, type OverviewScroll } from "./scroll-body.ts";
+import { keyScrollBody, type ScrollBody } from "./scroll-body.ts";
 import { keyPage, type PageActions } from "./item-view.ts";
 import { createLabelsOverlay } from "./labels-list.ts";
 import { createLinksOverlay } from "./links-tab.ts";
@@ -72,7 +72,7 @@ const LINKS: Link[] = [{ repo: "acme/busy", number: 3, kind: "closing" }];
  * The Overview's own keys on a test app: the scroll is the state they move, and the frame draws what
  * it holds, so a test reads a key's effect where the owner would.
  */
-const overviewOn = (scroll: OverviewScroll) => {
+const overviewOn = (scroll: ScrollBody) => {
   const remembered: boolean[] = [];
   const answers: boolean[] = [];
   const app = createTestApp({
@@ -81,7 +81,7 @@ const overviewOn = (scroll: OverviewScroll) => {
     view: (frame) =>
       text(frame, 0, 0, `top ${scroll.top}/${scroll.max} page ${scroll.page} wrap ${scroll.wrap ? "on" : "off"} left ${scroll.left}/${scroll.leftmost}`),
     keys: (key) => {
-      const answer = keyOverview(scroll, key, (wrap) => remembered.push(wrap));
+      const answer = keyScrollBody(scroll, key, (wrap) => remembered.push(wrap));
       answers.push(answer);
       return answer;
     },

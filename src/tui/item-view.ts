@@ -80,7 +80,7 @@ import { createLabelsOverlay, type LabelsBox } from "./labels-list.ts";
 import { createLinksOverlay, type LinksOverlay } from "./links-tab.ts";
 import { markdownLines, type Lay } from "./markdown.ts";
 import { palette, type Palette } from "./palette.ts";
-import { drawMarkdownBody, keyOverview } from "./scroll-body.ts";
+import { drawMarkdownBody, keyScrollBody } from "./scroll-body.ts";
 import type { HelpEntry, HelpSection, Intent, PaneIntent, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE, everywhere } from "./screen.ts";
 import { createWideColumn, isWide, pageRect } from "./wide-page.ts";
@@ -1155,7 +1155,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
           if (diffOwns(input)) return true;
         }
       }
-      if (column.focus === "diff" && state.right === "overview" && keyOverview(state, input, rememberWrap)) return true;
+      if (column.focus === "diff" && state.right === "overview" && keyScrollBody(state, input, rememberWrap)) return true;
       return keyPage(input, frame, pageActions(detail));
     }
 
@@ -1183,7 +1183,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
 
     // The Overview's own keys hear a key on their tab alone; below them the page's actions answer on
     // every tab, so the Diff's `L`, `t`, `U` and `R` reach them after it has passed on them.
-    if (state.tab === "overview" && keyOverview(state, input, rememberWrap)) return true;
+    if (state.tab === "overview" && keyScrollBody(state, input, rememberWrap)) return true;
     return keyPage(input, frame, pageActions(detail));
   }
 

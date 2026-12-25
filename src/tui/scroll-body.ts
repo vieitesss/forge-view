@@ -13,7 +13,7 @@ import { keyWrap } from "./wrap.ts";
 /** What a scrolling body's keys move: the body's first line on screen and how far it can go, how
  * many rows a half page is, whether preformatted lines wrap, and how far the code is stepped
  * sideways while they do not. */
-export interface OverviewScroll {
+export interface ScrollBody {
   top: number;
   max: number;
   page: number;
@@ -31,7 +31,7 @@ export interface OverviewScroll {
  * the left: the prose around it always wraps, and never moves.
  */
 export function drawMarkdownBody(
-  scroll: OverviewScroll,
+  scroll: ScrollBody,
   frame: Frame,
   pane: Rect,
   source: string,
@@ -70,19 +70,19 @@ export function drawMarkdownBody(
  * and `←`/`→` step its code sideways while it does not wrap. False when the key is none of them, so
  * the caller goes on to its own actions.
  */
-export function keyOverview(overview: OverviewScroll, input: Key, rememberWrap: (wrap: boolean) => void): boolean {
+export function keyScrollBody(body: ScrollBody, input: Key, rememberWrap: (wrap: boolean) => void): boolean {
   const plain = !input.ctrl && !input.alt;
   const scroll = (to: number): true => {
-    overview.top = Math.max(0, Math.min(overview.max, to));
+    body.top = Math.max(0, Math.min(body.max, to));
     return true;
   };
-  if (input.name === "down" || (plain && input.text === "j")) return scroll(overview.top + 1);
-  if (input.name === "up" || (plain && input.text === "k")) return scroll(overview.top - 1);
-  if ((input.ctrl && input.text === "d") || (plain && input.text === "d")) return scroll(overview.top + overview.page);
-  if ((input.ctrl && input.text === "u") || (plain && input.text === "u")) return scroll(overview.top - overview.page);
-  if (plain && input.text === "G") return scroll(overview.max);
+  if (input.name === "down" || (plain && input.text === "j")) return scroll(body.top + 1);
+  if (input.name === "up" || (plain && input.text === "k")) return scroll(body.top - 1);
+  if ((input.ctrl && input.text === "d") || (plain && input.text === "d")) return scroll(body.top + body.page);
+  if ((input.ctrl && input.text === "u") || (plain && input.text === "u")) return scroll(body.top - body.page);
+  if (plain && input.text === "G") return scroll(body.max);
   // `w` is the body's own choice, as the Diff's is, and the Preview shares the one setting: code
   // lines wrap, or are one row each cut at the pane's edge, from then on, and `←`/`→` step them
   // sideways while they do not.
-  return keyWrap(overview, input, rememberWrap);
+  return keyWrap(body, input, rememberWrap);
 }
