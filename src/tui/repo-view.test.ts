@@ -5305,6 +5305,217 @@ test("Code at 40 columns takes the mouse and clamps its divider", async () => {
   expect(screen.text()).toContain("F Files");
 });
 
+test("Code opens a History commit's Diff beside its files, and enter again reads no more", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const first = "a".repeat(40);
+  const second = "b".repeat(40);
+  const commits = [
+    { oid: first, abbreviatedOid: "aaaaaaa", headline: "First subject", author: "ada", committedDate: "2026-11-30T22:00:00.000Z", url: `https://github.com/acme/busy/commit/${first}`, message: "First subject", pullRequest: null },
+    { oid: second, abbreviatedOid: "bbbbbbb", headline: "Second subject", author: "grace", committedDate: "2026-11-30T23:00:00.000Z", url: `https://github.com/acme/busy/commit/${second}`, message: "Second subject", pullRequest: null },
+  ];
+  store.putCommitHistory("acme/busy", { sha: CODE_SHA, commits, nextCursor: null });
+  const tree = treeOf(["src/", "src/commit-only.ts", "README.md"]);
+  const requests: GhRequest[] = [];
+  let commitCalls = 0;
+  const filesOf: Record<string, readonly { filename: string; additions: number; deletions: number; patch: string }[]> = {
+    [first]: [{ filename: "src/first-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in first" }],
+    [second]: [{ filename: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in second" }],
+  };
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    trees: { [CODE_SHA]: rawTree(["README.md"]) },
+    onRequest: (request) => {
+      const sha = /^repos\/acme\/busy\/commits\/([^?]+)/.exec(request.path)?.[1];
+      if (sha === undefined) return undefined;
+      commitCalls += 1;
+      return jsonAnswer({ sha, files: filesOf[sha] ?? [], parents: sha === second ? [{ sha: first }] : [] });
+    },
+  });
+  const screen = await openCode(transport, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("j");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("loading…");
+  const landed = (await screen.tick()).join("\n");
+  expect(landed).toContain("commit bbbbbbb");
+  expect(landed).toContain("src/commit-only.ts");
+  expect(landed).toContain("only in second");
+  expect(landed).not.toContain("Cached body.");
+  expect(commitCalls).toBe(1);
+
+  // A second enter on the same commit reads the cache, not GitHub.
+  screen.app.press("enter");
+  await screen.tick();
+  expect(commitCalls).toBe(1);
+
+  // Another commit replaces the Diff and fetches its own files.
+  screen.app.press("k");
+  screen.app.press("enter");
+  const firstLanded = (await screen.tick()).join("\n");
+  expect(firstLanded).toContain("commit aaaaaaa");
+  expect(firstLanded).toContain("src/first-only.ts");
+  expect(firstLanded).toContain("only in first");
+  expect(firstLanded).not.toContain("only in second");
+  expect(commitCalls).toBe(2);
+});
+
+test("Code says a commit read failed, retries it on R, and backs off on a rate limit", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const second = "b".repeat(40);
+  const first = "c".repeat(40);
+  const commits = [
+    { oid: second, abbreviatedOid: "bbbbbbb", headline: "Second subject", author: "grace", committedDate: "2026-11-30T23:00:00.000Z", url: `https://github.com/acme/busy/commit/${second}`, message: "Second subject", pullRequest: null },
+    { oid: first, abbreviatedOid: "ccccccc", headline: "First subject", author: "ada", committedDate: "2026-11-30T22:00:00.000Z", url: `https://github.com/acme/busy/commit/${first}`, message: "First subject", pullRequest: null },
+  ];
+  store.putCommitHistory("acme/busy", { sha: CODE_SHA, commits, nextCursor: null });
+  let mode: "fail" | "limit" | "ok" = "fail";
+  let commitCalls = 0;
+  const errors: RateLimited[] = [];
+  const transport = branchTransport({
+    requests: [],
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    trees: { [CODE_SHA]: rawTree(["README.md"]) },
+    onRequest: (request) => {
+      const sha = /^repos\/acme\/busy\/commits\/([^?]+)/.exec(request.path)?.[1];
+      if (sha !== second && sha !== first) return undefined;
+      commitCalls += 1;
+      if (mode === "fail") return jsonAnswer({ message: "commit boom" }, 500);
+      if (mode === "limit") return jsonAnswer({ message: "API rate limit exceeded" }, 429, { "retry-after": "60" });
+      return jsonAnswer({
+        sha,
+        files: [{ filename: sha === second ? "src/commit-only.ts" : "src/first-only.ts", additions: 1, deletions: 0, patch: `@@ -1,1 +1,1 @@\n+only in ${sha === second ? "second" : "first"}` }],
+        parents: [],
+      });
+    },
+  });
+  const screen = await openCode(transport, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+    onBackOff: (error) => errors.push(error),
+  });
+
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("loading…");
+  const failed = (await screen.tick()).join("\n");
+  expect(failed).toContain("could not load commit:");
+  expect(failed).toContain("commit boom");
+  expect(commitCalls).toBe(1);
+  expect(screen.store.getCommitFiles("acme/busy", second)).toBeNull();
+
+  mode = "ok";
+  screen.app.press("R");
+  const retried = (await screen.tick()).join("\n");
+  expect(retried).toContain("commit bbbbbbb");
+  expect(retried).toContain("only in second");
+  expect(retried).not.toContain("could not load commit:");
+  expect(commitCalls).toBe(2);
+
+  // Another commit meets a rate limit: the poller backs off, and R starts no read until it clears.
+  mode = "limit";
+  screen.app.press("j");
+  screen.app.press("enter");
+  const limited = (await screen.tick()).join("\n");
+  expect(limited).toContain("could not load commit:");
+  expect(commitCalls).toBe(3);
+  expect(errors).toHaveLength(1);
+  expect(errors[0]).toBeInstanceOf(RateLimited);
+  screen.app.press("R");
+  await screen.tick();
+  expect(commitCalls).toBe(3);
+  mode = "ok";
+  screen.clock.advance(60_000);
+  screen.app.press("R");
+  const afterLimit = (await screen.tick()).join("\n");
+  expect(commitCalls).toBe(4);
+  expect(afterLimit).toContain("only in first");
+  expect(afterLimit).not.toContain("could not load commit:");
+});
+
+test("Code closes a commit on esc, gr and a tab switch, and keeps its History row banded", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const sha = "b".repeat(40);
+  const commits = [
+    { oid: sha, abbreviatedOid: "bbbbbbb", headline: "Second subject", author: "grace", committedDate: "2026-11-30T23:00:00.000Z", url: `https://github.com/acme/busy/commit/${sha}`, message: "Second subject", pullRequest: null },
+  ];
+  store.putCommitHistory("acme/busy", { sha: CODE_SHA, commits, nextCursor: null });
+  store.putCommitFiles("acme/busy", sha, {
+    files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+    parent: null,
+  });
+  store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: "app file\n" });
+  const tree = fileTree([{ path: "app.ts", kind: "file", sha: "app-sha", size: 9 }]);
+  const screen = await openCode(branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: cachedReadme }, trees: { [CODE_SHA]: rawTree(["README.md"]) } }), {
+    columns: 150,
+    rows: 24,
+    debug: true,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+
+  // An open file closes when a commit opens.
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("app file");
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("only in commit");
+  expect(screen.text()).not.toContain("app file");
+
+  // While History has the keys the row sits on the focus band; in the Diff it keeps a mark band.
+  const lines = screen.screen();
+  const row = lines.findIndex((line) => line.includes("bbbbbbb  Second subject"));
+  expect(screen.app.cell(2, row).bg).toBe(LIGHT.focusBg);
+  screen.app.press("g");
+  screen.app.press("d");
+  const banded = screen.screen();
+  const markedRow = banded.findIndex((line) => line.includes("bbbbbbb  Second subject"));
+  expect(screen.app.cell(2, markedRow).bg).toBe(LIGHT.markBg);
+  expect(banded.join("\n")).toContain("only in commit");
+
+  screen.app.press("escape");
+  expect(screen.text()).toContain("Cached body.");
+  expect(screen.text()).not.toContain("only in commit");
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("only in commit");
+  screen.app.press("g");
+  screen.app.press("r");
+  expect(screen.text()).toContain("Cached body.");
+
+  // Leaving the Code tab closes the commit; returning shows the README.
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("only in commit");
+  screen.app.press("2");
+  screen.app.press("1");
+  expect(screen.text()).toContain("Cached body.");
+  expect(screen.text()).not.toContain("only in commit");
+});
+
 test("History takes the keys on gh, uses its commit's links, and closes a file from there", async () => {
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const store = openStore(":memory:", fakeClock());

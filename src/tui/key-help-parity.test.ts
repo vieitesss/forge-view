@@ -349,7 +349,8 @@ const STATES: readonly State[] = [
     name: "the Repository view's Code with the History pane focused",
     reach: ["r", "g", "h"],
     headings: ["Repository view", "Code", "Code, History focused"],
-    refused: FILES_KEYS,
+    // `enter` now opens the selected commit's Diff; `l` still works only in the Files tree.
+    refused: ["l"],
   },
   {
     name: "the Repository view's Code with both left panes hidden",
