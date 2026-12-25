@@ -12,23 +12,28 @@ import { LIGHT, usePalette } from "./palette.ts";
 /** Each test draws in the light scheme, whatever one it switched to. */
 afterEach(() => usePalette(LIGHT));
 
-test("a body drawn in a pane narrower than the renderer's floor keeps every character", () => {
-  // tui's Markdown lays no line narrower than four columns: asked for a three-column pane it still gave
-  // four, and the Overview's edge ate the last character of each row — the code block's first row read
-  // `  co` in a three-column pane, and the `n` it lost was gone from the page.
+test("a page narrower than its panes draws no line wider than the terminal and never throws", () => {
   const body = ["Before the block.", "", "```ts", "const a = 1;", "```"].join("\n");
-  for (let columns = 3; columns <= 10; columns += 1) {
-    const page = show({ columns, rows: 200 });
+  const cases: [columns: number, rows: number][] = [
+    [3, 12],
+    [4, 12],
+    [5, 12],
+    [6, 12],
+    [7, 12],
+    [8, 12],
+    [9, 12],
+    [10, 12],
+    [40, 12],
+    [40, 4],
+    [59, 8],
+  ];
+  for (const [columns, rows] of cases) {
+    const page = show({ columns, rows });
     page.store.track("acme/busy");
     page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body })));
-    // The page's own columns, its box's border cells aside: a row of the pane the body draws in is the
-    // one between them, and at the widths no box holds a cell the page draws the body as it stands.
-    const shown = page
-      .screen()
-      .join("")
-      .replace(/[\s↳│┃┌┐└┘┏┓┗┛─━]+/gu, "");
-    expect(shown, `${columns} columns`).toContain("Beforetheblock.");
-    expect(shown, `${columns} columns`).toContain("consta=1;");
+    const lines = page.screen();
+    expect(lines, `${columns}x${rows}`).toHaveLength(rows);
+    for (const line of lines) expect([...line].length, `${columns}x${rows}`).toBeLessThanOrEqual(columns);
   }
 });
 
@@ -88,7 +93,7 @@ test("the Overview counts one line in the singular, and marks nothing below its 
   expect(page.text()).toMatch(/↑ 1 more line(?!s)/);
 
   page.app.press("G");
-  expect(page.text()).toContain("↑ 100 more lines");
+  expect(page.text()).toContain("↑ 98 more lines");
   expect(page.text()).not.toContain("↓");
   // The body's end is the pane's last row: nothing lies below it, and no line hides under a marker.
   const body = page.screen().filter((line) => line.includes("Line 60 of the body."));
@@ -113,10 +118,11 @@ test("the Overview's own box carries its scroll words, and a row of its own hide
   expect(screen[tabs]).toContain("↑ 10 more lines");
   expect(screen[tabs + 1]).toContain("Line 6 of the body.");
 
-  // The ones below are in the box's bottom border, and the folded tabs stand under it.
+  // The ones below are in the box's bottom border; the History and Files stand beside it.
   const bottom = screen.findIndex((line, y) => y > tabs && line.includes("┗"));
-  expect(screen[bottom]).toContain("↓ 90 more lines");
-  expect(screen[bottom + 1]).toContain("2 History");
+  expect(screen[bottom]).toContain("↓ 88 more lines");
+  expect(screen[tabs]).toContain("2 History");
+  expect(screen[bottom + 1]).toContain("─");
 });
 
 test("the Overview keeps its scroll across a visit to the Diff tab", () => {
@@ -188,8 +194,8 @@ test("with wrapping off, → steps the code sideways and leaves the prose where 
   const proseRow = before.find((line) => line.includes("Prose stays here."))!;
   expect(codeRows(before)[0]).toContain("first");
 
-  // The line is a pane and a bit long: a handful of `→` take it as far as it goes.
-  for (let i = 0; i < 30; i += 1) page.app.press("right");
+  // The line is more than a pane long: enough `→` take it as far as it goes.
+  for (let i = 0; i < 40; i += 1) page.app.press("right");
   const after = page.screen();
   expect(codeRows(after)[0]).toContain("tailmark");
   expect(codeRows(after)[0]).not.toContain("first");

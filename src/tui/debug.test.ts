@@ -669,11 +669,11 @@ test("the Item page writes its stack entry and the panes the tab on screen drew"
   expect(paneOf(comment, "tree")).toMatchObject({ bd: "s", t: "4 Files" });
 });
 
-test("each tab and the Links list, narrow and wide, write panes inside the term and less than the frame", async () => {
+test("each tab and the Links list, at two widths, write panes inside the term and less than the frame", async () => {
   const shapes = [
-    [80, 24, "overview", ["top", "head", "over", "hist", "diff", "remark", "foot"]],
-    [80, 24, "history", ["top", "head", "over", "hist", "diff", "remark", "foot"]],
-    [80, 24, "links", ["top", "head", "over", "hist", "diff", "links", "remark", "foot"]],
+    [120, 30, "overview", ["top", "head", "hist", "tree", "over", "remark", "foot"]],
+    [120, 30, "history", ["top", "head", "hist", "tree", "over", "remark", "foot"]],
+    [120, 30, "links", ["top", "head", "hist", "tree", "over", "links", "remark", "foot"]],
     [200, 50, "overview", ["top", "head", "hist", "tree", "over", "remark", "foot"]],
     [200, 50, "history", ["top", "head", "hist", "tree", "over", "remark", "foot"]],
     [200, 50, "links", ["top", "head", "hist", "tree", "over", "links", "remark", "foot"]],
@@ -768,7 +768,7 @@ test("the Diff writes its file list and its hunk view as data, row by row", asyn
 
 test("the Diff and the Note composer over it are written inside the term and shorter than the frame", async () => {
   const shapes = [
-    [80, 24],
+    [120, 30],
     [200, 50],
   ] as const;
   for (const [columns, rows] of shapes) {

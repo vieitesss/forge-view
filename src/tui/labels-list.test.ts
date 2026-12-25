@@ -9,7 +9,7 @@ import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
 import { NO_COMMITS } from "./github-testing.ts";
 import { homeScreen } from "./home.ts";
-import { detail, panesOf, show } from "./item-view-testing.ts";
+import { detail, holdsKeys, panesOf, show } from "./item-view-testing.ts";
 import { LIGHT, usePalette } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import type { Screen as TuiScreen } from "./screen.ts";
@@ -94,7 +94,7 @@ const boxOf = (lines: readonly string[], title = "Labels of acme/busy#7") => {
 test("t opens the Labels list over the Item page with every Label and the count", () => {
   const page = onItem([label("bug"), label("docs", "0075ca")]);
   expect(page.text()).not.toContain("Labels of acme/busy#7");
-  expect(page.text()).toContain("t Labels (2)");
+  expect(onItem([label("bug"), label("docs", "0075ca")], { columns: 200 }).text()).toContain("t Labels (2)");
 
   page.app.press("t");
   const text = page.text();
@@ -116,12 +116,33 @@ test("t opens the Labels list over every Item page tab, Diff included", () => {
   for (const [key, title] of [["1", "Overview"], ["2", "History"], ["3", "Diff"], ["4", "Files"]] as const) {
     const page = onItem([label("bug")]);
     page.app.press(key);
-    expect(page.text()).toContain(`┏ ${key} ${title}`);
+    expect(holdsKeys(page, `${key} ${title}`)).toBe(true);
     page.app.press("t");
     expect(page.text()).toContain("Labels of acme/busy#7");
     expect(page.text()).toContain("bug");
     expect(page.screen().at(-1)).toContain("Labels:");
   }
+});
+
+test("the Labels list at 120 columns keeps its labels and keys across a resize", () => {
+  const labels = Array.from({ length: 30 }, (_, i) => label(`label-${String(i + 1).padStart(2, "0")}`));
+  const page = onItem(labels, { columns: 120, rows: 20 });
+
+  page.app.press("t");
+  expect(page.text()).toContain("Labels of acme/busy#7");
+  expect(page.text()).toContain("30 Labels");
+  expect(page.text()).toContain("label-01");
+  expect(page.text()).not.toContain("label-30");
+
+  page.app.resize(160, 20);
+  expect(page.text()).toContain("Labels of acme/busy#7");
+  expect(page.text()).toContain("label-01");
+  page.app.resize(120, 20);
+  expect(page.text()).toContain("label-01");
+  page.app.press("G");
+  expect(page.text()).toContain("label-30");
+  page.app.press("escape");
+  expect(page.text()).not.toContain("Labels of acme/busy#7");
 });
 
 test("t opens the Labels list over Home's Preview and the Repository view's", async () => {
@@ -160,7 +181,7 @@ test("t opens the Labels list over the list where no Preview is drawn", async ()
 });
 
 test("one Label reads 1 Label in the box and t Labels (1) in the Item page footer", () => {
-  const page = onItem([label("bug")]);
+  const page = onItem([label("bug")], { columns: 200 });
   expect(page.text()).toContain("t Labels (1)");
   page.app.press("t");
   expect(page.text()).toContain("1 Label");
@@ -204,7 +225,7 @@ test("t, esc, h and q close the Labels list and hand the Item page its keys back
     const text = page.text();
     expect(text).not.toContain("Labels of acme/busy#7");
     expect(text).not.toContain("Labels:");
-    expect(text).toContain("t Labels (1)");
+    expect(text).toContain("1/2/3/4 panes");
     expect(text).toContain("1 Overview");
   }
 });
@@ -372,28 +393,28 @@ test("the Labels box over the page draws the whole screen", () => {
       review needed
       bug   docs
 
-     ┌ 1 Overview ────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-     │ ┏  Labels of acme/busy#7   2 Labels ┓                                                                              │
+     ┌ 2 History ──────────────────────┐ ┌ 1 Overview · 3 Diff ───────────────────────────────────────────────────────────┐
+     │ ┏  Labels of acme/busy#7   2 Labels ┓ y of 7                                                                       │
      │ ┃ bug                               ┃                                                                              │
      │ ┃ docs                              ┃                                                                              │
      │ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                                                                              │
      │                                                                                                                    │
-     │                                                                                                                    │
-     │                                                                                                                    │
-     │                                                                                                                    │
-     │                                                                                                                    │
-     │                                                                                                                    │
-     │                                                                                                                    │
-     │                                                                                                                    │
-     │                                                                                                                    │
-     │                                                                                                                    │
-     │                                                                                                                    │
-     │                                                                                                                    │
-     │                                                                                                                    │
-     │                                                                                                                    │
-     └────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-     ─ 2 History ──────────────────────────────────────────────────────────────────────────────────────────────────────────
-     ─ 3 Diff ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     │                                 │ │                                                                                │
+     │                                 │ │                                                                                │
+     │                                 │ │                                                                                │
+     │                                 │ │                                                                                │
+     └─────────────────────────────────┘ │                                                                                │
+     ┌ 4 Files ────────────────────────┐ │                                                                                │
+     │                            +0 −0│ │                                                                                │
+     │                                 │ │                                                                                │
+     │                                 │ │                                                                                │
+     │                                 │ │                                                                                │
+     │                                 │ │                                                                                │
+     │                                 │ │                                                                                │
+     │                                 │ │                                                                                │
+     │                                 │ │                                                                                │
+     │                                 │ │                                                                                │
+     └─────────────────────────────────┘ └────────────────────────────────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     Labels: j k scroll · d u page · gg G ends · t esc h q close"
   `);

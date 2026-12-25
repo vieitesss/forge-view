@@ -5,7 +5,7 @@ import { afterEach, expect, test } from "bun:test";
 import { ago, DAY, fullPR, HOUR, MINUTE } from "../fixtures.ts";
 import { HEAD, said } from "./history-testing.ts";
 import { NF } from "./icons.ts";
-import { bandOf, changed, detail, FIRST_ENTRY, notes, panesOf, show, withHistory, type Page } from "./item-view-testing.ts";
+import { bandOf, changed, detail, holdsKeys, notes, panesOf, show, withHistory, type Page } from "./item-view-testing.ts";
 import { LIGHT, palette, usePalette } from "./palette.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
@@ -104,7 +104,7 @@ test("a partly scrolled entry draws only inside the History pane, never over the
 });
 
 test("space toggles the entry's fold, h folds it and l unfolds it, and enter never folds", () => {
-  const page = show({ rows: 40 });
+  const page = show({ columns: 200, rows: 40 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withHistory());
 
@@ -179,7 +179,7 @@ test("the History tab's o and y are the page's: it opens and copies what the ent
 test("gd takes a thread to its line in the Diff, unfolded, and any other entry to the tab", () => {
   // New lines 40 to 43, so the thread's line 42 is the line the patch adds.
   const patch = "@@ -40,3 +40,4 @@\n ctx one\n ctx two\n+added line\n ctx three";
-  const page = show({ rows: 40 });
+  const page = show({ columns: 200, rows: 40 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withHistory({ files: [changed("src/github/app/auth.ts", patch)] }));
 
@@ -205,11 +205,12 @@ test("gd takes a thread to its line in the Diff, unfolded, and any other entry t
   page.app.press("g");
   page.app.press("d");
   expect(page.text()).toContain("Files");
-  expect(page.text()).not.toContain(FIRST_ENTRY);
+  expect(holdsKeys(page, "3 Diff")).toBe(true);
+  expect(page.text()).not.toContain("3 commit");
 });
 
 test("gd goes to the top of the Diff when the thread's file is not in it", () => {
-  const page = show({ rows: 40 });
+  const page = show({ columns: 200, rows: 40 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withHistory({ files: [changed("src/other.ts", "@@ -1,1 +1,2 @@\n a\n+b")] }));
 
@@ -225,7 +226,7 @@ test("gd goes to the top of the Diff when the thread's file is not in it", () =>
 });
 
 test("the History keeps its cursor, its folds and its scroll across tabs and refreshes", () => {
-  const page = show({ rows: 24 });
+  const page = show({ columns: 200, rows: 24 });
   page.store.track("acme/busy");
   const before = withHistory({ commits: [], reviews: [], comments: notes(12) });
   page.store.putItem("acme/busy", 7, before);

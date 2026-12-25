@@ -226,6 +226,8 @@ const KEPT_FOR_TESTS: ReadonlyArray<{ path: string; name: string }> = [
   { path: "src/tui/diff-view.ts", name: "builtLineLists" },
   { path: "src/tui/diff-view.ts", name: "measuredBreaks" },
   { path: "src/tui/diff-view.ts", name: "measuredHeights" },
+  // diff-view.test.ts builds a whole Diff screen with it; the pages draw Diff panes directly.
+  { path: "src/tui/diff-view.ts", name: "drawDiff" },
   { path: "src/tui/markdown.ts", name: "fencedLinesRead" },
   // This waits for the Repository view's Files pane (#82) to use it; remove it when it does.
   { path: "src/file-contents.ts", name: "fileContents" },
