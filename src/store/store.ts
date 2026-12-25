@@ -10,7 +10,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { systemClock, type Clock } from "../clock.ts";
-import { CACHE_SCHEMA_VERSION, type CheckRun, type CommitFiles, type Item, type ItemDetail, type ListedPR, type RepoItems } from "../github/index.ts";
+import { CACHE_SCHEMA_VERSION, type CheckRun, type CommitFiles, type DefaultBranchHead, type Item, type ItemDetail, type ListedPR, type Readme, type RepoItems } from "../github/index.ts";
 import { groupOfRuns } from "../marks.ts";
 import { BASE_ANCHOR, type NewNote, type Note, type NoteAnchor, type NoteAuthor, type NoteLocation, type NoteReply } from "../notes.ts";
 import { foldRepo, repoId, subjectRepo } from "../repo-id.ts";
@@ -81,6 +81,24 @@ export interface Store {
   getCommitFiles(repo: string, sha: string): Cached<CommitFiles> | null;
   /** Stores a commit's changed files and parent; refused (false) for a repository not in the Allowlist. */
   putCommitFiles(repo: string, sha: string, commit: CommitFiles): boolean;
+  /**
+   * The default branch head cached for a Tracked Repository: one row per repository, replaced by
+   * each read. `value` is null for a repository with no commits; null when none is cached.
+   */
+  getDefaultBranchHead(repo: string): Cached<DefaultBranchHead | null> | null;
+  /** Stores the default branch head, replacing the previous row; refused (false) outside the Allowlist. */
+  putDefaultBranchHead(repo: string, head: DefaultBranchHead | null): boolean;
+  /**
+   * A commit's README, by repository and sha. `value` is null when GitHub answered that the commit
+   * has no README; null when no answer is cached yet. A README's `text` is null when GitHub does
+   * not inline it (over 1 MB), keeping its path and htmlUrl.
+   */
+  getReadme(repo: string, sha: string): Cached<Readme | null> | null;
+  /**
+   * Stores a commit's README, or null for one GitHub found none; refused (false) outside the
+   * Allowlist. A README with null `text` is stored without its content.
+   */
+  putReadme(repo: string, sha: string, readme: Readme | null): boolean;
   /** An Item's summary, from whichever of its cached detail and its cached repository listing was fetched last. */
   itemSummary(repo: string, number: number): Item | null;
   /**
@@ -159,6 +177,10 @@ const itemKey = (repo: string, number: number): string => `item:${repo}:${number
 // Versioned so rows cached in the pre-release `ChangedFile[]` shape miss; the `commit:${repo}:`
 // prefix stays so untracking still drops them.
 const commitKey = (repo: string, sha: string): string => `commit:${repo}:${sha}:v2`;
+// The head is one row per repository; a README is keyed by the commit sha it was read at. Both live
+// in the disposable cache table, so a schema bump drops them and finding them needs no bump.
+const defaultBranchHeadKey = (repo: string): string => `default-branch-head:${repo}`;
+const readmeKey = (repo: string, sha: string): string => `readme:${repo}:${sha}`;
 
 const encode = (value: unknown): Uint8Array => Bun.zstdCompressSync(JSON.stringify(value));
 
@@ -484,10 +506,13 @@ export function openStore(
     if (selectTracked.get(id) === null) return false;
     const prefix = `item:${id}:`;
     const commitPrefix = `commit:${id}:`;
+    const readmePrefix = `readme:${id}:`;
     deleteRepo.run(id);
     deleteKey(repoKey(id));
+    deleteKey(defaultBranchHeadKey(id));
     deletePrefix.run(prefix, prefix);
     deletePrefix.run(commitPrefix, commitPrefix);
+    deletePrefix.run(readmePrefix, readmePrefix);
     deletePinsRepo.run(id);
     deleteClonesRepo.run(id);
     deleteRepoReplies.run(id);
@@ -752,6 +777,12 @@ export function openStore(
     getCommitFiles: (repo, sha) => read<CommitFiles>(commitKey(repoId(repo), sha)),
     putCommitFiles: (repo, sha, commit) =>
       writeCache(repoId(repo), commitKey(repoId(repo), sha), commit, encode(commit), []),
+    getDefaultBranchHead: (repo) => read<DefaultBranchHead | null>(defaultBranchHeadKey(repoId(repo))),
+    putDefaultBranchHead: (repo, head) =>
+      writeCache(repoId(repo), defaultBranchHeadKey(repoId(repo)), head, encode(head), []),
+    getReadme: (repo, sha) => read<Readme | null>(readmeKey(repoId(repo), sha)),
+    putReadme: (repo, sha, readme) =>
+      writeCache(repoId(repo), readmeKey(repoId(repo), sha), readme, encode(readme), []),
     itemSummary,
     pullRequestFlags,
     incomingLinks,

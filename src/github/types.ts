@@ -237,6 +237,24 @@ export interface CommitFiles {
   parent: string | null;
 }
 
+/** A Tracked Repository's default branch: its name as GitHub gives it and its head commit's sha. */
+export interface DefaultBranchHead {
+  name: string;
+  sha: string;
+}
+
+/** The README GitHub picks for a commit: its path, decoded text and its GitHub page. */
+export interface Readme {
+  path: string;
+  /**
+   * The README decoded as UTF-8, as the file stands at the commit; null when GitHub does not inline
+   * it (over 1 MB), leaving only its path and page.
+   */
+  text: string | null;
+  /** GitHub's page for the README, as GitHub gave it. */
+  htmlUrl: string;
+}
+
 export interface Commit {
   oid: string;
   abbreviatedOid: string;

@@ -336,6 +336,18 @@ export async function rest<T>(transport: GhTransport, path: string, clock: Clock
   return JSON.parse(response.body) as T;
 }
 
+/**
+ * One REST request where 404 is an answer (`null`) rather than a failure, as for a README a commit
+ * does not have. Anything else, including a rate limit, throws as `rest` does.
+ */
+export async function restOrNull<T>(transport: GhTransport, path: string, clock: Clock = systemClock): Promise<T | null> {
+  const request: GhRequest = { method: "GET", path };
+  const response = await transport(request);
+  if (response.status === 404) return null;
+  failOn(request, response, clock);
+  return JSON.parse(response.body) as T;
+}
+
 /** What a conditional REST request learned: the resource moved or it did not, and its ETag. */
 export interface ConditionalResponse {
   /** False for `304 Not Modified`: nothing changed since the ETag that was sent. */
