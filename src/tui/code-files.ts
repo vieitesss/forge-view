@@ -10,7 +10,7 @@ import { RateLimited } from "../github/index.ts";
 import type { Store } from "../store/index.ts";
 import { drawPane, drawPaneMarks, drawWord, paneTitleWords, type TabTitle } from "./chrome.ts";
 import type { PaneSink } from "./encode.ts";
-import { buildTree, clamp, drawTreeRows, treeKey, treeRows, type TreeNode, type TreeRow, type TreeScroll } from "./file-tree.ts";
+import { buildTree, clamp, drawTreeRows, markOf, treeKey, treeRows, type TreeNode, type TreeRow, type TreeScroll } from "./file-tree.ts";
 import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
 import type { RefreshPoller } from "./screen.ts";
@@ -30,6 +30,37 @@ export interface CodeFilesDeps {
   clock: Clock;
   redraw: () => void;
   githubTransport?: GhTransport;
+}
+
+/** The folders in `nodes` whose fold is open: their rows are not in `closed`. */
+function openedFolders(nodes: readonly TreeNode<TreeEntry>[], closed: ReadonlySet<string>, open = new Set<string>()): Set<string> {
+  for (const node of nodes) {
+    if (node.kind !== "folder") continue;
+    if (!closed.has(node.path)) open.add(node.path);
+    openedFolders(node.children, closed, open);
+  }
+  return open;
+}
+
+/** The folder paths a merged row under `parentPath` stands for, from its first segment to its path. */
+function mergedPaths(parentPath: string, path: string): string[] {
+  const parts = path.split("/");
+  const first = parentPath === "" ? 0 : parentPath.split("/").length;
+  const paths: string[] = [];
+  let at = "";
+  for (const [index, part] of parts.entries()) {
+    at = at === "" ? part! : `${at}/${part}`;
+    if (index >= first) paths.push(at);
+  }
+  return paths;
+}
+
+/** The row that marks `oldPath` in `rows`, or the nearest folder that still holds it. */
+function keptCursor(rows: readonly TreeRow<TreeEntry>[], oldPath: string | null, oldCursor: number): number {
+  if (oldPath === null || rows.length === 0) return 0;
+  const own = rows.findIndex((row) => row.node.path === oldPath);
+  if (own >= 0) return own;
+  return markOf(rows, oldPath) ?? clamp(oldCursor, rows.length - 1);
 }
 
 /** One commit's tree as the pane holds it, built once when the tree lands or the cache serves it. */
@@ -74,20 +105,29 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
 
   const isTracked = (): boolean => deps.store.trackedRepositories().includes(deps.repo);
 
-  function foldAllFolders(nodes: readonly TreeNode<TreeEntry>[], closed: Set<string>): void {
-    for (const node of nodes) {
-      if (node.kind !== "folder") continue;
-      closed.add(node.path);
-      foldAllFolders(node.children, closed);
-    }
-  }
-
   function adopt(sha: string, tree: CommitTree): void {
-    const closed = new Set<string>();
+    const before = loaded;
+    const oldRow = before === null ? null : before.rows[clamp(before.scroll.cursor, before.rows.length - 1)];
+    const oldPath = oldRow?.node.path ?? null;
+    const oldOpen = before === null ? new Set<string>() : openedFolders(before.tree, before.closed);
     const leaves = tree.entries.filter((entry) => entry.kind !== "folder").map((entry) => ({ path: entry.path, entry }));
     const nodes = buildTree(leaves);
-    foldAllFolders(nodes, closed);
-    loaded = { sha, tree: nodes, rows: treeRows(nodes, closed), closed, scroll: { cursor: 0, top: 0, page: 1 }, truncated: tree.truncated };
+    const closed = new Set<string>();
+    const foldNew = (list: readonly TreeNode<TreeEntry>[], parentPath: string): void => {
+      for (const node of list) {
+        if (node.kind !== "folder") continue;
+        const reopened =
+          mergedPaths(parentPath, node.path).some((path) => oldOpen.has(path)) ||
+          [...oldOpen].some((path) => path.startsWith(`${node.path}/`));
+        if (!reopened) closed.add(node.path);
+        foldNew(node.children, node.path);
+      }
+    };
+    foldNew(nodes, "");
+    const rows = treeRows(nodes, closed);
+    const cursor = keptCursor(rows, oldPath, before?.scroll.cursor ?? 0);
+    const top = before === null ? 0 : Math.max(0, before.scroll.top + cursor - before.scroll.cursor);
+    loaded = { sha, tree: nodes, rows, closed, scroll: { cursor, top, page: before?.scroll.page ?? 1 }, truncated: tree.truncated };
     failedFor = null;
     failedMessage = null;
   }

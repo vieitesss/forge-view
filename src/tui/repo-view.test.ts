@@ -392,6 +392,30 @@ const liveCode = async (
   return { ...screen, poller, timer, flush, poll, pollText };
 };
 
+/** A GitHub whose default branch commits sha is `current.sha`, for advancing a live Code screen. */
+const headServer = (current: { sha: string }) => ({
+  requests: [] as GhRequest[],
+  head: BRANCH_HEAD as DefaultBranchHead | null,
+  onRequest: (request: GhRequest): GhResponse | undefined =>
+    request.path === COMMITS_PATH ? jsonAnswer([{ sha: current.sha }], 200, { etag: 'W/"head"' }) : undefined,
+});
+
+/** Moves a live Code screen to NEXT_SHA with its tree served from the cache, and polls it in. */
+const advanceHead = async (
+  screen: Awaited<ReturnType<typeof liveCode>>,
+  server: { head?: DefaultBranchHead | null },
+  current: { sha: string },
+  paths: readonly string[],
+): Promise<string> => {
+  screen.store.putReadme("acme/busy", NEXT_SHA, readmeOf("# Next\n\nNew body.", "README.md", NEXT_SHA));
+  screen.store.putCommitTree("acme/busy", NEXT_SHA, treeOf(paths));
+  server.head = { name: "main", sha: NEXT_SHA };
+  current.sha = NEXT_SHA;
+  await screen.pollText();
+  await screen.flush();
+  return screen.text();
+};
+
 test("a repository view draws its breadcrumb, its two tabs with their counts, and the open list's Items", async () => {
   const screen = await repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)], closedLast30Days: [issue("acme/busy", 9, { state: "CLOSED" })] });
 
@@ -2264,6 +2288,97 @@ test("a moved head keeps the old tree until the new head's tree lands", async ()
   expect(after).toContain("new.ts");
   expect(after).not.toContain("old.ts");
   expect(screen.store.getCommitTree("acme/busy", NEXT_SHA)).not.toBeNull();
+});
+
+test("a new Code tree keeps opened folders open and its cursor on its path at the same height", async () => {
+  const current = { sha: CODE_SHA };
+  const server = headServer(current);
+  const aFiles = Array.from({ length: 20 }, (_, i) => `a/${String(i + 1).padStart(2, "0")}.ts`);
+  const old = ["a/", ...aFiles, "b/", "b/one.ts", "z.ts"];
+  const readme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const screen = await liveCode(branchTransport(server), {
+    columns: 150,
+    rows: 12,
+    cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: treeOf(old) } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("space");
+  for (let i = 0; i < 15; i += 1) screen.app.press("j");
+  const cursorY = (): number => screen.screen().findIndex((_, y) => screen.app.cell(2, y).bg === LIGHT.focusBg);
+  const beforeY = cursorY();
+  expect(screen.text()).toContain("15.ts");
+  expect(screen.text()).toContain("10 more lines");
+  expect(screen.text()).not.toContain("one.ts");
+
+  // At 149 columns the tree is not drawn; widening to 150 lands the new tree with the old state kept.
+  screen.app.resize(149, 12);
+  expect(screen.text()).not.toContain("F Files");
+  const next = ["a/", "a/00.ts", ...aFiles, "b/", "b/one.ts", "c/", "c/new.ts", "z.ts"];
+  const narrow = await advanceHead(screen, server, current, next);
+  expect(narrow).not.toContain("F Files");
+  screen.app.resize(150, 12);
+  screen.app.press("g");
+  screen.app.press("f");
+  const after = screen.text();
+  expect(after).toContain("15.ts");
+  expect(after).toContain("11 more lines");
+  expect(screen.screen()[cursorY()]).toContain("15.ts");
+  expect(cursorY()).toBe(beforeY);
+  screen.app.press("G");
+  const bottom = screen.text();
+  expect(bottom).toContain("b/");
+  expect(bottom).not.toContain("one.ts");
+  expect(bottom).toContain("c/");
+  expect(bottom).not.toContain("new.ts");
+});
+
+test("a new Code tree whose opened merged row splits keeps what was open under it visible", async () => {
+  const current = { sha: CODE_SHA };
+  const server = headServer(current);
+  const readme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const screen = await liveCode(branchTransport(server), {
+    columns: 150,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: treeOf(["a/b/", "a/b/x.ts", "a/b/y.ts", "z.ts"]) } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  expect(screen.text()).toContain("a/b/");
+  expect(screen.text()).not.toContain("x.ts");
+  screen.app.press("space");
+  expect(screen.text()).toContain("x.ts");
+
+  const after = await advanceHead(screen, server, current, ["a/", "a/b/", "a/b/x.ts", "a/b/y.ts", "a/c/", "a/c/new.ts", "z.ts"]);
+  expect(after).toContain("a/");
+  expect(after).toContain("b/");
+  expect(after).toContain("x.ts");
+  expect(after).toContain("y.ts");
+  expect(after).toContain("c/");
+  expect(after).not.toContain("new.ts");
+  const y = screen.screen().findIndex((_, index) => screen.app.cell(2, index).bg === LIGHT.focusBg);
+  expect(screen.screen()[y]).toContain("b/");
+});
+
+test("a new Code tree moves the cursor to the nearest folder that still holds a gone file", async () => {
+  const current = { sha: CODE_SHA };
+  const server = headServer(current);
+  const readme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const screen = await liveCode(branchTransport(server), {
+    columns: 150,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: treeOf(["a/", "a/gone.ts", "a/stays.ts"]) } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("space");
+  screen.app.press("j");
+  expect(screen.screen().find((line) => line.includes("gone.ts"))).toBeDefined();
+
+  const after = await advanceHead(screen, server, current, ["a/", "a/stays.ts"]);
+  expect(after).not.toContain("gone.ts");
+  const y = screen.screen().findIndex((_, index) => screen.app.cell(2, index).bg === LIGHT.focusBg);
+  expect(screen.screen()[y]).toContain("a/");
 });
 
 test("a tree of 50,000 entries is built once and a redraw builds no new tree", async () => {
