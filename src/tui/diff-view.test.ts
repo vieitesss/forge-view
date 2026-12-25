@@ -102,6 +102,10 @@ interface Screen {
   view: ReturnType<typeof createDiffView>;
   /** Presses keys in order, then draws what they did. */
   press: (...keys: string[]) => void;
+  /** Puts the keys in a pane, as the page's own `F` and `tab` do. */
+  focus: (where: "tree" | "diff") => void;
+  /** Writes the stored choice that shows or hides the tree, as the page's `F` does. */
+  setTreeShown: (shown: boolean) => void;
   /** The whole screen, one string per row. */
   draw: () => string[];
   /** What the Diff pane shows, the tree cut away. */
@@ -141,8 +145,9 @@ const show = (
   } = {},
 ): Screen => {
   const links: PaneIntent[] = [];
+  const settings = settingsOf(settingsFrom(options.remembered ?? {}), options.remember);
   const view = createDiffView({ kind: "all" }, options.files ?? FILES, {
-    settings: settingsOf(settingsFrom(options.remembered ?? {}), options.remember),
+    settings,
     repo: options.repo,
     commit: options.commit,
   });
@@ -151,9 +156,7 @@ const show = (
     rows: options.rows ?? 40,
     view: (frame) => {
       const rect = options.area === undefined ? frame.rect : { ...frame.rect, columns: options.area };
-      const panes = view.treeShown
-        ? splitPanes(rect, [treeColumnsFor(rect.columns, view.treeWidth === null ? null : String(view.treeWidth)), -100])
-        : null;
+      const panes = view.treeShown ? splitPanes(rect, [treeColumnsFor(rect.columns, settings.setting(DIFF_TREE_WIDTH_SETTING)), -100]) : null;
       drawDiffPanes(
         frame,
         { area: rect, tree: panes?.first ?? null, patch: panes?.second ?? rect },
@@ -211,6 +214,14 @@ const show = (
       for (const key of keys) app.press(key);
       app.settle();
     },
+    focus: (where) => {
+      view.focus = where;
+      app.frame.redraw();
+    },
+    setTreeShown: (shown) => {
+      settings.putSetting(DIFF_TREE_SETTING, shown ? "shown" : "hidden");
+      app.frame.redraw();
+    },
     draw,
     diff: () => draw().map((line) => line.slice(diffX).replace(/[│┃]$/, "")),
     tree: () => draw().map((line) => line.slice(0, treeEdge)),
@@ -230,9 +241,6 @@ const boxEdgeOf = (lines: string[]): number => {
   const corner = [...row].findIndex((cell) => cell === "┓" || cell === "┐");
   return corner < 0 ? 0 : corner + 1;
 };
-
-/** The tree's columns as the last draw made them, read off the box's own top border. */
-const widthOfTree = (screen: Screen): number => boxEdgeOf(screen.draw());
 
 test("the tree puts every file under its folders, folds a lone folder chain into one row, and sorts folders first", () => {
   const tree = show().tree();
@@ -371,7 +379,7 @@ test("the panes are square boxes, the tree titled Files, the keys' border heavy 
   expect(row[patchX]).toBe("┌");
   expect(screen.app.cell(patchX, filesY).dim).toBe(true);
 
-  screen.press("tab");
+  screen.focus("diff");
   const after = screen.draw();
   const afterRow = after[at(after, "Files")]!;
   // The keys went to the patch: the tree goes single and muted, the patch heavy and undimmed.
@@ -394,8 +402,7 @@ test("the code pane is titled with the tab the page names, and the tree keeps it
   expect(titled[filesY]!.indexOf("3 Diff · 2")).toBeGreaterThan(edge);
 
   // With the tree hidden the code pane keeps the title: hiding the tree hides no tab's number.
-  const hidden = show({ title: { number: "3", words: "Diff · 2" } });
-  hidden.press("F");
+  const hidden = show({ title: { number: "3", words: "Diff · 2" }, remembered: { tree: "hidden" } });
   const lines = hidden.draw();
   expect(lines[0]).toContain("3 Diff · 2");
   expect(lines[0]).not.toContain("Files");
@@ -444,7 +451,7 @@ test("the Diff's panes say in their own borders what their scroll leaves out", (
     expect(lastFile.bottom, where).not.toContain("↓");
 
     // The code pane beside it, keeping the tab's title in the border it marks.
-    screen.press("tab");
+    screen.focus("diff");
     const code = bordersOf(screen.draw(), "3 Diff");
     expect(code.top, where).toContain("3 Diff");
     expect(code.top, where).not.toContain("↑");
@@ -456,7 +463,7 @@ test("the Diff's panes say in their own borders what their scroll leaves out", (
     expect(end.bottom, where).not.toContain("↓");
 
     // With the tree hidden the code pane takes the page and says the same in its own borders.
-    screen.press("F");
+    screen.setTreeShown(false);
     const alone = bordersOf(screen.draw(), "3 Diff");
     expect(alone.top, where).toContain("3 Diff");
     expect(alone.top, where).toMatch(/↑ \d+ more lines/);
@@ -484,18 +491,6 @@ test("a Diff whose panes hold everything says no mark on any border", () => {
   }
 });
 
-test("tab moves the band from the tree to the diff", () => {
-  const screen = show();
-
-  expect(screen.treeCursor()).toContain(".github/workflows");
-
-  screen.press("tab");
-  expect(screen.view.focus).toBe("diff");
-  expect(screen.cursor()).toContain(FIRST);
-  // A file's header line is what `space` folds, so the band must reach the diff's first line.
-  expect(screen.cursor()).toStartWith(`▾ ${FIRST}`);
-});
-
 /** One folder holding two files of a single line each, so one `j` in the patch walks the tree's mark
  * from one file to the next. */
 const NEARBY: ChangedFile[] = [
@@ -517,7 +512,7 @@ test("the tree marks the file the patch's cursor is in, faintly while the patch 
   expect(screen.treeCursor()).toContain("src/");
   expect(screen.treeMark()).toBe("");
 
-  screen.press("tab");
+  screen.focus("diff");
   // The keys went to the patch: the same row stays marked, in the fainter tone the band is not.
   expect(screen.cursor()).toContain("src/a.ts");
   expect(screen.treeMark()).toContain("a.ts");
@@ -541,7 +536,7 @@ test("the tree marks the file the patch's cursor is in, faintly while the patch 
 
 test("] [ } { and G move the patch's cursor with the tree's mark", () => {
   const screen = show();
-  screen.press("tab");
+  screen.focus("diff");
   expect(screen.treeMark()).toContain("test.yml");
 
   // `]` and `[` step from file to file, and the mark goes to each file's own row.
@@ -567,17 +562,19 @@ test("] [ } { and G move the patch's cursor with the tree's mark", () => {
 test("a file inside a closed folder marks the folder row that holds it", () => {
   const screen = show();
   // Into the patch and two files along: the cursor is on `auth.test.ts`, under `github/app`.
-  screen.press("tab", "]", "]");
+  screen.focus("diff");
+  screen.press("]", "]");
   expect(screen.treeMark()).toContain("auth.test.ts");
 
   // Back in the tree on that file, `h` climbs to its folder and `h` again closes it.
-  screen.press("tab", "h", "h");
+  screen.focus("tree");
+  screen.press("h", "h");
   expect(screen.view.closed.has("src/github/app")).toBe(true);
   expect(at(screen.tree(), "auth.test.ts")).toBe(-1);
 
   // The patch still has its cursor in that file, so the mark is on the nearest row drawn above it:
   // the closed folder, the only row of that file's path the tree still has.
-  screen.press("tab");
+  screen.focus("diff");
   expect(screen.treeMark()).toContain("github/app");
   expect(screen.treeMark()).not.toContain("auth.test.ts");
 
@@ -599,20 +596,22 @@ test("a closed folder marks the row that holds its file, not the sibling its pat
   expect(at(screen.tree(), "b/")).toBeLessThan(at(screen.tree(), "bc/"));
 
   // Into the patch and one file along: the cursor is on `a/bc/two.ts`, and its own row is marked.
-  screen.press("tab", "]");
+  screen.focus("diff");
+  screen.press("]");
   expect(screen.cursor()).toContain("two.ts");
   expect(screen.treeMark()).toContain("two.ts");
 
   // `h` in the tree climbs from that file to the folder that holds it: `bc/`, not `b/`, whose path
   // is `a/b` and merely opens like `a/bc`.
-  screen.press("tab", "h");
+  screen.focus("tree");
+  screen.press("h");
   expect(screen.treeCursor()).toContain("bc/");
   screen.press("h");
   expect(screen.view.closed.has("a/bc")).toBe(true);
   expect(at(screen.tree(), "two.ts")).toBe(-1);
 
   // The file has no row of its own now, so the mark is on the closed folder that holds it.
-  screen.press("tab");
+  screen.focus("diff");
   expect(screen.treeMark()).toContain("bc/");
   expect(screen.treeMark()).not.toContain("two.ts");
 });
@@ -621,19 +620,21 @@ test("the tree scrolls to keep the marked file in sight", () => {
   const screen = show({ files: MANY, rows: 12 });
   expect(screen.view.tree.top).toBe(0);
 
-  screen.press("tab", "G");
+  screen.focus("diff");
+  screen.press("G");
   expect(screen.treeMark()).toContain("file29.ts");
   // The mark is on screen: the pane scrolled down to it, past the folder at the tree's top.
   expect(screen.tree().join("\n")).toContain("file29.ts");
   expect(at(screen.tree(), "src/")).toBe(-1);
 });
 
-test("tab back to the tree lands on the file the patch's cursor marked", () => {
+test("the tree takes the file the patch's cursor marked when the keys go back to it", () => {
   const screen = show();
-  screen.press("tab", "]", "]");
+  screen.focus("diff");
+  screen.press("]", "]");
   expect(screen.treeMark()).toContain("auth.test.ts");
 
-  screen.press("tab");
+  screen.focus("tree");
   expect(screen.view.focus).toBe("tree");
   expect(screen.treeCursor()).toContain("auth.test.ts");
   expect(screen.treeMark()).toBe("");
@@ -641,17 +642,18 @@ test("tab back to the tree lands on the file the patch's cursor marked", () => {
 
 test("a hidden tree draws no mark, and the one that comes back marks the file the patch is in", () => {
   const screen = show();
-  screen.press("F");
+  screen.setTreeShown(false);
   expect(screen.view.treeShown).toBe(false);
   expect(screen.treeMark()).toBe("");
 
   // The patch moves while the tree is away, and there is no row to mark.
+  screen.focus("diff");
   screen.press("]", "]");
   expect(screen.treeMark()).toBe("");
 
-  screen.press("F");
+  screen.setTreeShown(true);
   expect(screen.treeMark()).toContain("auth.test.ts");
-  screen.press("tab");
+  screen.focus("tree");
   expect(screen.treeCursor()).toContain("auth.test.ts");
 });
 
@@ -664,20 +666,7 @@ test("a jump from a review thread marks that file in the tree", () => {
   expect(screen.treeMark()).toContain("client.ts");
 });
 
-test("F hides the tree and gives the diff the whole screen", () => {
-  const screen = show();
-  const before = screen.app.find(FIRST)!.x;
-
-  screen.press("F");
-  expect(screen.view.treeShown).toBe(false);
-  expect(screen.app.find("Files")).toBeNull();
-  expect(screen.app.find(FIRST)!.x).toBeLessThan(before);
-  // The keys were in the tree, which is gone: they fall to the diff.
-  expect(screen.view.focus).toBe("diff");
-  expect(screen.cursor()).toContain(FIRST);
-});
-
-test("t does nothing: F is the key that shows and hides the tree", () => {
+test("t does nothing in the Diff", () => {
   const screen = show();
   screen.press("t");
   expect(screen.view.treeShown).toBe(true);
@@ -726,7 +715,8 @@ test("h folds a folder in the tree, and space folds the file under the cursor in
   expect(screen.tree().join("\n")).toContain("test.yml");
 
   // The lock file over 400 changed lines starts folded; `space` opens it under the cursor.
-  screen.press("tab", "G");
+  screen.focus("diff");
+  screen.press("G");
   expect(screen.cursor()).toContain("pnpm-lock.yaml");
   expect(screen.view.folded.has("pnpm-lock.yaml")).toBe(true);
   screen.press("space");
@@ -827,7 +817,7 @@ test("repeated h from a deep file climbs and folds to the root, then stops", () 
 
 test("enter on the patch does nothing: it never folds a file", () => {
   const screen = show();
-  screen.press("tab");
+  screen.focus("diff");
   const before = screen.draw();
 
   screen.press("enter");
@@ -839,7 +829,7 @@ test("enter on the patch does nothing: it never folds a file", () => {
 
 test("] and [ step from file to file, and } and { from hunk to hunk", () => {
   const screen = show();
-  screen.press("tab");
+  screen.focus("diff");
 
   screen.press("]");
   expect(screen.cursor()).toContain("src/github/app/auth.ts");
@@ -870,18 +860,19 @@ test("] and [ step from file to file with the tree focused too, and take its cur
   expect(screen.treeCursor()).not.toContain("auth.test.ts");
 
   // The diff's cursor went with the tree's: the band lands on that file's header.
-  screen.press("tab");
+  screen.focus("diff");
   expect(screen.cursor()).toContain("src/github/app/auth.ts");
 });
 
 test("} and { step from hunk to hunk with the tree focused too", () => {
   const screen = show();
 
-  screen.press("}", "}", "tab");
+  screen.press("}", "}");
+  screen.focus("diff");
   expect(screen.cursor()).toContain("@@ -112,6 +118,11 @@");
 
   // Back in the diff, one hunk up: the keys still move its cursor, and the band goes with it.
-  screen.press("tab", "tab", "{");
+  screen.press("{");
   expect(screen.view.focus).toBe("diff");
   expect(screen.cursor()).toContain("@@ -1,3 +1,5 @@");
 });
@@ -900,7 +891,8 @@ test("an open folder and an open file header lead with the open marker, a folded
   expect(screen.tree().join("\n")).toContain("▾ .github/workflows/");
 
   // `space` folds the file's patch in the diff, and its header flips with it.
-  screen.press("tab", "G", "space");
+  screen.focus("diff");
+  screen.press("G", "space");
   expect(screen.diff()[at(screen.diff(), "pnpm-lock.yaml")]).toContain("▾ pnpm-lock.yaml");
 });
 
@@ -925,7 +917,7 @@ test("a file over 400 changed lines starts folded, and a smaller one starts open
 test("j, k, d, u and G move the diff's cursor, and the draw keeps it on screen", () => {
   // A screen too short for the whole diff, so moving far has to scroll.
   const screen = show({ rows: 12 });
-  screen.press("tab");
+  screen.focus("diff");
 
   screen.press("j", "j");
   expect(screen.view.diff.cursor).toBe(2);
@@ -1179,17 +1171,16 @@ test("the remembered s and F are what the Diff opens with", () => {
   expect(split.view.focus).toBe("tree");
 });
 
-test("s and F write the choice to the settings, so the next run opens the same way", () => {
+test("s writes the view choice to the settings, so the next run opens the same way", () => {
   const written: string[] = [];
   const screen = show({ columns: 200, remember: (key, value) => written.push(`${key}=${value}`) });
   screen.draw();
 
   screen.press("s");
-  screen.press("F");
-  expect(written).toEqual(["tui.diff.view=stacked", "tui.diff.tree=hidden"]);
+  expect(written).toEqual(["tui.diff.view=stacked"]);
 
-  screen.press("s", "F");
-  expect(written.slice(2)).toEqual(["tui.diff.view=split", "tui.diff.tree=shown"]);
+  screen.press("s");
+  expect(written.slice(1)).toEqual(["tui.diff.view=split"]);
 });
 
 test("Split keeps the fold markers, the file and hunk jumps, space and the focus band", () => {
@@ -1201,7 +1192,7 @@ test("Split keeps the fold markers, the file and hunk jumps, space and the focus
   expect(diff[at(diff, "▸ pnpm-lock.yaml")]).toContain("+431 −118");
 
   // The band spans both sides of a pair, the divider and all.
-  screen.press("tab");
+  screen.focus("diff");
   expect(screen.cursor()).toContain(`▾ ${FIRST}`);
   screen.press("j", "j");
   expect(screen.cursor()).toContain(DIVIDER);
@@ -1723,140 +1714,6 @@ test("revealLine falls back to the file's header when the patch no longer has th
   expect(page.view.diff.top).toBe(0);
 });
 
-test("< and > move the tree four columns at a time, and = puts back its share of the Diff", () => {
-  const written: string[] = [];
-  const screen = show({ remember: (key, value) => written.push(`${key}=${value}`) });
-  // The Diff at 120 columns: the tree takes its 30% share, 35 of the 119 left past the column
-  // between the panes.
-  expect(widthOfTree(screen)).toBe(35);
-
-  screen.press(">");
-  expect(widthOfTree(screen)).toBe(39);
-  screen.press(">");
-  expect(widthOfTree(screen)).toBe(43);
-  screen.press("<");
-  expect(widthOfTree(screen)).toBe(39);
-  expect(written).toEqual(["tui.diff.treeWidth=39", "tui.diff.treeWidth=43", "tui.diff.treeWidth=39"]);
-
-  // `=` puts the share back, and the store says no width is chosen any more.
-  screen.press("=");
-  expect(widthOfTree(screen)).toBe(35);
-  expect(written.at(-1)).toBe("tui.diff.treeWidth=");
-});
-
-test("the tree keeps 20 columns and the patch 40, by the keys and by a remembered width", () => {
-  const screen = show();
-  screen.press(...Array<string>(20).fill("<"));
-  expect(widthOfTree(screen)).toBe(20);
-
-  screen.press(...Array<string>(40).fill(">"));
-  // 120 columns less the one between the panes and the patch's own 40.
-  expect(widthOfTree(screen)).toBe(79);
-
-  // A width the Diff remembers, which this pane cannot hold, is drawn within it.
-  expect(widthOfTree(show({ remembered: { width: "5" } }))).toBe(20);
-  expect(widthOfTree(show({ remembered: { width: "200" } }))).toBe(79);
-});
-
-test("< and > step from the width the Diff draws, not from the value the store holds", () => {
-  const written: string[] = [];
-  // A width wider than the pane can hold is drawn at 79 of 120 columns: `<` comes down from there.
-  const wide = show({ remembered: { width: "200" }, remember: (key, value) => written.push(`${key}=${value}`) });
-  wide.press("<");
-  expect(widthOfTree(wide)).toBe(75);
-  expect(written).toEqual(["tui.diff.treeWidth=75"]);
-
-  // The same at the tree's least: `>` goes up from the 20 the pane draws.
-  const narrow = show({ remembered: { width: "5" }, remember: (key, value) => written.push(`${key}=${value}`) });
-  narrow.press(">");
-  expect(widthOfTree(narrow)).toBe(24);
-  expect(written.at(-1)).toBe("tui.diff.treeWidth=24");
-});
-
-test("the remembered width is what the Diff opens with, and a value that is no number is the share", () => {
-  const screen = show({ remembered: { width: "50" } });
-  expect(widthOfTree(screen)).toBe(50);
-  // With the tree hidden the width is drawn by the next Diff that shows it, and kept.
-  expect(screen.view.treeWidth).toBe(50);
-
-  expect(widthOfTree(show({ remembered: { width: "wide" } }))).toBe(35);
-  expect(widthOfTree(show({ remembered: { width: "" } }))).toBe(35);
-});
-
-test("a press on the tree's edge takes its width, a drag moves it, and letting go remembers it", () => {
-  const written: string[] = [];
-  const screen = show({ remember: (key, value) => written.push(`${key}=${value}`) });
-  expect(widthOfTree(screen)).toBe(35);
-
-  // The left button goes down on the blank column between the tree and the patch, 35, where the
-  // divider stands: the wheel and a drag it did not start move nothing.
-  screen.app.input("\x1b[<0;36;10M");
-  screen.app.input("\x1b[<64;60;10M");
-  screen.app.input("\x1b[<32;56;10M");
-  expect(widthOfTree(screen)).toBe(55);
-
-  // Letting go ends the drag, and remembers where the edge went.
-  screen.app.input("\x1b[<0;56;10m");
-  expect(written).toEqual(["tui.diff.treeWidth=55"]);
-
-  // A press off the edge, and a drag no button holds, move nothing.
-  screen.app.input("\x1b[<0;10;10M");
-  screen.app.input("\x1b[<32;70;10M");
-  screen.app.input("\x1b[<0;10;10m");
-  expect(widthOfTree(screen)).toBe(55);
-  expect(written).toEqual(["tui.diff.treeWidth=55"]);
-});
-
-test("a page draws the tree and patch in rects it chooses, while width keys and divider mouse measure its area", () => {
-  const written: string[] = [];
-  const settings = settingsOf({}, (key, value) => written.push(`${key}=${value}`));
-  const view = createDiffView({ kind: "all" }, FILES, { settings });
-  const area = { x: 2, y: 1, columns: 120, rows: 18 };
-  const initial = treeColumnsFor(area.columns, "");
-  const app = createTestApp({
-    columns: 130,
-    rows: 20,
-    view: (frame) => {
-      const width = treeColumnsFor(area.columns, settings.setting(DIFF_TREE_WIDTH_SETTING));
-      const tree = { x: area.x, y: 6, columns: width, rows: 8 };
-      const patch = { x: area.x + width + 1, y: area.y, columns: area.columns - width - 1, rows: area.rows };
-      drawDiffPanes(frame, { area, tree, patch }, view, frame.theme, EPOCH, { number: "3", words: "Diff" });
-    },
-    keys: (key) => diffKey(view, key) !== false,
-  });
-  app.settle();
-  const lines = app.screen();
-  expect(lines[6]!.slice(2)).toStartWith("┏ 4 Files ");
-  expect(lines[1]!.slice(initial + 3)).toStartWith("┌ 3 Diff ");
-
-  app.press(">");
-  expect(written).toEqual(["tui.diff.treeWidth=39"]);
-  expect(view.treeWidth).toBe(39);
-  expect(app.screen()[1]!.slice(2 + 39 + 1)).toStartWith("┌ 3 Diff ");
-
-  // The divider's press is on the area's edge (2 + 39), not on the page's left margin or the
-  // tree's own half-height rect; letting go remembers the width it dragged to.
-  app.input("\x1b[<0;42;5M");
-  app.input("\x1b[<32;62;5M");
-  expect(view.treeWidth).toBe(59);
-  app.input("\x1b[<0;62;5m");
-  expect(written).toEqual(["tui.diff.treeWidth=39", "tui.diff.treeWidth=59"]);
-});
-
-test("a drag with no fresh press on the edge moves nothing", () => {
-  const written: string[] = [];
-  const screen = show({ remember: (key, value) => written.push(`${key}=${value}`) });
-  screen.app.input("\x1b[<0;36;10M");
-  // Hiding the tree takes the drag with it: the second `F` brings back a tree no button holds.
-  screen.press("F", "F");
-  const kept = written.length;
-
-  screen.app.input("\x1b[<32;60;10M");
-  expect(widthOfTree(screen)).toBe(35);
-  screen.app.input("\x1b[<0;60;10m");
-  expect(written.length).toBe(kept);
-});
-
 /**
  * One file whose added line holds a keyword: the theme colours `const` apart from the rest of the
  * line, so a cell says which of the two the diff drew.
@@ -1899,7 +1756,8 @@ test("a code line's tokens are drawn in their theme colour once the highlighter 
 test("a focused code line keeps the band under its tokens", async () => {
   const screen = show({ files: SYNTAX });
   await highlighted();
-  screen.press("tab", "j", "j", "j");
+  screen.focus("diff");
+  screen.press("j", "j", "j");
 
   const y = screen.bandRow();
   const line = screen.draw()[y] ?? "";
@@ -1912,7 +1770,8 @@ test("a focused code line keeps the band under its tokens", async () => {
 test("with no selection the cursor's row keeps the focus band, not the Comments' yellow", async () => {
   const screen = show({ files: SYNTAX });
   await highlighted();
-  screen.press("tab", "j", "j", "j");
+  screen.focus("diff");
+  screen.press("j", "j", "j");
 
   const y = screen.bandRow();
   const line = screen.draw()[y] ?? "";
@@ -1987,7 +1846,8 @@ test("in Split, each half is drawn with the tokens of the side of the patch it s
 test("a sideways-scrolled line takes its tokens from where it now starts", async () => {
   const screen = show({ files: WRAPPED });
   await highlighted();
-  screen.press("tab", "l", "l");
+  screen.focus("diff");
+  screen.press("l", "l");
 
   // The line is cut 16 columns in, inside the string: the mark says so, and the cells after it are
   // the string's colour, which only a cut that moved the tokens with it gets right.
@@ -2209,7 +2069,7 @@ test("jumping to the end of a huge hunk leaves the frame bounded, and the rest a
   const screen = show({
     files: [{ path: "generated/big.ts", additions: 1, deletions: 0, patch: [`@@ -0,0 +1,${rows.length} @@`, ...rows].join("\n") }],
   });
-  screen.press("tab");
+  screen.focus("diff");
   screen.draw();
 
   // The pane's own rows need the 990 above them to read first: the frame reads its budget and asks
@@ -2250,7 +2110,7 @@ const HEADING = "#0550ae";
 test("a heading past the first frame's reach is coloured by the redraws, with no further key", async () => {
   const screen = show({ files: markdownHunk(400) });
   await highlighted();
-  screen.press("tab");
+  screen.focus("diff");
 
   // The cursor to the last row: the pane's bottom is far past what one frame may read.
   screen.app.press("G");
