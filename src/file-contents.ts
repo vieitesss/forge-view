@@ -40,9 +40,9 @@ export async function fileContents(
   if (!store.trackedRepositories().includes(id)) return null;
   if (!hasBlob(entry)) throw new Error(`no blob to read for ${entry.kind}: ${entry.path}`);
   if (entry.size > MAX_FILE_SIZE) return { kind: "too-large", size: entry.size };
-  const cached = store.getFileContents(id, entry.sha);
+  const cached = store.getBlobContents(id, entry.sha);
   if (cached !== null) return cached.value;
   const fresh = await fetchBlob(id, entry.sha, transport, clock);
-  store.putFileContents(id, entry.sha, fresh);
+  store.putBlobContents(id, entry.sha, fresh);
   return fresh;
 }

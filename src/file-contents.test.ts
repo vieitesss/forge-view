@@ -65,7 +65,7 @@ test("a file over 1 MB is too large from the tree's size, with no request and no
     size: 1_000_001,
   });
   expect(calls).toBe(0);
-  expect(store.getFileContents("acme/widgets", BLOB)).toBeNull();
+  expect(store.getBlobContents("acme/widgets", BLOB)).toBeNull();
 });
 
 test("a submodule has no contents to read: an error and no request", async () => {
@@ -92,11 +92,11 @@ test("a blob failure caches nothing, and a rate limit reaches the caller unchang
       : answer({ message: "API rate limit exceeded", type: "RATE_LIMITED" }, 403);
 
   await expect(fileContents(store, "acme/widgets", FILE, transport)).rejects.toThrow("blobs");
-  expect(store.getFileContents("acme/widgets", BLOB)).toBeNull();
+  expect(store.getBlobContents("acme/widgets", BLOB)).toBeNull();
 
   status = 403;
   await expect(fileContents(store, "acme/widgets", FILE, transport)).rejects.toBeInstanceOf(RateLimited);
-  expect(store.getFileContents("acme/widgets", BLOB)).toBeNull();
+  expect(store.getBlobContents("acme/widgets", BLOB)).toBeNull();
 });
 
 test("an untracked repository makes no contents request", async () => {

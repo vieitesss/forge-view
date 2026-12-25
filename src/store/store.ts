@@ -92,9 +92,9 @@ export interface Store {
    * One blob's decoded contents, by repository and blob sha. A blob never changes, so the row
    * carries no expiry: the first read of a sha is the only one that asks GitHub.
    */
-  getFileContents(repo: string, sha: string): Cached<BlobContents> | null;
+  getBlobContents(repo: string, sha: string): Cached<BlobContents> | null;
   /** Stores one blob's decoded contents; refused (false) for a repository not in the Allowlist. */
-  putFileContents(repo: string, sha: string, contents: BlobContents): boolean;
+  putBlobContents(repo: string, sha: string, contents: BlobContents): boolean;
   /**
    * The default branch head cached for a Tracked Repository: one row per repository, replaced by
    * each read. `value` is null for a repository with no commits; null when none is cached.
@@ -800,8 +800,8 @@ export function openStore(
     getCommitTree: (repo, sha) => read<CommitTree>(commitTreeKey(repoId(repo), sha)),
     putCommitTree: (repo, sha, tree) =>
       writeCache(repoId(repo), commitTreeKey(repoId(repo), sha), tree, encode(tree), []),
-    getFileContents: (repo, sha) => read<BlobContents>(blobKey(repoId(repo), sha)),
-    putFileContents: (repo, sha, contents) =>
+    getBlobContents: (repo, sha) => read<BlobContents>(blobKey(repoId(repo), sha)),
+    putBlobContents: (repo, sha, contents) =>
       writeCache(repoId(repo), blobKey(repoId(repo), sha), contents, encode(contents), []),
     getDefaultBranchHead: (repo) => read<DefaultBranchHead | null>(defaultBranchHeadKey(repoId(repo))),
     putDefaultBranchHead: (repo, head) =>
