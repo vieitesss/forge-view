@@ -162,3 +162,16 @@ test("a failed or unknown-commit read caches nothing, and leaves the old page as
   await expect(commitHistory(store, "acme/widgets", NEXT, null, failed)).rejects.toThrow("graphql");
   expect(store.getCommitHistory("acme/widgets")?.value ?? null).toEqual(first);
 });
+
+test("a first page the caller no longer wants is returned null and replaces nothing", async () => {
+  const store = openStore(":memory:");
+  store.track("acme/widgets");
+  let wanted = true;
+  const transport: GhTransport = async (request) => {
+    wanted = false;
+    return page(variablesOf(request).sha, null);
+  };
+
+  expect(await commitHistory(store, "acme/widgets", SHA, null, transport, undefined, () => wanted)).toBeNull();
+  expect(store.getCommitHistory("acme/widgets")).toBeNull();
+});
