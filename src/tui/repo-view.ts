@@ -262,6 +262,17 @@ export function repoScreen(deps: RepoDeps): Screen {
     };
   }
 
+  /** What a list tab's keys act on: the model it draws and the focused Item's row and Item. */
+  function listView(tab: ListTab): { model: Model; focused: ItemRow | null; item: Item | null } {
+    const model = modelOf(tab);
+    const stop = pane.focusedStop(model.rows).stop;
+    return {
+      model,
+      focused: stop?.kind === "item" ? stop.row : null,
+      item: itemOf(stop),
+    };
+  }
+
   /** The tab counts and fetching time from the listing the cache holds, for any tab. */
   function countsOf(value: RepoItems): Record<ListTab, number> {
     return { prs: countOf(value, "prs", state.list.prs), issues: countOf(value, "issues", state.list.issues) };
@@ -371,59 +382,47 @@ export function repoScreen(deps: RepoDeps): Screen {
       return { kind: "pop" };
     }
 
-    if (state.tab === "code") {
-      if (plain && input.text === "1") return showTab("code");
-      if (plain && input.text === "2") return showTab("prs");
-      if (plain && input.text === "3") return showTab("issues");
-      const step = code.key(input, frame, showTab);
-      if (step !== false) return step;
-      if (plain && input.text === "R" && alone) {
-        void reload();
-        return true;
-      }
-      if (plain && input.text === "x" && alone) {
-        state.confirm = untrackPrompt(deps.store, deps.repo);
-        return true;
-      }
-      return false;
-    }
-
-    const model = modelOf(state.tab);
-    const stop = pane.focusedStop(model.rows).stop;
-    const focused = stop?.kind === "item" ? stop.row : null;
-    const item = itemOf(stop);
+    const tab = state.tab;
     // A list `L` or `t` opened stays on the Item it was opened on, and closes as soon as the keys
-    // leave it.
-    links.sync(item);
-    labels.sync(item);
-
-    // A list holds this screen's keys while it stands over the focused Item, as it does on Home:
-    // the keys that would leave the screen close it instead.
-    if (links.isOpen() && item) return links.key(input, frame, item);
-    if (labels.isOpen() && item) return labels.key(input, frame, item);
+    // leave it. It holds this screen's keys while it stands over the focused Item, as it does on
+    // Home: the keys that would leave the screen close it instead.
+    const list = tab === "code" ? null : listView(tab);
+    if (list !== null) {
+      links.sync(list.item);
+      labels.sync(list.item);
+      if (links.isOpen() && list.item) return links.key(input, frame, list.item);
+      if (labels.isOpen() && list.item) return labels.key(input, frame, list.item);
+    }
 
     if (plain && input.text === "1") return showTab("code");
     if (plain && input.text === "2") return showTab("prs");
     if (plain && input.text === "3") return showTab("issues");
-    if (plain && input.text === "c") {
-      state.list[state.tab] = state.list[state.tab] === "open" ? "closed" : "open";
-      pane.move(0);
-      return true;
+
+    if (tab === "code") {
+      const step = code.key(input, frame, showTab);
+      if (step !== false) return step;
+    } else if (list !== null) {
+      if (plain && input.text === "c") {
+        state.list[tab] = state.list[tab] === "open" ? "closed" : "open";
+        pane.move(0);
+        return true;
+      }
+      // The keys every list answers: one Item, half a page, the focused Item's page or link.
+      const step = pane.key(input, frame, list.model.rows, list.focused);
+      if (step !== false) return step;
+      // `L` and `t` open the focused Item's Links and Labels lists over the Preview, as they do on
+      // Home and on the Item page: an Item with none to list opens nothing.
+      if (plain && input.text === "L" && alone && list.item) return links.open(list.item);
+      if (plain && input.text === "t" && alone && list.item) return labels.open(list.item);
+      if (plain && input.text === "p" && alone) {
+        const item = list.focused?.item;
+        if (!item || item.kind !== "issue") return false;
+        if (!togglePin(deps.store, item.repo, item.number)) return false;
+        deps.redraw();
+        return true;
+      }
     }
-    // The keys every list answers: one Item, half a page, the focused Item's page or link.
-    const step = pane.key(input, frame, model.rows, focused);
-    if (step !== false) return step;
-    // `L` and `t` open the focused Item's Links and Labels lists over the Preview, as they do on
-    // Home and on the Item page: an Item with none to list opens nothing.
-    if (plain && input.text === "L" && alone && item) return links.open(item);
-    if (plain && input.text === "t" && alone && item) return labels.open(item);
-    if (plain && input.text === "p" && alone) {
-      const item = focused?.item;
-      if (!item || item.kind !== "issue") return false;
-      if (!togglePin(deps.store, item.repo, item.number)) return false;
-      deps.redraw();
-      return true;
-    }
+
     if (plain && input.text === "R" && alone) {
       void reload();
       return true;
