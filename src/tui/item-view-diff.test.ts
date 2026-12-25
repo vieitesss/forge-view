@@ -4,7 +4,7 @@ import { afterEach, expect, test } from "bun:test";
 
 import { fakeClock } from "../fake-clock.ts";
 import { ago, fullPR, MINUTE } from "../fixtures.ts";
-import type { Comment, GhTransport, ItemDetail, ReviewThread } from "../github/index.ts";
+import type { Comment, GhResponse, GhTransport, ItemDetail, ReviewThread } from "../github/index.ts";
 import { createNote, reply, resolveNote } from "../notes.ts";
 import type { NewNote, Note } from "../notes.ts";
 import { pullRequestSubject } from "../repo-id.ts";
@@ -522,6 +522,38 @@ const commitTransport = (
   return { transport, calls };
 };
 
+/** GitHub's answer to a commit read that the test lands: each request waits until the test
+ * releases that sha, with its files or a failure, and every requested sha is kept in order. */
+const heldCommitTransport = (
+  bySha: Record<string, readonly { filename: string; additions: number; deletions: number; patch?: string }[]>,
+): { transport: GhTransport; calls: string[]; release: (sha: string, status?: number) => void } => {
+  const calls: string[] = [];
+  const waiting: Array<{ sha: string; answer: (status: number) => void }> = [];
+  const transport: GhTransport = (request) => {
+    const sha = /\/commits\/([^?]+)/.exec(request.path)?.[1] ?? "";
+    calls.push(sha);
+    return new Promise<GhResponse>((resolve) => {
+      waiting.push({
+        sha,
+        answer: (status) =>
+          resolve(
+            status === 200
+              ? { status: 200, body: JSON.stringify({ sha, files: bySha[sha] ?? [] }), stderr: "", headers: {} }
+              : { status, body: "boom", stderr: "boom", headers: {} },
+          ),
+      });
+    });
+  };
+  const release = (sha: string, status = 200): void => {
+    for (let at = waiting.length - 1; at >= 0; at -= 1) {
+      if (waiting[at]!.sha !== sha) continue;
+      const [entry] = waiting.splice(at, 1);
+      entry!.answer(status);
+    }
+  };
+  return { transport, calls, release };
+};
+
 /** Opens the second commit's Diff with the tree hidden and the rows stacked, where the commit-notes
  * tests move its cursor from the file header. */
 const openSecondCommit = async (page: Page): Promise<void> => {
@@ -553,6 +585,18 @@ const withSecondCommit = (extra: Partial<ItemDetail> = {}): ItemDetail =>
     commits: [commit(HEAD), { ...commit(SECOND), headline: "Second commit\nwith a body", committedDate: ago(MINUTE) }],
     ...extra,
   });
+
+/** The Item page for a PR with two commits, read through `transport`, with the second commit opened
+ * from the History and its read still waiting for the test. */
+const heldCommitPage = (transport: GhTransport): Page => {
+  const page = show({ columns: 120, rows: 30, githubTransport: transport });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withSecondCommit());
+  page.app.press("2");
+  page.app.press("j");
+  page.app.press("enter");
+  return page;
+};
 
 test("beside the Diff, enter on a commit updates the Diff while the History keeps the keys", async () => {
   const { transport, calls } = commitTransport({
@@ -636,6 +680,22 @@ test("History opens with All changes, and enter on a commit shows only its files
   await flush();
   expect(calls).toHaveLength(1);
   expect(page.text()).toContain("commit bbbbbbb · Second commit");
+  expect(page.text()).toContain("only in commit");
+});
+
+test("a second enter while a commit read is in flight asks GitHub once", async () => {
+  const { transport, calls, release } = heldCommitTransport({
+    [SECOND]: [{ filename: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+  });
+  const page = heldCommitPage(transport);
+  // The first read has not landed yet: another `enter` on the same commit waits for it.
+  page.app.press("2");
+  page.app.press("enter");
+  expect(calls).toEqual([SECOND]);
+
+  release(SECOND);
+  await flush();
+  expect(calls).toEqual([SECOND]);
   expect(page.text()).toContain("only in commit");
 });
 
@@ -803,27 +863,11 @@ test("a left-side Note written on a commit shows inline only on its commit", asy
 });
 
 test("a commit's files that fail to load say so, and enter asks again after clearing the error", async () => {
-  const landing: Array<() => void> = [];
-  let calls = 0;
-  const transport: GhTransport = async (request) => {
-    calls += 1;
-    if (calls === 1) return { status: 500, body: "boom", stderr: "boom", headers: {} };
-    await new Promise<void>((resolve) => landing.push(resolve));
-    const sha = /\/commits\/([^?]+)/.exec(request.path)?.[1] ?? "";
-    return {
-      status: 200,
-      body: JSON.stringify({ sha, files: [{ filename: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }] }),
-      stderr: "",
-      headers: {},
-    };
-  };
-  const page = show({ columns: 120, rows: 30, githubTransport: transport });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withSecondCommit());
-
-  page.app.press("2");
-  page.app.press("j");
-  page.app.press("enter");
+  const { transport, calls, release } = heldCommitTransport({
+    [SECOND]: [{ filename: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+  });
+  const page = heldCommitPage(transport);
+  release(SECOND, 500);
   await flush();
   expect(page.text()).toContain("╭  Error  ");
   expect(page.text()).toContain("could not load commit");
@@ -843,10 +887,10 @@ test("a commit's files that fail to load say so, and enter asks again after clea
   page.app.press("enter");
   expect(page.text()).toContain("loading…");
   expect(page.text()).not.toContain("could not load commit");
-  expect(calls).toBe(2);
-  for (const land of landing) land();
+  expect(calls).toHaveLength(2);
+  release(SECOND);
   await flush();
-  expect(calls).toBe(2);
+  expect(calls).toHaveLength(2);
   expect(page.text()).toContain("only in commit");
   expect(page.text()).not.toContain("could not load commit");
 });
