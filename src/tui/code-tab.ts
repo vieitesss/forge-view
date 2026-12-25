@@ -363,6 +363,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     }
     const head = shownHead();
     if (head !== null) files.retry(head.sha);
+    file.retry();
   }
 
   async function refresh(): Promise<void> {

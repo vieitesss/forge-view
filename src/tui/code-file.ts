@@ -5,7 +5,7 @@ import { text, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import type { Clock } from "../clock.ts";
 import { fileContents, fileContentsNow } from "../file-contents.ts";
-import type { FileContents, GhTransport, TreeEntry } from "../github/index.ts";
+import { RateLimited, type FileContents, type GhTransport, type TreeEntry } from "../github/index.ts";
 import type { Store } from "../store/index.ts";
 import { TAB_MARK, TAB_WIDTH, cutCells, unitAt, type Cut } from "./cells.ts";
 import { drawWord } from "./chrome.ts";
@@ -25,7 +25,7 @@ export interface CodeFileDeps {
 }
 
 type FileState =
-  | { kind: "loading" }
+  | { kind: "loading"; waiting: boolean }
   | { kind: "failed"; message: string }
   | { kind: "text"; lines: string[] };
 
@@ -43,6 +43,8 @@ export interface CodeFile {
   isOpen(): boolean;
   /** The open file's path, or null. */
   path(): string | null;
+  /** Starts a waiting read once the poller's back-off has cleared. */
+  retry(): void;
   /** Applies the file's keys; false when the key is not one of them. */
   key(input: Key): boolean;
   /** `gg`: the first row. */
@@ -122,14 +124,19 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     if (reading || open === null) return;
     const mine = ++generation;
     reading = true;
-    setState({ kind: "loading" });
+    setState({ kind: "loading", waiting: false });
     try {
       const contents = await fileContents(deps.store, deps.repo, entry, deps.githubTransport, deps.clock);
       if (mine !== generation || open === null) return;
       apply(contents);
     } catch (failure) {
       if (mine !== generation || open === null) return;
-      setState({ kind: "failed", message: failure instanceof Error ? failure.message : String(failure) });
+      if (failure instanceof RateLimited) {
+        deps.poller.backOff(failure);
+        setState({ kind: "loading", waiting: true });
+      } else {
+        setState({ kind: "failed", message: failure instanceof Error ? failure.message : String(failure) });
+      }
     } finally {
       if (mine === generation) {
         reading = false;
@@ -138,11 +145,17 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     }
   }
 
+  function retry(): void {
+    if (open === null || open.state.kind !== "loading" || !open.state.waiting) return;
+    if (deps.poller.status().backedOffUntil !== null) return;
+    void startFetch(open.entry);
+  }
+
   function openFile(entry: TreeEntry, path: string, commit: string): void {
     if (open !== null && open.path === path && open.commit === commit) return;
     generation += 1;
     reading = false;
-    open = { path, commit, entry, state: { kind: "loading" } };
+    open = { path, commit, entry, state: { kind: "loading", waiting: true } };
     let now;
     try {
       now = fileContentsNow(deps.store, deps.repo, entry);
@@ -154,7 +167,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
       apply(now.value);
       return;
     }
-    void startFetch(entry);
+    if (deps.poller.status().backedOffUntil === null) void startFetch(entry);
   }
 
   function draw(frame: Frame, rect: Rect, log: PaneSink): void {
@@ -188,6 +201,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     open: openFile,
     isOpen: () => open !== null,
     path: () => open?.path ?? null,
+    retry,
     key: () => false,
     top: () => true,
     draw,

@@ -2767,6 +2767,84 @@ test("a second enter while a file loads asks once, and a late answer for a close
   expect(store.getBlobContents("acme/busy", "app-sha")?.value).toEqual({ kind: "text", text: "late app file" });
 });
 
+test("a file read starts no request during a back-off, then reads once it clears", async () => {
+  const requests: GhRequest[] = [];
+  const cachedReadme = readmeOf("Cached README", "README.md");
+  const tree = fileTree([
+    { path: "app.ts", kind: "file", sha: "app-sha", size: 10 },
+    { path: "README.md", kind: "file", sha: "readme-sha", size: 14 },
+  ]);
+  const transport = branchTransport({
+    requests,
+    readmes: { [CODE_SHA]: cachedReadme },
+    onRequest: (request) => {
+      if (request.path === COMMITS_PATH) return jsonAnswer([{ sha: CODE_SHA }], 200, { etag: 'W/"head"' });
+      if (request.path === "repos/acme/busy/git/blobs/app-sha") return blobAnswer("app file");
+      return undefined;
+    },
+  });
+  const screen = await liveCode(transport, {
+    columns: 150,
+    rows: 24,
+    backedOffFor: 60_000,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  const blobs = (): string[] => blobRequests(requests);
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("loading…");
+  screen.text();
+  expect(blobs()).toEqual([]);
+
+  await screen.pollText();
+  expect(blobs()).toHaveLength(1);
+  expect(screen.text()).toMatch(/1\s+app file/);
+});
+
+test("a rate-limited file read backs off the poller and reads again once it clears", async () => {
+  let attempts = 0;
+  const requests: GhRequest[] = [];
+  const cachedReadme = readmeOf("Cached README", "README.md");
+  const tree = fileTree([
+    { path: "app.ts", kind: "file", sha: "app-sha", size: 10 },
+    { path: "README.md", kind: "file", sha: "readme-sha", size: 14 },
+  ]);
+  const transport = branchTransport({
+    requests,
+    readmes: { [CODE_SHA]: cachedReadme },
+    onRequest: (request) => {
+      if (request.path === COMMITS_PATH) return jsonAnswer([{ sha: CODE_SHA }], 200, { etag: 'W/"head"' });
+      if (request.path === "repos/acme/busy/git/blobs/app-sha") {
+        attempts += 1;
+        return attempts === 1
+          ? jsonAnswer({ message: "API rate limit exceeded" }, 429, { "retry-after": "60" })
+          : blobAnswer("app file");
+      }
+      return undefined;
+    },
+  });
+  const screen = await liveCode(transport, {
+    columns: 150,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  await screen.flush();
+  expect(screen.poller.status().backedOffUntil).toEqual(new Date(screen.clock() + 60_000));
+  expect(screen.store.getBlobContents("acme/busy", "app-sha")).toBeNull();
+  expect(screen.text()).toContain("loading…");
+
+  await screen.pollText();
+  expect(blobRequests(requests)).toHaveLength(2);
+  expect(screen.store.getBlobContents("acme/busy", "app-sha")?.value).toEqual({ kind: "text", text: "app file" });
+  expect(screen.text()).toMatch(/1\s+app file/);
+});
+
 test("Code's pane fills the body under the tabs at every width", async () => {
   for (const [columns, rows] of [
     [40, 16],
