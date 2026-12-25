@@ -87,6 +87,15 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
   }
 
   async function startRead(sha: string): Promise<void> {
+    if (deps.poller.status().backedOffUntil !== null) {
+      // No tree request leaves while the poller is backed off. Remember the tree wants a read so
+      // the first head check after the back-off retries it.
+      if (failedFor !== sha) {
+        failedFor = sha;
+        failedMessage = null;
+      }
+      return;
+    }
     const mine = ++generation;
     reading = sha;
     failedFor = null;
@@ -124,8 +133,11 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
   function readAfterReadme(sha: string): void {
     wanted = sha;
     if (!wide || !isTracked()) return;
-    failedFor = null;
-    if (loaded?.sha === sha) return;
+    if (loaded?.sha === sha) {
+      failedFor = null;
+      failedMessage = null;
+      return;
+    }
     const cached = deps.store.getCommitTree(deps.repo, sha);
     if (cached !== null) {
       adopt(sha, cached.value);
@@ -137,9 +149,9 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
   function retry(sha: string): boolean {
     if (failedFor !== sha) return false;
     wanted = sha;
-    failedFor = null;
-    failedMessage = null;
     if (loaded?.sha === sha) {
+      failedFor = null;
+      failedMessage = null;
       deps.redraw();
       return true;
     }

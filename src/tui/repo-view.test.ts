@@ -2070,6 +2070,111 @@ test("a rate-limited tree read backs off the poller and caches nothing", async (
   expect(screen.store.getCommitTree("acme/busy", CODE_SHA)).toBeNull();
 });
 
+test("Code's Files tree sends no read during a back-off and reads on the first check after it clears", async () => {
+  const requests: GhRequest[] = [];
+  const cachedReadme = readmeOf("# README\n\nBody.");
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    trees: { [CODE_SHA]: rawTree(["README.md", "app.ts"]) },
+    onRequest: (request) =>
+      request.path === COMMITS_PATH ? jsonAnswer([{ sha: CODE_SHA }], 200, { etag: 'W/"head"' }) : undefined,
+  });
+  const screen = await liveCode(transport, {
+    columns: 150,
+    rows: 24,
+    backedOffFor: 60_000,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme },
+  });
+  const treePaths = (): string[] => requests.filter((request) => request.path.includes("/git/trees/")).map((request) => request.path);
+  expect(treePaths()).toEqual([]);
+  expect(screen.text()).toContain("loading…");
+  screen.text();
+  expect(treePaths()).toEqual([]);
+
+  await screen.pollText();
+  expect(treePaths()).toEqual([`repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`]);
+  expect(screen.store.getCommitTree("acme/busy", CODE_SHA)).not.toBeNull();
+  expect(screen.text()).toContain("app.ts");
+});
+
+test("Code's Files tree sends no read when widened to 150 during a back-off", async () => {
+  const requests: GhRequest[] = [];
+  const cachedReadme = readmeOf("# README\n\nBody.");
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    trees: { [CODE_SHA]: rawTree(["README.md", "app.ts"]) },
+    onRequest: (request) =>
+      request.path === COMMITS_PATH ? jsonAnswer([{ sha: CODE_SHA }], 200, { etag: 'W/"head"' }) : undefined,
+  });
+  const screen = await liveCode(transport, {
+    columns: 149,
+    rows: 24,
+    backedOffFor: 60_000,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme },
+  });
+  const treePaths = (): string[] => requests.filter((request) => request.path.includes("/git/trees/")).map((request) => request.path);
+  expect(treePaths()).toEqual([]);
+
+  screen.app.resize(150, 24);
+  expect(screen.text()).toContain("loading…");
+  expect(treePaths()).toEqual([]);
+
+  await screen.pollText();
+  expect(treePaths()).toEqual([`repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`]);
+  expect(screen.text()).toContain("app.ts");
+});
+
+test("a failed tree keeps its failure and sends no read on a head check during a back-off", async () => {
+  const requests: GhRequest[] = [];
+  let attempts = 0;
+  let gate: ReturnType<typeof deferred<GhResponse>> | null = null;
+  const cachedReadme = readmeOf("# README\n\nBody.");
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    trees: { [CODE_SHA]: rawTree(["README.md", "app.ts"]) },
+    onRequest: (request) => {
+      if (request.path === COMMITS_PATH) {
+        return gate === null ? jsonAnswer([{ sha: CODE_SHA }], 200, { etag: 'W/"head"' }) : gate.promise;
+      }
+      if (request.path.includes("/git/trees/")) {
+        attempts += 1;
+        if (attempts === 1) return jsonAnswer("tree boom", 500);
+      }
+      return undefined;
+    },
+  });
+  const screen = await liveCode(transport, { columns: 150, rows: 24, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+  const treePaths = (): string[] => requests.filter((request) => request.path.includes("/git/trees/")).map((request) => request.path);
+  expect(treePaths()).toHaveLength(1);
+  expect(screen.text()).toContain("could not load the files:");
+  expect(screen.text()).toContain("tree boom");
+
+  gate = deferred<GhResponse>();
+  await screen.poll();
+  screen.poller.backOff(new RateLimited(new Date(screen.clock() + 60_000), "GitHub rate limit: wait"));
+  gate.resolve(jsonAnswer([{ sha: CODE_SHA }], 200, { etag: 'W/"head"' }));
+  gate = null;
+  await screen.flush();
+  expect(screen.poller.status().backedOffUntil).toEqual(new Date(screen.clock() + 60_000));
+  expect(treePaths()).toHaveLength(1);
+  const kept = screen.text();
+  expect(kept).toContain("could not load the files:");
+  expect(kept).toContain("tree boom");
+  expect(kept).not.toContain("loading…");
+
+  const after = await screen.pollText();
+  expect(treePaths()).toHaveLength(2);
+  expect(screen.store.getCommitTree("acme/busy", CODE_SHA)).not.toBeNull();
+  expect(after).toContain("app.ts");
+  expect(after).not.toContain("could not load the files:");
+});
+
 test("Code below 150 columns shows no Files failure and asks for no tree", async () => {
   const requests: GhRequest[] = [];
   const cachedReadme = readmeOf("# README\n\nBody.");
