@@ -2665,6 +2665,108 @@ test("enter and l on a file open it from the cache in the right pane, with line 
   expect(screen.text()).toContain("Cached body.");
 });
 
+const blobAnswer = (text: string | null, size?: number): GhResponse => {
+  if (text === null) return jsonAnswer("not found", 404);
+  const bytes = Buffer.from(text, "utf8");
+  return jsonAnswer({ size: size ?? bytes.length, content: bytes.toString("base64"), encoding: "base64" });
+};
+
+test("a file miss reads GitHub once, caches the answer, and opening another replaces it", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  store.putBlobContents("acme/busy", "other-sha", { kind: "text", text: "other file" });
+  const cachedReadme = readmeOf("Cached README", "README.md");
+  const tree = fileTree([
+    { path: "app.ts", kind: "file", sha: "app-sha", size: 10 },
+    { path: "other.ts", kind: "file", sha: "other-sha", size: 10 },
+    { path: "README.md", kind: "file", sha: "readme-sha", size: 14 },
+  ]);
+  const requests: GhRequest[] = [];
+  const transport = branchTransport({
+    requests,
+    readmes: { [CODE_SHA]: cachedReadme },
+    onRequest: (request) =>
+      request.path === "repos/acme/busy/git/blobs/app-sha" ? blobAnswer("app file") : undefined,
+  });
+  const screen = await openCode(transport, {
+    columns: 120,
+    rows: 24,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("loading…");
+  await screen.tick();
+  expect(screen.text()).toMatch(/1\s+app file/);
+  expect(blobRequests(requests)).toHaveLength(1);
+  expect(store.getBlobContents("acme/busy", "app-sha")?.value).toEqual({ kind: "text", text: "app file" });
+
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("other file");
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("k");
+  screen.app.press("enter");
+  expect(screen.text()).toMatch(/1\s+app file/);
+  expect(blobRequests(requests)).toHaveLength(1);
+});
+
+test("a second enter while a file loads asks once, and a late answer for a closed file only caches", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  store.putBlobContents("acme/busy", "other-sha", { kind: "text", text: "other file" });
+  const cachedReadme = readmeOf("Cached README", "README.md");
+  const tree = fileTree([
+    { path: "app.ts", kind: "file", sha: "app-sha", size: 10 },
+    { path: "other.ts", kind: "file", sha: "other-sha", size: 10 },
+    { path: "README.md", kind: "file", sha: "readme-sha", size: 14 },
+  ]);
+  const gate = deferred<GhResponse>();
+  const requests: GhRequest[] = [];
+  const transport = branchTransport({
+    requests,
+    readmes: { [CODE_SHA]: cachedReadme },
+    onRequest: (request) =>
+      request.path === "repos/acme/busy/git/blobs/app-sha" ? gate.promise : undefined,
+  });
+  const screen = await openCode(transport, {
+    columns: 120,
+    rows: 24,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("loading…");
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("other file");
+  expect(blobRequests(requests)).toHaveLength(1);
+
+  gate.resolve(blobAnswer("late app file"));
+  await screen.tick();
+  expect(screen.text()).toContain("other file");
+  expect(screen.text()).not.toContain("late app file");
+  expect(store.getBlobContents("acme/busy", "app-sha")?.value).toEqual({ kind: "text", text: "late app file" });
+});
+
 test("Code's pane fills the body under the tabs at every width", async () => {
   for (const [columns, rows] of [
     [40, 16],

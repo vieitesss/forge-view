@@ -4,7 +4,7 @@
 import { text, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import type { Clock } from "../clock.ts";
-import { fileContentsNow } from "../file-contents.ts";
+import { fileContents, fileContentsNow } from "../file-contents.ts";
 import type { FileContents, GhTransport, TreeEntry } from "../github/index.ts";
 import type { Store } from "../store/index.ts";
 import { TAB_MARK, TAB_WIDTH, cutCells, unitAt, type Cut } from "./cells.ts";
@@ -99,6 +99,8 @@ function drawPlainCode(
 
 export function createCodeFile(deps: CodeFileDeps): CodeFile {
   let open: OpenFile | null = null;
+  let generation = 0;
+  let reading = false;
 
   const setState = (state: FileState): void => {
     if (open !== null) open.state = state;
@@ -116,8 +118,30 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     setState({ kind: "failed", message: contents.kind === "binary" ? "binary file" : "file is too large" });
   };
 
+  async function startFetch(entry: TreeEntry): Promise<void> {
+    if (reading || open === null) return;
+    const mine = ++generation;
+    reading = true;
+    setState({ kind: "loading" });
+    try {
+      const contents = await fileContents(deps.store, deps.repo, entry, deps.githubTransport, deps.clock);
+      if (mine !== generation || open === null) return;
+      apply(contents);
+    } catch (failure) {
+      if (mine !== generation || open === null) return;
+      setState({ kind: "failed", message: failure instanceof Error ? failure.message : String(failure) });
+    } finally {
+      if (mine === generation) {
+        reading = false;
+        deps.redraw();
+      }
+    }
+  }
+
   function openFile(entry: TreeEntry, path: string, commit: string): void {
     if (open !== null && open.path === path && open.commit === commit) return;
+    generation += 1;
+    reading = false;
     open = { path, commit, entry, state: { kind: "loading" } };
     let now;
     try {
@@ -126,7 +150,11 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
       setState({ kind: "failed", message: failure instanceof Error ? failure.message : String(failure) });
       return;
     }
-    if (now.kind === "done") apply(now.value);
+    if (now.kind === "done") {
+      apply(now.value);
+      return;
+    }
+    void startFetch(entry);
   }
 
   function draw(frame: Frame, rect: Rect, log: PaneSink): void {
