@@ -215,10 +215,9 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   const shownHead = (): DefaultBranchHead | null =>
     view.kind === "readme" || view.kind === "no-readme" ? view.head : null;
 
-  function needsHeadRefresh(check: DefaultBranchCheck): boolean {
+  function needsHeadRefresh(check: Exclude<DefaultBranchCheck, { status: "failed" }>): boolean {
     if (check.status === "unchanged") return false;
     if (check.status === "empty") return view.kind !== "no-commits";
-    if (check.status === "failed") return true;
     const drawn = shownHead();
     return drawn === null || drawn.sha !== check.sha;
   }
