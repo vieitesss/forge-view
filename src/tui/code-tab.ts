@@ -174,13 +174,16 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     return view.kind === "no-commits" ? NO_COMMITS : null;
   }
 
+  /** Puts the keys and the next `g` on the README. */
+  const focusReadme = (): void => {
+    column.setFocus("diff");
+    chord.forget();
+  };
+
   /** Carries the page across the 150-column line, putting the keys back on the README. */
   const alignRegime = (wide: boolean): void => {
     if (regime === wide) return;
-    if (regime !== null) {
-      column.setFocus("diff");
-      chord.forget();
-    }
+    if (regime !== null) focusReadme();
     regime = wide;
   };
 
@@ -292,8 +295,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       if (input.text === "i") return showTab("issues");
       if (wide) {
         if (input.text === "o" || input.text === "d") {
-          column.setFocus("diff");
-          chord.forget();
+          focusReadme();
           return true;
         }
         if (input.text === "f") return column.focusLeft("files");
@@ -302,8 +304,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       }
     }
     if (wide && plain && input.text === "1") {
-      column.setFocus("diff");
-      chord.forget();
+      focusReadme();
       return true;
     }
     // The column answers F, tab and the width keys wherever the keys sit at 150 columns or wider.
