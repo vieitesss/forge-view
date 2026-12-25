@@ -18,7 +18,7 @@ import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
 import { drawMarkdownBody, keyScrollBody, type ScrollBody } from "./scroll-body.ts";
 import { EVERYWHERE, type HelpEntry, type HelpSection, type Intent, type RefreshPoller } from "./screen.ts";
-import { createWideColumn, isWide, pageRect } from "./wide-page.ts";
+import { createWideColumn, pageRect } from "./wide-page.ts";
 import { keepWrap, wrapOf } from "./wrap.ts";
 
 /** What the Code tab reads and writes: the store it caches in, the poller that fills the repository
@@ -42,7 +42,7 @@ export interface CodeTab {
   checked(check: DefaultBranchCheck): void;
   /** The commit whose README is on screen, or null while none is. */
   shownHead(): DefaultBranchHead | null;
-  /** What the footer says on the Code tab: the focused pane's keys, the wide column's own keys
+  /** What the footer says on the Code tab: the focused pane's keys, the left column's own keys
    * where they work, then the app's common tail. */
   hints(): string;
   /** Every key the Code tab answers, for `?`, in the sections the keymap names. */
@@ -88,6 +88,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     hasFiles: () => true,
     diffView: () => null,
     forgetChord: () => chord.forget(),
+    mouseAtEveryWidth: true,
   });
   let view: CodeView = { kind: "loading" };
   let error: string | null = null;
@@ -95,8 +96,6 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   let requested = false;
   let refreshScheduled = false;
   let readmeSettled = false;
-  let columns = 0;
-  let regime: boolean | null = null;
   let reading = false;
   /** A read that failed retries on the next head check, even when the head has not moved. */
   let retryRead = false;
@@ -161,10 +160,10 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     return view.kind === "readme" ? view.readme.htmlUrl : null;
   }
 
-  /** Keeps the Files pane's tree in step with the commit on screen and the width drawn. */
+  /** Keeps the Files pane's tree in step with the commit on screen. */
   function syncFiles(): void {
     const head = shownHead();
-    files.sync(head?.sha ?? null, isWide(columns), readmeSettled && !(refreshScheduled || reading));
+    files.sync(head?.sha ?? null, readmeSettled && !(refreshScheduled || reading));
   }
 
   /** What the Files pane says when the repository has no commit's tree to show. */
@@ -179,24 +178,17 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     chord.forget();
   };
 
-  /** Carries the page across the 150-column line, putting the keys back on the README. */
-  const alignRegime = (wide: boolean): void => {
-    if (regime === wide) return;
-    if (regime !== null) focusReadme();
-    regime = wide;
-  };
-
   /** The pane with the keys is the Files tree, drawn beside the README. */
   function filesFocused(): boolean {
-    return isWide(columns) && column.focus === "files" && column.filesShown();
+    return column.focus === "files" && column.filesShown();
   }
 
   /** Whether the Files pane is drawn beside the README. */
   function filesShown(): boolean {
-    return isWide(columns) && column.filesShown();
+    return column.filesShown();
   }
 
-  /** Draws the page: the Files pane beside the README on a wide page, or the README alone. */
+  /** Draws the page: the Files pane beside the README in the left column. */
   function draw(frame: Frame, box: Rect, log: PaneSink): void {
     if (!cacheRead) readCache();
     // An untracked repository is drawn as untracked at once, even if it left the Allowlist after
@@ -214,30 +206,24 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         });
       }
     }
-    columns = frame.rect.columns;
-    const wide = isWide(columns);
-    alignRegime(wide);
-    // A drag the Code tab left mid-air, hidden or narrowed below 150 columns, ends with the divider.
-    if (!wide || !column.columnShown()) column.endDrag();
+    // A drag the Code tab left mid-air and hiding Files ends it with the divider.
+    if (!column.columnShown()) column.endDrag();
     syncWrap();
     syncFiles();
-    let readmeBox = box;
-    if (wide) {
-      const before = column.focus;
-      column.settleFocus();
-      if (column.focus !== before) chord.forget();
-      const layout = column.columnOf(pageRect(frame, box));
-      if (layout.rail !== null) drawRail(frame, layout.rail, ["F"]);
-      if (layout.files !== null) {
-        if (layout.filesFolded) {
-          drawClosedTab(frame, layout.files, FILES_TITLE);
-          log.open("tree", layout.files, { t: paneTitleWords(FILES_TITLE) });
-        } else {
-          files.draw(frame, layout.files, log, filesWord(), column.focus === "files");
-        }
+    const before = column.focus;
+    column.settleFocus();
+    if (column.focus !== before) chord.forget();
+    const layout = column.columnOf(pageRect(frame, box));
+    if (layout.rail !== null) drawRail(frame, layout.rail, ["F"]);
+    if (layout.files !== null) {
+      if (layout.filesFolded) {
+        drawClosedTab(frame, layout.files, FILES_TITLE);
+        log.open("tree", layout.files, { t: paneTitleWords(FILES_TITLE) });
+      } else {
+        files.draw(frame, layout.files, log, filesWord(), column.focus === "files");
       }
-      readmeBox = layout.right;
     }
+    const readmeBox = layout.right;
     const title = titleOf();
     log.open("code", readmeBox, { bd: "s", t: title });
     const inner = drawPane(frame, readmeBox, { title, focused: !filesFocused() });
@@ -274,18 +260,15 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
 
   function key(input: Key, frame: Frame, showTab: (tab: "prs" | "issues") => boolean): boolean | Intent {
     const plain = !input.ctrl && !input.alt;
-    columns = frame.rect.columns;
-    const wide = isWide(columns);
-    alignRegime(wide);
-    if (wide) column.settleFocus();
-    if (input.name === "mouse") return wide && column.mouseKey(input, frame);
+    column.settleFocus();
+    if (input.name === "mouse") return column.mouseKey(input, frame);
     // Any key that is not the mouse ends a divider drag, so a key like `?` or `/` opening its box
     // over Code and closing again cannot leave the drag waiting for a release.
     column.endDrag();
     const answer = chord.feed(input);
     if (answer === "held") return true;
     if (answer === "gg") {
-      if (wide && filesFocused()) return files.top();
+      if (filesFocused()) return files.top();
       scroll.top = 0;
       return true;
     }
@@ -295,23 +278,19 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       if (input.text === "h") return true;
       if (input.text === "p") return showTab("prs");
       if (input.text === "i") return showTab("issues");
-      if (wide) {
-        if (input.text === "o" || input.text === "d") {
-          focusReadme();
-          return true;
-        }
-        if (input.text === "f") return column.focusLeft("files");
-      } else if (input.text === "o" || input.text === "d" || input.text === "f") {
+      if (input.text === "o" || input.text === "d") {
+        focusReadme();
         return true;
       }
+      if (input.text === "f") return column.focusLeft("files");
     }
-    if (wide && plain && input.text === "1") {
+    if (plain && input.text === "1") {
       focusReadme();
       return true;
     }
-    // The column answers F, tab and the width keys wherever the keys sit at 150 columns or wider.
-    if (wide && column.paneKey(input, frame)) return true;
-    if (wide && filesFocused()) {
+    // The column answers F, tab and the width keys wherever the keys sit.
+    if (column.paneKey(input, frame)) return true;
+    if (filesFocused()) {
       if (files.key(input)) return true;
     } else if (keyScrollBody(scroll, input, rememberWrap)) {
       return true;
@@ -360,7 +339,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       deps.redraw();
     }
     const head = shownHead();
-    if (head !== null && isWide(columns)) files.retry(head.sha);
+    if (head !== null) files.retry(head.sha);
   }
 
   async function refresh(): Promise<void> {
@@ -411,11 +390,9 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     }
   }
 
-  /** What the footer says on the Code tab: the focused pane's keys, the wide column's own keys
-   * where they work, then the app's common tail. `o y link` and `R reload` are the tail's, as on every
-   * screen. */
+  /** What the footer says on the Code tab: the focused pane's most useful keys, then the app's
+   * common tail. `o y link` and `R reload` are the tail's, as on every screen. */
   function hints(): string {
-    if (!isWide(columns)) return ["j/k scroll", "d/u page", "gg/G ends", "w wrap", "1/2/3 gp/gi", "x untrack"].join(" · ");
     if (filesFocused()) {
       return ["j/k move", "space fold", "l unfold", "h climb", "tab", "F files", "gf files", "go/gd", "< > =", "x untrack"].join(" · ");
     }
@@ -430,7 +407,6 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   /** This tab's keys, grouped as the keymap groups them: the ones every screen answers, then the
    * Repository view's own, as the Code tab takes them. */
   function help(): readonly HelpSection[] {
-    const wide = isWide(columns);
     const focused = filesFocused();
     return [
       {
@@ -461,22 +437,16 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
           ["y", "copy the README's link"],
         ] as HelpEntry[],
       },
-      ...(wide
-        ? [
-            {
-              name: "Code",
-              entries: [
-                ...(filesShown()
-                  ? [["tab / shift+tab", "switch between the Files pane and the README"]] as HelpEntry[]
-                  : []),
-                ["F", "show or hide the Files pane (remembered)"],
-                ["gf", "focus the Files tree, showing it when hidden"],
-                ["go / gd", "focus the README"],
-                ...(filesShown() ? [["< > =", "narrow, widen or reset the left column"]] as HelpEntry[] : []),
-              ] as HelpEntry[],
-            },
-          ]
-        : []),
+      {
+        name: "Code",
+        entries: [
+          ...(filesShown() ? [["tab / shift+tab", "switch between the Files pane and the README"]] as HelpEntry[] : []),
+          ["F", "show or hide the Files pane (remembered)"],
+          ["gf", "focus the Files tree, showing it when hidden"],
+          ["go / gd", "focus the README"],
+          ...(filesShown() ? [["< > =", "narrow, widen or reset the left column"]] as HelpEntry[] : []),
+        ] as HelpEntry[],
+      },
       ...(focused
         ? [
             {
@@ -501,6 +471,6 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     hints,
     help,
     endDrag: () => column.endDrag(),
-    wantsMouse: () => isWide(columns) && column.columnShown(),
+    wantsMouse: () => column.columnShown(),
   };
 }

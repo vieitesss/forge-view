@@ -168,6 +168,9 @@ export interface WideColumnOptions {
   currentDiff?: () => DiffView | null;
   /** Switches the narrow page to its Diff tab. */
   openDiffTab?: () => void;
+  /** Whether the page draws its left column at every width, so its divider takes the mouse below
+   * `WIDE_COLUMNS` too; off for pages that draw the column only at that width. */
+  mouseAtEveryWidth?: boolean;
 }
 
 /** The wide pages' one owner of the left column's width: the stored setting, a live drag, and
@@ -217,7 +220,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
   let draggedWidth: number | null = null;
   /** Whether the mouse holds the left column's edge. */
   let dragging = false;
-  /** The pane with the keys at 150 columns or wider. */
+  /** The pane with the keys when the page draws its left column. */
   let focus: WidePane = "diff";
 
   /** Whether the page has a History pane at all. */
@@ -339,7 +342,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
   };
 
   const mouseKey = (input: Key, frame: Frame): boolean => {
-    if (!isWide(frame.rect.columns) || !columnShown()) return false;
+    if ((!isWide(frame.rect.columns) && options.mouseAtEveryWidth !== true) || !columnShown()) return false;
     const held: Divider = { width: widthNow(), dragging };
     const answer = dividerMouse(held, input, columnRoom(frame), rememberWidth);
     if (answer === null) return false;
