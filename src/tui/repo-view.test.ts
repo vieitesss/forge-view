@@ -2933,7 +2933,7 @@ test("Code's width keys move the column from either pane at every width", async 
   expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("");
 });
 
-/** The SGR column of the blank divider column on Code's top border row at 150 columns. */
+/** The SGR column of the blank divider column on Code's top border row. */
 const codeDivider = (screen: Screen): number => {
   const row = screen.screen()[2] ?? "";
   for (let at = 2; at < row.length; at += 1) if (row[at] === "┐" || row[at] === "┓") return at + 2;

@@ -220,7 +220,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
   let draggedWidth: number | null = null;
   /** Whether the mouse holds the left column's edge. */
   let dragging = false;
-  /** The pane with the keys at 150 columns or wider. */
+  /** The pane with the keys when the page draws its left column. */
   let focus: WidePane = "diff";
 
   /** Whether the page has a History pane at all. */
