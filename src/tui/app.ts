@@ -418,7 +418,13 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       const own = screen.footer?.() ?? null;
       const hints = help
         ? HELP_FOOTER
-        : (own ?? footerHints(screen.hints(), commonHints(stack.length > 1 ? "q back" : "q quit", debug !== null), foot.columns));
+        : (own ??
+          footerHints(
+            screen.hints(),
+            commonHints(stack.length > 1 ? "q back" : "q quit", debug !== null),
+            foot.columns,
+            screen.pinnedHints?.() ?? [],
+          ));
       // The footer's key set goes into a Debug comment as the frame the comment describes had it.
       footWords = hints;
       drawFooter(frame, foot, hints, warning);

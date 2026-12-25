@@ -127,26 +127,31 @@ export function commonHints(exit: "q back" | "q quit", debug = false): string {
 
 /** The footer's words: the screen's own keys while they fit, then the keys the app keeps on every
  * screen. A screen's entry gives way whole, first to last, and the tail gives way from its front,
- * so nothing is ever cut mid-word: the help and the way out of the screen survive every width. */
-export function footerHints(own: string, tail: string, columns: number): string {
-  const keptTail: string[] = [];
-  let tailWidth = 0;
+ * so nothing is ever cut mid-word: the help and the way out of the screen survive every width. An
+ * entry the screen pins stays whole with those two before the rest of the tail gives way. */
+export function footerHints(own: string, tail: string, columns: number, pinned: readonly string[] = []): string {
+  const ownParts = own === "" ? [] : own.split(SEPARATOR);
   const tailParts = tail.split(SEPARATOR);
+  const pinnedParts = ownParts.filter((part) => pinned.includes(part));
+  const widthOfParts = (parts: readonly string[]): number =>
+    parts.reduce((sum, part) => sum + widthOf(part), 0) + Math.max(0, parts.length - 1) * widthOf(SEPARATOR);
+  const essential = tailParts.slice(-2);
+  const keepPinned = pinnedParts.length > 0 && widthOfParts([...pinnedParts, ...essential]) <= columns;
+  const keptTail: string[] = [];
   for (let i = tailParts.length - 1; i >= 0; i--) {
     const part = tailParts[i]!;
-    const size = widthOf(part) + (keptTail.length === 0 ? 0 : widthOf(SEPARATOR));
-    if (tailWidth + size > columns) break;
+    if (widthOfParts([...(keepPinned ? pinnedParts : []), part, ...keptTail]) > columns) break;
     keptTail.unshift(part);
-    tailWidth += size;
   }
-  const room = columns - tailWidth - (keptTail.length === 0 ? 0 : widthOf(SEPARATOR));
   const kept: string[] = [];
-  let used = 0;
-  for (const part of own === "" ? [] : own.split(SEPARATOR)) {
-    const size = widthOf(part) + (kept.length === 0 ? 0 : widthOf(SEPARATOR));
-    if (used + size > room) break;
+  const pinnedSet = new Set(keepPinned ? pinnedParts : []);
+  for (const part of ownParts) {
+    if (pinnedSet.has(part)) {
+      kept.push(part);
+      continue;
+    }
+    if (widthOfParts([...kept, part, ...keptTail]) > columns) break;
     kept.push(part);
-    used += size;
   }
   return [...kept, ...keptTail].join(SEPARATOR);
 }

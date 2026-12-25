@@ -4363,6 +4363,51 @@ test("Code's footer and help name the Files keys only where they work, at every 
   expect(narrowHelp).not.toContain("fold or unfold the folder");
 });
 
+test("an open file's footer keeps gr readme and ? help whole at every width, and ? lists the file keys", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  for (const columns of [30, 40, 62, 80, 126, 149, 150]) {
+    const store = openStore(":memory:", fakeClock());
+    store.track("acme/busy");
+    store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: "app file\n" });
+    const tree = fileTree([{ path: "app.ts", kind: "file", sha: "app-sha", size: 9 }]);
+    const screen = await openCode(NO_COMMITS, {
+      columns,
+      rows: 24,
+      store,
+      cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+    });
+    screen.app.press("g");
+    screen.app.press("f");
+    screen.app.press("enter");
+    for (const focusFiles of [false, true]) {
+      if (focusFiles) {
+        screen.app.press("g");
+        screen.app.press("f");
+      }
+      const footer = screen.screen().at(-1) ?? "";
+      const parts = footer.split(" · ");
+      expect(parts).toContain("gr readme");
+      expect(parts).toContain("? help");
+      expect(parts).toContain("q back");
+    }
+    if (columns === 150) {
+      expect(screen.text()).toContain("app file");
+      screen.app.press("?");
+      const help = screen.text();
+      for (const words of [
+        "close the file and show the README",
+        "close the open file, from either pane",
+        "in Files, open a file, or focus the open one",
+        "reload the branch and repository, retry the file",
+      ]) {
+        expect(help).toContain(words);
+      }
+      for (const key of ["gr", "esc", "enter l", "R"]) expect(help).toContain(key);
+      screen.app.press("escape");
+    }
+  }
+});
+
 test("Code remembers hidden Files and the column width in a reopened store", async () => {
   const dir = mkdtempSync(join(tmpdir(), "forge-view-code-pane-"));
   const path = join(dir, "forge-view.db");

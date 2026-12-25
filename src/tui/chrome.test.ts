@@ -484,6 +484,14 @@ test("the tail gives way at its front below 48 columns: ? help and the way out s
   expect(footer(30)).toBe("/ search · ? help · q quit");
 });
 
+test("a pinned hint survives narrow widths whole beside ? help and the way out", () => {
+  const tail = commonHints("q back");
+
+  expect(footerHints("gr readme · j/k scroll", tail, 40, ["gr readme"])).toBe("gr readme · / search · ? help · q back");
+  expect(footerHints("gr readme · j/k scroll", tail, 30, ["gr readme"])).toBe("gr readme · ? help · q back");
+  expect(footerHints("j/k move", tail, 40)).toBe("R reload · / search · ? help · q back");
+});
+
 test("a split leaves one blank column between its panes, and says which column that is", () => {
   const panes = splitPanes({ x: 0, y: 0, columns: 200, rows: 24 }, [80, -100]);
 

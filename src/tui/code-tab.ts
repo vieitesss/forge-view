@@ -47,6 +47,8 @@ export interface CodeTab {
   /** What the footer says on the Code tab: the focused pane's keys, the left column's own keys
    * where they work, then the app's common tail. */
   hints(): string;
+  /** Entries of `hints()` that must survive narrow widths whole. */
+  pinnedHints(): readonly string[];
   /** Every key the Code tab answers, for `?`, in the sections the keymap names. */
   help(): readonly HelpSection[];
   /** Ends a divider drag when the Code tab stops drawing the divider. */
@@ -320,7 +322,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       // Code has no History pane, so `gh` is consumed here rather than reaching the app's `h` or
       // the tree below it.
       if (input.text === "h") return true;
-      if (input.text === "r") return showReadme();
+      if (input.text === "r" && file.isOpen()) return showReadme();
       if (input.text === "p") return showTab("prs");
       if (input.text === "i") return showTab("issues");
       if (input.text === "o" || input.text === "d") {
@@ -460,15 +462,21 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   /** What the footer says on the Code tab: the focused pane's most useful keys, then the app's
    * common tail. `o y link` and `R reload` are the tail's, as on every screen. */
   function hints(): string {
+    const open = file.isOpen() ? ["gr readme"] : [];
     if (filesFocused()) {
-      return ["j/k move", "space fold", "l unfold", "h climb", "tab", "F files", "gf files", "go/gd", "< > =", "x untrack"].join(" · ");
+      return [...open, "j/k move", "space fold", "l unfold", "h climb", "tab", "F files", "gf files", "go/gd", "< > =", "x untrack"].join(" · ");
     }
-    const keys = ["j/k scroll", "d/u page", "gg/G ends", "w wrap"];
+    const keys = [...open, "j/k scroll", "d/u page", "gg/G ends", "w wrap"];
     if (filesShown()) keys.push("tab");
     keys.push("F files", "gf files", "go/gd");
     if (filesShown()) keys.push("< > =", "1/2/3 gp/gi");
     else keys.push("1/2/3 gp/gi", "x untrack");
     return keys.join(" · ");
+  }
+
+  /** The hint that survives every width while a file is open. */
+  function pinnedHints(): readonly string[] {
+    return file.isOpen() ? ["gr readme"] : [];
   }
 
   /** This tab's keys, grouped as the keymap groups them: the ones every screen answers, then the
@@ -483,7 +491,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
           ["d u, ctrl-d ctrl-u", "half a page"],
           ["gg / G", focused ? "first / last row" : "first line / last line"],
           ["/", "open Search"],
-          ["R", "reload the default branch and this repository"],
+          ["R", file.isOpen() ? "reload the branch and repository, retry the file" : "reload the default branch and this repository"],
           ["?", "this help (? or esc closes it)"],
           ["q h esc", "back"],
           ["ctrl-c", "quit"],
@@ -507,6 +515,13 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       {
         name: "Code",
         entries: [
+          ...(file.isOpen()
+            ? ([
+                ["gr", "close the file and show the README"],
+                ["esc", "close the open file, from either pane"],
+                ["enter l", "in Files, open a file, or focus the open one"],
+              ] as HelpEntry[])
+            : []),
           ...(filesShown() ? [["tab / shift+tab", "switch between the Files pane and the README"]] as HelpEntry[] : []),
           ["F", "show or hide the Files pane (remembered)"],
           ["gf", "focus the Files tree, showing it when hidden"],
@@ -536,6 +551,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     checked,
     shownHead,
     hints,
+    pinnedHints,
     help,
     endDrag: () => column.endDrag(),
     wantsMouse: () => column.columnShown(),

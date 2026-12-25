@@ -28,7 +28,7 @@ Everywhere outside a text field. The overlay keeps the keys that reach past the 
 | `y` | copy a link to the thing under the cursor |
 | `p` | pin or unpin the focused issue (Home unpins a Pinned Issue; Repository view, Search results, and Item page pin or unpin) |
 | `/` | open Search |
-| `R` | reload what is on screen now (Item page and Diff reload that Item forced plus its repository listing; Repository view reloads the default branch and that repository; Home reloads every repository Home shows; Local branch page reloads its branch's clone; Search does nothing) |
+| `R` | reload what is on screen now (Item page and Diff reload that Item forced plus its repository listing; Repository view reloads the default branch and that repository, and retries a failed open file; Home reloads every repository Home shows; Local branch page reloads its branch's clone; Search does nothing) |
 | `?` | open the help overlay with every key for the current screen (`?` or `esc` closes it) |
 | `q` | quit on Home; go back everywhere else |
 | `ctrl-c` | quit (in Search, close Search) |
@@ -116,7 +116,7 @@ in the pane (a failed read keeps what was drawn and names the failure).
 
 | Key | Action |
 |---|---|
-| `enter`, `l` | open the Item (PRs and Issues tabs); in the Files tree, `l` unfolds a folder |
+| `enter`, `l` | open the Item (PRs and Issues tabs); in the Files tree, open a file or focus it when already open, and `l` unfolds a folder |
 | `1`/`2`/`3`, `gp`/`gi` | switch between the Code, PRs and Issues tabs (`gp`/`gi` reach PRs and Issues) |
 | `j`/`k`, `d`/`u`, `gg`/`G` | move in a list or the Files tree, or scroll the README on Code (`j`/`k`, `d`/`u`, `gg`/`G` as under Everywhere) |
 | `L` | open the focused Item's Links list, over the Preview |
@@ -145,6 +145,9 @@ tree's width is the one the Item page and the Diff remember.
 | `go` / `gd` | focus the README |
 | `tab` / `shift+tab` | while the Files pane shows, switch focus between the Files pane and the README; on the rail it does nothing |
 | `<` / `>` / `=` | while the Files pane shows, narrow the left column by 4 columns, widen it by 4 columns, or reset it to its share (remembered; not on the rail) |
+| `gr` | close the open file and show the README with its scroll kept |
+| `esc` | close the open file from either pane; with no file open, go back |
+| `enter`, `l` | in the Files tree, open a file or focus it when already open |
 | mouse drag on the divider | while the Files pane shows, press the left button on the blank column between Files and the README and drag to resize the left column (remembered) |
 
 ### Code, Files focused
