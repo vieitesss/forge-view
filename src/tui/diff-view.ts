@@ -621,21 +621,6 @@ export function drawDiffPanes(
   drawPatch(frame, panes.patch, view, theme, now, title, log, focused);
 }
 
-export function drawDiff(
-  frame: Frame,
-  rect: Rect,
-  view: DiffView,
-  theme: Theme,
-  now: number,
-  title: TabTitle | TabbedTitle,
-  log?: PaneSink,
-  focused = true,
-): void {
-  // The keys and the mouse measure the tree against what this draw has room for.
-  const panes = view.treeShown ? splitPanes(rect, [treeColumns(rect.columns, view.treeWidth), -100]) : null;
-  drawDiffPanes(frame, { area: rect, tree: panes?.first ?? null, patch: panes?.second ?? rect }, view, theme, now, title, log, focused);
-}
-
 /** The tree's rows as the Diff asks for them: its changed files built into a tree and folded folders
  * left out. */
 function treeRows(view: DiffView): TreeRow<DiffFile>[] {
