@@ -14,7 +14,11 @@ import {
 import { requireRepo } from "./repo-id.ts";
 import type { Store } from "./store/index.ts";
 
-/** GitHub serves no file over 1 MB in the way this reads it; the tree already gave the size. */
+/**
+ * Forge View's own read limit, not GitHub's: GitHub's blob endpoint does serve files over 1 MB,
+ * but never reading one here keeps a huge file from stalling the TUI. The tree usually gives the
+ * size first.
+ */
 const MAX_FILE_SIZE = 1_000_000;
 
 const hasBlob = (entry: TreeEntry): entry is TreeEntry & { sha: string; size: number } =>
