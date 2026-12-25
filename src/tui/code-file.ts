@@ -247,11 +247,11 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     setState({ kind: "notice", message: `file too large to show · ${formatSize(contents.size)} · o opens it on GitHub` });
   };
 
-  async function startFetch(entry: TreeEntry): Promise<void> {
+  async function startFetch(entry: TreeEntry, keepText = false): Promise<void> {
     if (reading || open === null) return;
     const mine = ++generation;
     reading = true;
-    setState({ kind: "loading", waiting: false });
+    if (!(keepText && open.state.kind === "text")) setState({ kind: "loading", waiting: false });
     try {
       const contents = await fileContents(deps.store, deps.repo, entry, deps.githubTransport, deps.clock);
       if (mine !== generation || open === null) return;
@@ -294,7 +294,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
   }
 
   /** Starts or applies the open entry's contents, from the cache, the back-off or GitHub. */
-  function loadEntry(entry: TreeEntry): void {
+  function loadEntry(entry: TreeEntry, keepText = false): void {
     if (entry.kind === "submodule") {
       setState({ kind: "notice", message: SUBMODULE });
       return;
@@ -314,7 +314,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
       setState({ kind: "loading", waiting: true });
       return;
     }
-    void startFetch(entry);
+    void startFetch(entry, keepText);
   }
 
   function follow(entry: TreeEntry, commit: string): void {
@@ -330,7 +330,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     reading = false;
     open.entry = entry;
     open.commit = commit;
-    loadEntry(entry);
+    loadEntry(entry, true);
   }
 
   function missing(path: string, commit: string): void {
