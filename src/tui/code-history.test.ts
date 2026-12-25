@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
 import { fakeClock } from "../fake-clock.ts";
-import type { HistoryCommit } from "../github/index.ts";
+import { type GhRequest, type GhResponse, type GhTransport, type HistoryCommit } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import { createCodeHistory, HISTORY_TITLE } from "./code-history.ts";
 import { paneLog } from "./encode.ts";
@@ -74,4 +74,140 @@ test("the History pane draws a cached page, moves its cursor with keys and marks
   history.clear();
   app.resize(60, 5);
   expect(app.screen().join("\n")).toContain("loading…");
+});
+
+const rawNode = (commit: HistoryCommit): unknown => ({
+  oid: commit.oid,
+  abbreviatedOid: commit.abbreviatedOid,
+  message: commit.message,
+  committedDate: commit.committedDate,
+  url: commit.url,
+  author: commit.author === null ? null : { name: commit.author, user: { login: commit.author } },
+  associatedPullRequests: { nodes: [] },
+});
+
+const pageAnswer = (commits: readonly HistoryCommit[]): GhResponse => ({
+  status: 200,
+  stderr: "",
+  headers: {},
+  body: JSON.stringify({
+    data: { repository: { nameWithOwner: "acme/busy", object: { history: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: commits.map(rawNode) } } } },
+  }),
+});
+
+const poller = {} as unknown as RefreshPoller;
+
+const flush = async (): Promise<void> => {
+  for (let step = 0; step < 4; step += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+};
+
+const paneApp = (history: ReturnType<typeof createCodeHistory>) =>
+  createTestApp({
+    columns: 60,
+    rows: 5,
+    view: (frame) => {
+      history.draw(frame, { x: 0, y: 0, columns: 56, rows: 4 }, paneLog(), null, true);
+    },
+    keys: (key) => history.key(key),
+  });
+
+test("a cached page from an older head draws at once, and the head's page replaces it keeping the cursor", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const oldSha = "1".repeat(40);
+  const newSha = "2".repeat(40);
+  const oldFirst = commitOf("a".repeat(40), "Old first", "ada", "2026-11-30T22:00:00.000Z");
+  const middle = commitOf("b".repeat(40), "Middle subject", null, "2026-11-30T23:00:00.000Z");
+  store.putCommitHistory("acme/busy", { sha: oldSha, nextCursor: null, commits: [oldFirst, middle] });
+  const newHead = commitOf("e".repeat(40), "New head", "grace", "2026-11-30T23:54:00.000Z");
+  const requests: GhRequest[] = [];
+  const transport: GhTransport = async (request) => {
+    requests.push(request);
+    return pageAnswer([newHead, middle]);
+  };
+  const history = createCodeHistory({ store, repo: "acme/busy", poller, clock, redraw: () => {}, githubTransport: transport });
+  history.sync(newSha);
+  const app = paneApp(history);
+  app.settle();
+  expect(app.screen().join("\n")).toContain("Old first");
+  app.press("j");
+  expect(app.cell(1, 2).bg).toBe(palette().focusBg);
+
+  history.readAfterTree(newSha);
+  await flush();
+  app.resize(60, 5);
+  expect(requests).toHaveLength(1);
+  expect((JSON.parse(requests[0]!.body ?? "") as { variables: { sha: string; after: string | null } }).variables).toMatchObject({ sha: newSha, after: null });
+  expect(app.screen().join("\n")).toContain("New head");
+  expect(app.screen().join("\n")).not.toContain("Old first");
+  expect(app.cell(1, 2).bg).toBe(palette().focusBg);
+  history.readAfterTree(newSha);
+  history.sync(newSha);
+  expect(requests).toHaveLength(1);
+  expect(store.getCommitHistory("acme/busy")?.value.sha).toBe(newSha);
+});
+
+test("a failed first page says why in the pane, and its next read replaces the message", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const sha = "a".repeat(40);
+  let calls = 0;
+  let response: GhResponse = {
+    status: 500,
+    body: JSON.stringify({ message: "Server Error" }),
+    stderr: "",
+    headers: {},
+  };
+  const transport: GhTransport = async () => {
+    calls += 1;
+    return response;
+  };
+  const history = createCodeHistory({ store, repo: "acme/busy", poller, clock, redraw: () => {}, githubTransport: transport });
+  const app = paneApp(history);
+  history.sync(sha);
+  history.readAfterTree(sha);
+  await flush();
+  app.resize(60, 5);
+  expect(calls).toBe(1);
+  expect(app.screen().join("\n")).toContain("could not load the history:");
+
+  response = pageAnswer([commitOf(sha, "Recovered subject", "ada", "2026-11-30T22:00:00.000Z")]);
+  history.readAfterTree(sha);
+  await flush();
+  app.resize(60, 5);
+  expect(calls).toBe(2);
+  expect(app.screen().join("\n")).toContain("Recovered subject");
+  expect(app.screen().join("\n")).not.toContain("could not load the history:");
+});
+
+test("a first page for a head no longer shown, or a repository untracked meanwhile, is dropped", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const oldSha = "1".repeat(40);
+  const newSha = "2".repeat(40);
+  const pending: Array<(response: GhResponse) => void> = [];
+  const transport: GhTransport = async () => new Promise<GhResponse>((resolve) => pending.push(resolve));
+  const history = createCodeHistory({ store, repo: "acme/busy", poller, clock, redraw: () => {}, githubTransport: transport });
+  const app = paneApp(history);
+  history.sync(oldSha);
+  history.readAfterTree(oldSha);
+  history.sync(newSha);
+  pending.shift()!(pageAnswer([commitOf(oldSha, "Dropped head", "ada", "2026-11-30T22:00:00.000Z")]));
+  await flush();
+  app.resize(60, 5);
+  expect(app.screen().join("\n")).not.toContain("Dropped head");
+  expect(app.screen().join("\n")).toContain("loading…");
+
+  history.clear();
+  history.sync(oldSha);
+  history.readAfterTree(oldSha);
+  store.untrack("acme/busy");
+  pending.shift()!(pageAnswer([commitOf(oldSha, "Dropped repo", "ada", "2026-11-30T22:00:00.000Z")]));
+  await flush();
+  app.resize(60, 5);
+  expect(app.screen().join("\n")).not.toContain("Dropped repo");
+  expect(store.getCommitHistory("acme/busy")).toBeNull();
 });

@@ -5,6 +5,7 @@
 import { text, truncate, widthOf, type Frame, type Key, type Rect } from "tui";
 
 import type { Clock } from "../clock.ts";
+import { commitHistory } from "../commit-history.ts";
 import { GHOST_AUTHOR, type GhTransport, type HistoryCommit } from "../github/index.ts";
 import { ago } from "../home.ts";
 import type { Store } from "../store/index.ts";
@@ -46,6 +47,8 @@ interface LoadedHistory {
 interface CodeHistory {
   /** Reads the cache for the head on screen. */
   sync(headSha: string | null): void;
+  /** Reads the first page of `sha` after its tree, unless the cache already holds it. */
+  readAfterTree(sha: string): void;
   /** Drops the list when the repository has no commits or is no longer tracked. */
   clear(): void;
   /** Draws the pane, or the word that stands in its place while the page has none. */
@@ -58,6 +61,11 @@ interface CodeHistory {
 
 export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
   let loaded: LoadedHistory | null = null;
+  let generation = 0;
+  let reading: string | null = null;
+  let wanted: string | null = null;
+  let failedFor: string | null = null;
+  let failedMessage: string | null = null;
 
   const isTracked = (): boolean => deps.store.trackedRepositories().includes(deps.repo);
 
@@ -82,13 +90,67 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
   }
 
   function sync(headSha: string | null): void {
-    if (headSha === null || !isTracked() || loaded?.sha === headSha) return;
+    if (headSha === null || !isTracked()) return;
+    wanted = headSha;
+    if (loaded?.sha === headSha) return;
     const cached = deps.store.getCommitHistory(deps.repo);
-    if (cached !== null && cached.value.sha === headSha) adopt(cached.value);
+    if (cached !== null && loaded?.sha !== cached.value.sha) adopt(cached.value);
+  }
+
+  async function startRead(sha: string): Promise<void> {
+    const mine = ++generation;
+    reading = sha;
+    failedFor = null;
+    failedMessage = null;
+    try {
+      const page = await commitHistory(
+        deps.store,
+        deps.repo,
+        sha,
+        null,
+        deps.githubTransport,
+        deps.clock,
+        () => mine === generation && wanted === sha && isTracked(),
+      );
+      if (mine !== generation || wanted !== sha || page === null) return;
+      adopt(page);
+    } catch (failure) {
+      if (mine !== generation || wanted !== sha) return;
+      failedFor = sha;
+      failedMessage = failure instanceof Error ? failure.message : String(failure);
+    } finally {
+      if (mine === generation) {
+        reading = null;
+        deps.redraw();
+      }
+    }
+  }
+
+  function readAfterTree(sha: string): void {
+    wanted = sha;
+    if (!isTracked()) return;
+    if (loaded?.sha === sha) {
+      failedFor = null;
+      failedMessage = null;
+      return;
+    }
+    const cached = deps.store.getCommitHistory(deps.repo);
+    if (cached !== null && cached.value.sha === sha) {
+      adopt(cached.value);
+      failedFor = null;
+      failedMessage = null;
+      return;
+    }
+    if (reading !== sha) void startRead(sha);
   }
 
   function clear(): void {
+    generation += 1;
     loaded = null;
+    failedFor = null;
+    failedMessage = null;
+    reading = null;
+    wanted = null;
   }
 
   function key(input: Key): boolean {
@@ -152,29 +214,36 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
     log.open("hist", box, roomy ? { bd: "s", t: border } : {});
     const inner = roomy ? drawPane(frame, box, { title: HISTORY_TITLE, focused }) : box;
     if (inner.rows <= 0 || inner.columns <= 0) return;
-    if (baseWord !== null) {
-      drawWord(frame, inner, baseWord, log);
-      return;
-    }
+    if (baseWord !== null) return drawWord(frame, inner, baseWord, log);
+    const failed = failedFor !== null && failedFor === wanted && failedMessage !== null;
+    const failureWord = failed ? `could not load the history: ${failedMessage}` : null;
     if (loaded === null) {
-      drawWord(frame, inner, LOADING, log);
+      if (failureWord === null) drawWord(frame, inner, LOADING, log);
+      else drawWord(frame, inner, failureWord, log, "bad");
       return;
     }
-    settle(loaded, inner.rows);
-    const now = deps.clock();
-    const end = Math.min(loaded.commits.length, loaded.top + inner.rows);
-    for (let index = loaded.top; index < end; index += 1) {
-      drawCommit(frame, inner, loaded.commits[index]!, inner.y + index - loaded.top, focused && index === loaded.cursor, now, log);
+    const failure = failed && loaded.sha !== wanted ? failureWord : null;
+    const rowsHeight = inner.rows - (failure === null ? 0 : 1);
+    if (rowsHeight > 0) {
+      settle(loaded, rowsHeight);
+      const now = deps.clock();
+      const end = Math.min(loaded.commits.length, loaded.top + rowsHeight);
+      for (let index = loaded.top; index < end; index += 1) {
+        drawCommit(frame, inner, loaded.commits[index]!, inner.y + index - loaded.top, focused && index === loaded.cursor, now, log);
+      }
+      log.at({ cur: loaded.cursor, ...(loaded.top > 0 ? { sc: loaded.top } : {}) });
+      if (roomy) {
+        drawPaneMarks(frame, box, {
+          title: border,
+          above: loaded.top,
+          below: Math.max(0, loaded.commits.length - loaded.top - rowsHeight),
+        });
+      }
     }
-    log.at({ cur: loaded.cursor, ...(loaded.top > 0 ? { sc: loaded.top } : {}) });
-    if (roomy) {
-      drawPaneMarks(frame, box, {
-        title: border,
-        above: loaded.top,
-        below: Math.max(0, loaded.commits.length - loaded.top - inner.rows),
-      });
+    if (failure !== null) {
+      drawWord(frame, { x: inner.x, y: inner.y + rowsHeight, columns: inner.columns, rows: 1 }, failure, log, "bad");
     }
   }
 
-  return { sync, clear, draw, key, top };
+  return { sync, readAfterTree, clear, draw, key, top };
 }
