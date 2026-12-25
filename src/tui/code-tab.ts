@@ -99,6 +99,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     error = null;
     retryRead = false;
     readmeSettled = false;
+    files.clear();
   }
 
   /** Reads the cache once, on the first draw: the head's README if it was kept, else whatever the
@@ -167,6 +168,12 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     files.sync(head?.sha ?? null, isWide(columns), readmeSettled, refreshScheduled || reading);
   }
 
+  /** What the Files pane says when the repository has no commit's tree to show. */
+  function filesWord(): string | null {
+    if (view.kind === "untracked") return "not tracked";
+    return view.kind === "no-commits" ? NO_COMMITS : null;
+  }
+
   /** Draws the page: the Files pane beside the README on a wide page, or the README alone. */
   function draw(frame: Frame, box: Rect, log: PaneSink): void {
     if (!cacheRead) readCache();
@@ -197,7 +204,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
           drawClosedTab(frame, layout.files, FILES_TITLE);
           log.open("tree", layout.files, { t: paneTitleWords(FILES_TITLE) });
         } else {
-          files.draw(frame, layout.files, log);
+          files.draw(frame, layout.files, log, filesWord());
         }
       }
       readmeBox = layout.right;
@@ -318,6 +325,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         error = null;
         retryRead = false;
         readmeSettled = false;
+        files.clear();
         return;
       }
       const next = await readReadme(deps.store, deps.repo, head.sha, deps.githubTransport, deps.clock);

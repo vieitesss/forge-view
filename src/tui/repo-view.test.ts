@@ -328,7 +328,7 @@ const liveTimer = () => {
 const liveCode = async (
   transport: GhTransport,
   options: {
-    cached?: { head: DefaultBranchHead | null; readme?: Readme | null };
+    cached?: { head: DefaultBranchHead | null; readme?: Readme | null; trees?: Record<string, CommitTree> };
     itemAsRepo?: boolean;
     backedOffFor?: number;
     columns?: number;
@@ -344,6 +344,7 @@ const liveCode = async (
     if ("readme" in options.cached && options.cached.head !== null) {
       store.putReadme("acme/busy", options.cached.head.sha, options.cached.readme ?? null);
     }
+    for (const [sha, tree] of Object.entries(options.cached.trees ?? {})) store.putCommitTree("acme/busy", sha, tree);
   }
   const timer = liveTimer();
   const poller = createPoller({
@@ -2035,6 +2036,8 @@ test("a failed tree read is tried again on the next head check and kept in the c
   const treePaths = (): string[] => requests.filter((request) => request.path.includes("/git/trees/")).map((request) => request.path);
   expect(treePaths()).toEqual([`repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`]);
   expect(screen.store.getCommitTree("acme/busy", CODE_SHA)).toBeNull();
+  expect(screen.text()).toContain("could not load the files:");
+  expect(screen.text()).toContain("failed (500): tree boom");
 
   // No redraw asks again: only the next head check retries the failed tree.
   await screen.flush();
@@ -2233,6 +2236,89 @@ test("the Code tab draws the whole screen with Files beside the README at 150 co
     ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     j/k scroll · d/u page · gg/G ends · w wrap · 1/2/3 gp/gi · x untrack · o y link · R reload · / search · ? help · q back"
   `);
+});
+
+test("Code says the files failed over the old tree when a moved head's tree fails", async () => {
+  const oldReadme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const newReadme = readmeOf("# New\n\nNew body.", "README.md", NEXT_SHA);
+  let currentSha = CODE_SHA;
+  const server = {
+    requests: [] as GhRequest[],
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: oldReadme } as Record<string, Readme | null>,
+    onRequest: (request: GhRequest): GhResponse | undefined => {
+      if (request.path === COMMITS_PATH) return jsonAnswer([{ sha: currentSha }], 200, { etag: 'W/"head"' });
+      if (request.path.includes(`/git/trees/${NEXT_SHA}`)) return jsonAnswer("new tree boom", 500);
+      return undefined;
+    },
+  };
+  const screen = await liveCode(branchTransport(server), {
+    columns: 150,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: oldReadme, trees: { [CODE_SHA]: treeOf(["old.ts"]) } },
+  });
+  expect(screen.text()).toContain("old.ts");
+
+  server.head = { name: "main", sha: NEXT_SHA };
+  server.readmes[NEXT_SHA] = newReadme;
+  currentSha = NEXT_SHA;
+  await screen.poll();
+  const after = screen.text();
+  expect(after).toContain("New body.");
+  expect(after).toContain("old.ts");
+  expect(after).toContain("could not load the files:");
+  expect(after).toContain("new tree boom");
+});
+
+test("Code's Files pane warns when GitHub shortened the listing, only at 150 columns", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const cached = { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: treeOf(["a.ts"], true) } };
+  const narrow = await openCode(NO_COMMITS, { columns: 149, rows: 24, cached });
+  expect(narrow.text()).not.toContain("GitHub shortened this list; some files are missing.");
+  const wide = await openCode(NO_COMMITS, { columns: 150, rows: 24, cached });
+  const shortened = wide.text().replace(/\s+/g, " ");
+  expect(shortened).toContain("GitHub shortened this list; some files are");
+  expect(shortened).toContain("missing.");
+});
+
+test("Code's Files pane says no commits and not tracked as the README does, only at 150 columns", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["src/", "src/app.ts", "README.md"]);
+  const cached = { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } };
+  const noCommits = await openCode(NO_COMMITS, { columns: 150, rows: 24, cached: { head: null } });
+  expect(noCommits.text().split("This repository has no commits.").length - 1).toBe(2);
+
+  const narrow = await openCode(NO_COMMITS, { columns: 149, rows: 24, cached });
+  narrow.store.untrack("acme/busy");
+  expect(narrow.text().split("not tracked").length - 1).toBe(1);
+  const wide = await openCode(NO_COMMITS, { columns: 150, rows: 24, cached });
+  wide.store.untrack("acme/busy");
+  const untracked = wide.text();
+  expect(untracked.split("not tracked").length - 1).toBe(2);
+  expect(untracked).not.toContain("app.ts");
+});
+
+test("Code's Files pane draws a symlink and a submodule as plain rows", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree: CommitTree = {
+    entries: [
+      { path: "link", kind: "symlink", sha: "link-sha", size: 6 },
+      { path: "vendor", kind: "submodule", sha: null, size: null },
+      { path: "README.md", kind: "file", sha: "readme-sha", size: 10 },
+    ],
+    truncated: false,
+  };
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    debug: true,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  expect(screen.text()).toContain("link");
+  expect(screen.text()).toContain("vendor");
+  expect(screen.text()).not.toContain("vendor/");
+  const comment = await debugComment(screen, "symlinks are missing");
+  expect(paneOf(comment, "tree")["rows"]).toEqual(["README.md", "link", "vendor"]);
 });
 
 test("a Repository view on Code writes its Debug comment without tab or list and records its README pane", async () => {
