@@ -75,6 +75,12 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   const isTracked = (): boolean => deps.store.trackedRepositories().includes(deps.repo);
   const rememberWrap = (wrap: boolean): void => keepWrap(deps.store, wrap);
 
+  function resetUntracked(): void {
+    view = { kind: "untracked" };
+    error = null;
+    retryRead = false;
+  }
+
   /** Reads the cache once, on the first draw: the head's README if it was kept, else whatever the
    * cache says about the head, else loading. */
   function readCache(): void {
@@ -219,9 +225,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
 
   function checked(check: DefaultBranchCheck): void {
     if (!isTracked()) {
-      view = { kind: "untracked" };
-      error = null;
-      retryRead = false;
+      resetUntracked();
       deps.redraw();
       return;
     }
@@ -243,9 +247,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   async function refresh(): Promise<void> {
     if (reading) return;
     if (!isTracked()) {
-      view = { kind: "untracked" };
-      error = null;
-      retryRead = false;
+      resetUntracked();
       deps.redraw();
       return;
     }
@@ -255,9 +257,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     try {
       const head = await defaultBranchHead(deps.store, deps.repo, deps.githubTransport, deps.clock);
       if (!isTracked()) {
-        view = { kind: "untracked" };
-        error = null;
-        retryRead = false;
+        resetUntracked();
         return;
       }
       if (head === null) {
@@ -269,9 +269,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       }
       const next = await readReadme(deps.store, deps.repo, head.sha, deps.githubTransport, deps.clock);
       if (!isTracked()) {
-        view = { kind: "untracked" };
-        error = null;
-        retryRead = false;
+        resetUntracked();
         return;
       }
       // The head row follows its README: a failed or interrupted README read leaves the last
