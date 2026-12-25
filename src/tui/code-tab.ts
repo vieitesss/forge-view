@@ -514,11 +514,11 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       ].join(" · ");
     }
     if (filesFocused()) {
-      return [...open, "j/k move", "space fold", "l unfold", "h climb", "tab", "F files", "gf files", "go/gd", "< > =", "x untrack"].join(" · ");
+      return [...open, "j/k move", "space fold", "l unfold", "h climb", "tab", "H history", "F files", "gf files", "go/gd", "< > =", "x untrack"].join(" · ");
     }
     const keys = [...open, "j/k scroll", "d/u page", "gg/G ends", "w wrap"];
     if (column.columnShown()) keys.push("tab");
-    keys.push("F files", "gf files", "go/gd");
+    keys.push("H history", "F files", "gf files", "go/gd");
     if (column.columnShown()) keys.push("< > =", "1/2/3 gp/gi");
     else keys.push("1/2/3 gp/gi", "x untrack");
     return keys.join(" · ");

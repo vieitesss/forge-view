@@ -1696,7 +1696,7 @@ test("Item keys do nothing on Code and its footer and help do not offer them", a
   const screen = await openCode(NO_COMMITS, { columns: 160, rows: 30, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
 
   expect(screen.screen().at(-1)).toBe(
-    "j/k scroll · d/u page · gg/G ends · w wrap · tab · F files · gf files · go/gd · < > = · 1/2/3 gp/gi · o y link · R reload · / search · ? help · q back",
+    "j/k scroll · d/u page · gg/G ends · w wrap · tab · H history · F files · gf files · go/gd · < > = · o y link · R reload · / search · ? help · q back",
   );
   const before = screen.text();
   for (const key of ["c", "L", "t", "p", "enter"]) {
@@ -5387,7 +5387,7 @@ test("Code's footer and help name the Files keys only where they work, at every 
   };
 
   // On the README the footer and `?` offer the wide column keys, not the Files tree's own keys.
-  expect(footer()).toContain("tab · F files · gf files · go/gd · < > =");
+  expect(footer()).toContain("tab · H history · F files · gf files · go/gd · < > =");
   for (const words of ["space fold", "l unfold", "h climb"]) expect(footer()).not.toContain(words);
   const readmeHelp = help();
   expect(readmeHelp).toContain("Keys on the Repository view");
@@ -5410,7 +5410,7 @@ test("Code's footer and help name the Files keys only where they work, at every 
   // With the keys in the Files tree the footer and `?` switch to its keys and drop the README's wrap.
   screen.app.press("g");
   screen.app.press("f");
-  expect(footer()).toContain("j/k move · space fold · l unfold · h climb · tab · F files · gf files · go/gd · < > =");
+  expect(footer()).toContain("j/k move · space fold · l unfold · h climb · tab · H history · F files · gf files · go/gd · < > =");
   expect(footer()).not.toContain("w wrap");
   const filesHelp = help();
   for (const words of ["move in the tree", "fold or unfold the folder", "unfold the folder", "close an open folder"]) {
@@ -5419,9 +5419,9 @@ test("Code's footer and help name the Files keys only where they work, at every 
 
   // Hidden to the rail: F, gf and go/gd still work; tab, the width and the tree's keys do not.
   screen.app.press("F");
-  expect(footer()).toContain("tab · F files · gf files · go/gd");
+  expect(footer()).toContain("tab · H history · F files · gf files · go/gd");
   screen.app.press("H");
-  expect(footer()).toContain("F files · gf files · go/gd");
+  expect(footer()).toContain("H history · F files · gf files · go/gd");
   for (const words of ["tab", "< > =", "space fold", "j/k move"]) expect(footer()).not.toContain(words);
   const railHelp = help();
   expect(railHelp).toContain("show or hide the Files pane");
@@ -5430,7 +5430,7 @@ test("Code's footer and help name the Files keys only where they work, at every 
 
   // Resizing to 149 columns leaves the rail, its footer and its help as they are.
   screen.app.resize(149, 24);
-  expect(footer()).toContain("F files · gf files · go/gd");
+  expect(footer()).toContain("H history · F files · gf files · go/gd");
   for (const words of [" tab", "< > =", "space fold", "j/k move"]) expect(footer()).not.toContain(words);
   const narrowHelp = help();
   expect(narrowHelp).toContain("show or hide the Files pane");
@@ -5464,6 +5464,7 @@ test("an open file's footer keeps gr readme and ? help whole at every width, and
       expect(parts).toContain("gr readme");
       expect(parts).toContain("? help");
       expect(parts).toContain("q back");
+      if (columns === 126) expect(parts).toContain("H history");
     }
     if (columns === 150) {
       expect(screen.text()).toContain("app file");
@@ -5849,7 +5850,7 @@ test("the Code tab draws the whole screen with Files beside the README at 150 co
      │                                          │ ┃                                                                                                     ┃
      └──────────────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
     ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j/k scroll · d/u page · gg/G ends · w wrap · tab · F files · gf files · go/gd · < > = · 1/2/3 gp/gi · o y link · R reload · / search · ? help · q back"
+    j/k scroll · d/u page · gg/G ends · w wrap · tab · H history · F files · gf files · go/gd · < > = · o y link · R reload · / search · ? help · q back"
   `);
 });
 
@@ -6013,7 +6014,7 @@ test("the Code tab draws the whole screen", async () => {
      │                                 │ ┃                                                                                ┃
      └─────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j/k scroll · d/u page · gg/G ends · w wrap · tab · F files · gf files · o y link · R reload · / search · ? help · q back"
+    j/k scroll · d/u page · gg/G ends · w wrap · tab · H history · o y link · R reload · / search · ? help · q back"
   `);
 });
 
