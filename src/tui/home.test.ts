@@ -131,6 +131,12 @@ const show = (
     store: counted.store,
     poller,
     clock,
+    githubTransport: async (request) => ({
+      status: request.path === "graphql" ? 200 : 404,
+      body: request.path === "graphql" ? JSON.stringify({ data: { repository: { defaultBranchRef: null } } }) : "",
+      stderr: "",
+      headers: {},
+    }),
     open: (url: string) => {
       opened.push(url);
     },

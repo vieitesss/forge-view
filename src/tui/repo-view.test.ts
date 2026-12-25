@@ -3,9 +3,10 @@ import { createTestApp } from "tui";
 
 import { fakeClock } from "../fake-clock.ts";
 import { issue, listing, pr } from "../fixtures.ts";
-import type { DefaultBranchHead, Readme, RepoItems } from "../github/index.ts";
+import type { DefaultBranchHead, GhRequest, GhResponse, GhTransport, Readme, RepoItems } from "../github/index.ts";
 import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
 import { openStore } from "../store/index.ts";
+import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
 import { tuiSettings } from "./debug.ts";
 import { expectCommentFits, paneOf, panesOf, writeDebugComment as debugComment } from "./debug-testing.ts";
@@ -30,20 +31,30 @@ interface Screen {
   type: (words: string) => string;
   screen: () => string[];
   text: () => string;
+  /** Lets the background reads a frame started run, then draws what they landed. */
+  tick: () => Promise<string[]>;
 }
 
 /** Home on a test app, as src/tui/home.test.ts builds it, for a Repository view pushed over it. One
  * in Debug mode when `debug` is set, so `ctrl-o` writes a Debug comment into `written`. */
+const NO_COMMITS: GhTransport = async (request) =>
+  request.path === "graphql"
+    ? { status: 200, body: JSON.stringify({ data: { repository: { defaultBranchRef: null } } }), stderr: "", headers: {} }
+    : { status: 404, body: "", stderr: "", headers: {} };
+
 const show = (
   options: {
     columns?: number;
     rows?: number;
     errors?: Record<string, string>;
     debug?: boolean;
+    githubTransport?: GhTransport;
+    store?: Store;
+    clock?: ReturnType<typeof fakeClock>;
   } = {},
 ): Screen => {
-  const clock = fakeClock();
-  const store = openStore(":memory:", clock);
+  const clock = options.clock ?? fakeClock();
+  const store = options.store ?? openStore(":memory:", clock);
   const refreshed: string[] = [];
   const missing: string[][] = [];
   const opened: string[] = [];
@@ -72,6 +83,7 @@ const show = (
     // trail is the stub's own ref. It names itself as the real page does, `owner/name#314`.
     item: (repo, number) => ({ breadcrumb: () => [`${repo}#${number}`], draw: () => null, key: () => false, hints: () => "", encode: () => ({ stack: { s: "item" }, panes: [] }), helpTitle: () => "", help: () => [] }),
     localBranch: (repo, branch) => ({ breadcrumb: () => [repo, branch], draw: () => null, key: () => false, hints: () => "", encode: () => ({ stack: { s: "local" }, panes: [] }), helpTitle: () => "", help: () => [] }),
+    githubTransport: options.githubTransport ?? NO_COMMITS,
   });
   const stack = screenStack(home, {
     quit: () => {},
@@ -100,7 +112,13 @@ const show = (
     app.type(words);
     return settle().join("\n");
   };
-  return { app, store, clock, refreshed, missing, opened, written, press, type, screen: () => settle(), text: () => settle().join("\n") };
+  const tick = async (): Promise<string[]> => {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    app.frame.redraw();
+    app.settle();
+    return app.screen();
+  };
+  return { app, store, clock, refreshed, missing, opened, written, press, type, screen: () => settle(), text: () => settle().join("\n"), tick };
 };
 
 /**
@@ -126,6 +144,7 @@ const repoView = async (
 
 
 const CODE_SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+const NEXT_SHA = "b2c3d4e5f60718293a4b5c6d7e8f90123456789a";
 const BRANCH_HEAD: DefaultBranchHead = { name: "main", sha: CODE_SHA };
 
 /** The README GitHub answers for a commit, with a link its repo and path build. */
@@ -135,16 +154,68 @@ const readmeOf = (text: string | null, path = "README.md", sha = CODE_SHA): Read
   htmlUrl: `https://github.com/acme/busy/blob/${sha}/${path}`,
 });
 
+const jsonAnswer = (body: unknown, status = 200, headers: Record<string, string> = {}): GhResponse => ({
+  status,
+  body: typeof body === "string" ? body : JSON.stringify(body),
+  stderr: "",
+  headers,
+});
+
+const headAnswer = (head: DefaultBranchHead | null): GhResponse =>
+  jsonAnswer({ data: { repository: { defaultBranchRef: head === null ? null : { name: head.name, target: { oid: head.sha } } } } });
+
+const readmeAnswer = (readme: Readme | null): GhResponse =>
+  readme === null
+    ? jsonAnswer("not found", 404)
+    : jsonAnswer({ path: readme.path, content: readme.text === null ? null : Buffer.from(readme.text).toString("base64"), html_url: readme.htmlUrl });
+
+/** A fake GitHub that answers the default branch head, its READMEs and commits, recording every
+ * request. `onRequest` may answer one itself, as a failure or a gate the test opens later. */
+const branchTransport = (options: {
+  requests: GhRequest[];
+  head?: DefaultBranchHead | null;
+  readmes?: Record<string, Readme | null>;
+  onRequest?: (request: GhRequest) => GhResponse | Promise<GhResponse> | undefined;
+}): GhTransport =>
+  async (request) => {
+    options.requests.push(request);
+    const override = await options.onRequest?.(request);
+    if (override !== undefined) return override;
+    if (request.path === "graphql") return headAnswer(options.head === undefined ? BRANCH_HEAD : options.head);
+    const ref = /^repos\/acme\/busy\/readme\?ref=(.+)$/.exec(request.path)?.[1];
+    if (ref !== undefined) return readmeAnswer(options.readmes?.[ref] ?? null);
+    if (request.path.startsWith("repos/acme/busy/commits/")) return jsonAnswer({ sha: CODE_SHA });
+    return jsonAnswer("not found", 404);
+  };
+
+const deferred = <T,>(): { promise: Promise<T>; resolve: (value: T) => void } => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
+
 /** A Repository view on Code, over a cache the test fills before the view opens. */
 const openCode = async (
+  transport: GhTransport,
   setup: {
     columns?: number;
     rows?: number;
     debug?: boolean;
     cached?: { head: DefaultBranchHead | null; readme?: Readme | null };
+    store?: Store;
+    clock?: ReturnType<typeof fakeClock>;
   } = {},
 ): Promise<Screen> => {
-  const screen = show({ columns: setup.columns, rows: setup.rows, debug: setup.debug });
+  const screen = show({
+    columns: setup.columns,
+    rows: setup.rows,
+    debug: setup.debug,
+    githubTransport: transport,
+    store: setup.store,
+    clock: setup.clock,
+  });
   screen.store.track("acme/busy");
   await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
   if (setup.cached) {
@@ -939,58 +1010,110 @@ test("a Repository view writes its stack and its panes as a Debug comment", asyn
   expect(preBox[1] + preBox[3] - 1).toBe(lastRow("┗"));
 });
 
-test("Code opens on the cached README at once", async () => {
-  const cachedReadme = readmeOf("# Busy README\n\nCached body.", "docs/README.md");
-  const screen = await openCode({ columns: 140, rows: 30, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+test("Code opens on the cached README at once, then reads the head once after the first frame", async () => {
+  const requests: GhRequest[] = [];
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "docs/README.md");
+  const screen = await openCode(
+    branchTransport({ requests, head: BRANCH_HEAD, readmes: { [CODE_SHA]: cachedReadme } }),
+    { columns: 140, rows: 30, cached: { head: BRANCH_HEAD, readme: cachedReadme } },
+  );
+
+  // The first frame draws what the cache holds, and leaves the read for a later turn.
+  const first = screen.text();
+  expect(requests).toEqual([]);
+  expect(first).toContain("docs/README.md");
+  expect(first).toContain("Cached README");
+  expect(first).toContain("Cached body.");
+  expect(first).toContain("main @ a1b2c3d · fetched just now");
+  const tabRow = screen.screen()[1] ?? "";
+  expect(screen.app.cell(tabRow.indexOf("Code"), 1).inverse).toBe(true);
+
+  const after = (await screen.tick()).join("\n");
+  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual(["POST graphql"]);
+  expect(after).toContain("Cached body.");
+  expect(after).toContain("main @ a1b2c3d · fetched just now");
+
+  // Once per entry: no redraw or tab trip asks GitHub again.
+  await screen.tick();
+  screen.app.press("2");
+  screen.app.press("1");
+  await screen.tick();
+  expect(requests).toHaveLength(1);
+});
+
+test("Code says loading until its head and README arrive, and says a commit has no README", async () => {
+  const requests: GhRequest[] = [];
+  const screen = await openCode(branchTransport({ requests, head: BRANCH_HEAD }), { columns: 120, rows: 30 });
 
   const first = screen.text();
-  expect(first).toContain("┏ docs/README.md");
-  expect(first).toContain("Cached body.");
-  expect(first).not.toContain("loading…");
-  expect(trail(screen)).toContain("main @ a1b2c3d · fetched just now");
-  const y = screen.screen().findIndex((line) => line.includes(" 1 Code"));
-  const x = (screen.screen()[y] ?? "").indexOf("Code");
-  expect(screen.app.cell(x, y).inverse).toBe(true);
-});
-
-test("Code says loading when the cache holds neither head nor README, and names no commit in the corner", async () => {
-  const screen = await openCode({ columns: 120, rows: 24 });
-
-  const text = screen.text();
-  expect(text).toContain("┏ Code");
-  expect(text).toContain("loading…");
+  expect(first).toContain("┏ Code");
+  expect(first).toContain("loading…");
   expect(trail(screen)).not.toContain("main @");
-});
+  expect(requests).toEqual([]);
 
-test("Code says a cached commit has no README and names its commit in the corner", async () => {
-  const screen = await openCode({
-    columns: 120,
-    rows: 24,
-    cached: { head: BRANCH_HEAD, readme: null },
-  });
-
-  const text = screen.text();
-  expect(text).toContain("┏ Code");
-  expect(text).toContain("This commit has no README.");
-  expect(text).not.toContain("loading…");
+  const after = (await screen.tick()).join("\n");
+  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+    "POST graphql",
+    `GET repos/acme/busy/readme?ref=${CODE_SHA}`,
+    `GET repos/acme/busy/commits/${CODE_SHA}`,
+  ]);
+  expect(after).toContain("This commit has no README.");
+  expect(after).not.toContain("loading…");
   expect(trail(screen)).toContain("main @ a1b2c3d");
 });
 
-test("Code says a cached commit has no commits, and names no commit in the corner", async () => {
-  const screen = await openCode({ columns: 120, rows: 24, cached: { head: null } });
+test("Code says a repository has no commits, and makes no README request", async () => {
+  const requests: GhRequest[] = [];
+  const screen = await openCode(branchTransport({ requests, head: null }), { columns: 120, rows: 30 });
 
-  const text = screen.text();
-  expect(text).toContain("This repository has no commits.");
+  expect(screen.text()).toContain("loading…");
+  expect(screen.text()).not.toContain("This repository has no commits.");
+
+  const after = (await screen.tick()).join("\n");
+  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual(["POST graphql"]);
+  expect(after).toContain("This repository has no commits.");
   expect(trail(screen)).not.toContain("main @");
 });
 
-test("Code says README is too large, titles it with its path, and still opens and copies it", async () => {
-  const cachedReadme = readmeOf(null, "README.md");
-  const screen = await openCode({
+test("Code says a cached commit has no README at once and only checks its head", async () => {
+  const requests: GhRequest[] = [];
+  const screen = await openCode(branchTransport({ requests, head: BRANCH_HEAD }), {
     columns: 120,
     rows: 30,
-    cached: { head: BRANCH_HEAD, readme: cachedReadme },
+    cached: { head: BRANCH_HEAD, readme: null },
   });
+
+  expect(screen.text()).toContain("This commit has no README.");
+  expect(trail(screen)).toContain("main @ a1b2c3d");
+  expect(requests).toEqual([]);
+
+  const after = (await screen.tick()).join("\n");
+  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual(["POST graphql"]);
+  expect(after).toContain("This commit has no README.");
+  expect(trail(screen)).toContain("main @ a1b2c3d");
+});
+
+test("Code says a cached commit has no commits", async () => {
+  const requests: GhRequest[] = [];
+  const screen = await openCode(branchTransport({ requests, head: null }), {
+    columns: 120,
+    rows: 30,
+    cached: { head: null },
+  });
+
+  expect(screen.text()).toContain("This repository has no commits.");
+  await screen.tick();
+  expect(screen.text()).toContain("This repository has no commits.");
+});
+
+test("Code says README is too large, titles it with its path, and still opens and copies it", async () => {
+  const requests: GhRequest[] = [];
+  const cachedReadme = readmeOf(null, "README.md");
+  const screen = await openCode(
+    branchTransport({ requests, head: BRANCH_HEAD, readmes: { [CODE_SHA]: cachedReadme } }),
+    { columns: 120, rows: 30, cached: { head: BRANCH_HEAD, readme: cachedReadme } },
+  );
+  await screen.tick();
 
   const text = screen.text();
   expect(text).toContain("┏ README.md");
@@ -1003,20 +1126,91 @@ test("Code says README is too large, titles it with its path, and still opens an
   expect(screen.app.copied()).toEqual([cachedReadme.htmlUrl]);
 });
 
-test("Code says not tracked once the repository leaves the Allowlist", async () => {
-  const cachedReadme = readmeOf("# Cached README\n\nCached body.");
-  const screen = await openCode({ columns: 120, rows: 24, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
-  screen.store.untrack("acme/busy");
+test("Code says not tracked and makes no request once the repository leaves the Allowlist", async () => {
+  const requests: GhRequest[] = [];
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const screen = await openCode(
+    branchTransport({ requests, head: BRANCH_HEAD, readmes: { [CODE_SHA]: cachedReadme } }),
+    { columns: 120, rows: 30, cached: { head: BRANCH_HEAD, readme: cachedReadme } },
+  );
+  expect(screen.text()).toContain("Cached body.");
 
+  screen.store.untrack("acme/busy");
   const after = screen.text();
   expect(after).toContain("not tracked");
   expect(after).not.toContain("Cached body.");
   expect(trail(screen)).not.toContain("main @");
+  await screen.tick();
+  expect(requests).toEqual([]);
+});
+
+test("a moved head keeps the old README until the new head's README lands", async () => {
+  const requests: GhRequest[] = [];
+  const gate = deferred<GhResponse>();
+  const oldReadme = readmeOf("# Old README\n\nOld body.", "README.md", CODE_SHA);
+  const newReadme = readmeOf("# New README\n\nNew body.", "docs/README.md", NEXT_SHA);
+  const transport = branchTransport({
+    requests,
+    head: { name: "main", sha: NEXT_SHA },
+    readmes: { [CODE_SHA]: oldReadme, [NEXT_SHA]: newReadme },
+    onRequest: (request) => (request.path.endsWith(`/readme?ref=${NEXT_SHA}`) ? gate.promise : undefined),
+  });
+  const screen = await openCode(transport, { columns: 120, rows: 30, cached: { head: BRANCH_HEAD, readme: oldReadme } });
+
+  expect(screen.text()).toContain("Old body.");
+  expect(screen.text()).toContain("main @ a1b2c3d");
+
+  const pending = (await screen.tick()).join("\n");
+  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+    "POST graphql",
+    `GET repos/acme/busy/readme?ref=${NEXT_SHA}`,
+  ]);
+  expect(pending).toContain("Old body.");
+  expect(pending).not.toContain("New body.");
+  expect(pending).not.toContain("docs/README.md");
+  expect(pending).toContain("main @ a1b2c3d · fetched just now");
+  expect(pending).not.toContain("b2c3d4e");
+
+  gate.resolve(readmeAnswer(newReadme));
+  const landed = (await screen.tick()).join("\n");
+  expect(landed).toContain("New body.");
+  expect(landed).not.toContain("Old body.");
+  expect(landed).toContain("docs/README.md");
+  expect(landed).toContain("main @ b2c3d4e · fetched just now");
+  expect(landed).not.toContain("a1b2c3d");
+});
+
+test("when a moved head's README fails, the old README and its commit stay on screen", async () => {
+  const requests: GhRequest[] = [];
+  const oldReadme = readmeOf("# Old README\n\nOld body.", "README.md", CODE_SHA);
+  const transport = branchTransport({
+    requests,
+    head: { name: "main", sha: NEXT_SHA },
+    onRequest: (request) =>
+      request.path.includes(`/readme?ref=${NEXT_SHA}`) ? jsonAnswer("readme boom", 500) : undefined,
+  });
+  const screen = await openCode(transport, { columns: 120, rows: 30, cached: { head: BRANCH_HEAD, readme: oldReadme } });
+
+  const after = (await screen.tick()).join("\n");
+  expect(after).toContain("Old body.");
+  expect(trail(screen)).toContain("main @ a1b2c3d · fetched just now");
+  expect(trail(screen)).not.toContain("b2c3d4e");
+  // A failed README read leaves the old README's commit in the cache for the next entry.
+  expect(screen.store.getDefaultBranchHead("acme/busy")?.value?.sha).toBe(CODE_SHA);
+
+  const second = await openCode(transport, { columns: 120, rows: 30, store: screen.store, clock: screen.clock });
+  expect(second.text()).toContain("Old body.");
+  expect(second.text()).not.toContain("New body.");
+  expect(trail(second)).toContain("main @ a1b2c3d");
+  expect(trail(second)).not.toContain("b2c3d4e");
+  const revisited = (await second.tick()).join("\n");
+  expect(revisited).toContain("Old body.");
+  expect(trail(second)).toContain("main @ a1b2c3d");
 });
 
 test("o opens the README, y copies its link, and x asks before untracking from Code", async () => {
   const cachedReadme = readmeOf("# Read me\n\nBody.", "docs/README.md");
-  const screen = await openCode({
+  const screen = await openCode(NO_COMMITS, {
     columns: 120,
     rows: 24,
     cached: { head: BRANCH_HEAD, readme: cachedReadme },
@@ -1043,7 +1237,7 @@ test("o opens the README, y copies its link, and x asks before untracking from C
 test("Code scrolls the README with j/k, d/u, gg/G, marks the border, and keeps its scroll across tabs", async () => {
   const paragraphs = Array.from({ length: 80 }, (_, index) => `Paragraph ${index + 1}.`).join("\n\n");
   const cachedReadme = readmeOf(paragraphs, "README.md");
-  const screen = await openCode({
+  const screen = await openCode(NO_COMMITS, {
     columns: 100,
     rows: 18,
     cached: { head: BRANCH_HEAD, readme: cachedReadme },
@@ -1088,7 +1282,7 @@ test("Code scrolls the README with j/k, d/u, gg/G, marks the border, and keeps i
 test("w toggles the shared wrap setting, and arrows step long code lines only while wrap is off", async () => {
   const longCode = `${"x".repeat(100)}TAILMARK`;
   const cachedReadme = readmeOf(`# Wide\n\n\`\`\`ts\nconst line = "${longCode}";\n\`\`\`\n`, "README.md");
-  const screen = await openCode({
+  const screen = await openCode(NO_COMMITS, {
     columns: 80,
     rows: 20,
     cached: { head: BRANCH_HEAD, readme: cachedReadme },
@@ -1113,7 +1307,7 @@ test("w toggles the shared wrap setting, and arrows step long code lines only wh
 
 test("Item keys do nothing on Code and its footer and help do not offer them", async () => {
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
-  const screen = await openCode({ columns: 160, rows: 30, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+  const screen = await openCode(NO_COMMITS, { columns: 160, rows: 30, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
 
   expect(screen.screen().at(-1)).toBe(
     "j/k scroll · d/u page · gg/G ends · w wrap · 1/2/3 gp/gi · x untrack · o y link · R reload · / search · ? help · q back",
@@ -1147,7 +1341,7 @@ test("Code's pane fills the body under the tabs at every width", async () => {
     [140, 24],
   ] as const) {
     const cachedReadme = readmeOf("# Filled\n\nBody line.", "README.md");
-    const screen = await openCode({ columns, rows, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+    const screen = await openCode(NO_COMMITS, { columns, rows, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
 
     const lines = screen.screen();
     const topY = lines.findIndex((line) => line.startsWith("┏"));
@@ -1165,7 +1359,7 @@ test("Code's pane fills the body under the tabs at every width", async () => {
 
 test("a Repository view on Code writes its Debug comment without tab or list and records its README pane", async () => {
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
-  const screen = await openCode({ columns: 120, rows: 24, debug: true, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+  const screen = await openCode(NO_COMMITS, { columns: 120, rows: 24, debug: true, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
 
   const comment = await debugComment(screen, "the README body starts one row too low");
   expect(comment["stack"]).toEqual([{ s: "home" }, { s: "repo", r: "acme/busy" }]);
@@ -1176,7 +1370,7 @@ test("a Repository view on Code writes its Debug comment without tab or list and
 
 test("the Code tab draws the whole screen", async () => {
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
-  const screen = await openCode({ columns: 120, rows: 24, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+  const screen = await openCode(NO_COMMITS, { columns: 120, rows: 24, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
 
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home › acme/busy                                                                       main @ a1b2c3d · fetched just now

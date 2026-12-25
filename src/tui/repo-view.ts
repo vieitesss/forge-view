@@ -188,8 +188,15 @@ export function repoScreen(deps: RepoDeps): Screen {
   /** What the last draw put on screen, as a Debug comment's file writes it: the panes and the rows in
    * them, recorded as they were drawn. */
   const log = paneLog();
-  /** The Code tab's README pane, drawn from the cache. */
-  const code = createCodeTab({ store: deps.store, repo: deps.repo, open: deps.open });
+  /** The Code tab's README pane, drawn from the cache at once and read from GitHub in background. */
+  const code = createCodeTab({
+    store: deps.store,
+    repo: deps.repo,
+    open: deps.open,
+    redraw: deps.redraw,
+    clock: deps.clock,
+    githubTransport: deps.githubTransport,
+  });
 
   const pane = createListScreen<RepoRow>(
     {
@@ -332,11 +339,12 @@ export function repoScreen(deps: RepoDeps): Screen {
     );
   }
 
-  /** Reloads this repository, saying so in the corner until it lands. */
+  /** Reloads this repository, saying so in the corner until it lands. On Code the default branch is
+   * read again along with the repository. */
   async function reload(): Promise<void> {
     state.reloading = true;
     deps.redraw();
-    await deps.poller.refreshRepo(deps.repo);
+    await Promise.all([deps.poller.refreshRepo(deps.repo), ...(state.tab === "code" ? [code.refresh()] : [])]);
     state.reloading = false;
     deps.redraw();
   }

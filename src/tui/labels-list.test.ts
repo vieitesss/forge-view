@@ -44,6 +44,12 @@ const homeOn = (store: Store, options: { columns?: number; rows?: number } = {})
     store,
     poller: { status: () => ({ repos: [], backedOffUntil: null }), refreshRepo: async () => {}, refreshMissing: () => {} },
     clock,
+    githubTransport: async (request) => ({
+      status: request.path === "graphql" ? 200 : 404,
+      body: request.path === "graphql" ? JSON.stringify({ data: { repository: { defaultBranchRef: null } } }) : "",
+      stderr: "",
+      headers: {},
+    }),
     open: () => {},
     redraw: () => redraw(),
     item: (repo, number) => {

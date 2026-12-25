@@ -18,18 +18,20 @@ import type { Store } from "./store/index.ts";
 
 /**
  * A Tracked Repository's default branch head, read from GitHub and cached. Null — with no request
- * — for a repository outside the Allowlist, and for one with no commits.
+ * — for a repository outside the Allowlist, and for one with no commits. With `cache` false the
+ * head is not stored; the caller stores it once the README that depends on it has landed.
  */
 export async function defaultBranchHead(
   store: Store,
   repo: string,
   transport: GhTransport = defaultTransport,
   clock: Clock = systemClock,
+  cache = true,
 ): Promise<DefaultBranchHead | null> {
   const { id } = requireRepo(repo);
   if (!store.trackedRepositories().includes(id)) return null;
   const fresh = await fetchDefaultBranchHead(id, transport, clock);
-  store.putDefaultBranchHead(id, fresh);
+  if (cache) store.putDefaultBranchHead(id, fresh);
   return fresh;
 }
 

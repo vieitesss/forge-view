@@ -66,7 +66,19 @@ const drawnHelp = async (): Promise<{ screens: Record<ScreenKind, Screen>; boxes
     watchLocalBranch: () => () => {},
     subscribeLocalChanges: (): (() => void) => () => {},
   };
-  const deps = { store, poller, clock, open: () => {}, redraw: () => {} };
+  const deps = {
+    store,
+    poller,
+    clock,
+    open: () => {},
+    redraw: () => {},
+    githubTransport: async (request: { path: string }) => ({
+      status: request.path === "graphql" ? 200 : 404,
+      body: request.path === "graphql" ? JSON.stringify({ data: { repository: { defaultBranchRef: null } } }) : "",
+      stderr: "",
+      headers: {},
+    }),
+  };
   const under: Screen = {
     breadcrumb: () => [],
     draw: () => null,

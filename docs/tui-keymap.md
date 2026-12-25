@@ -28,7 +28,7 @@ Everywhere outside a text field. The overlay keeps the keys that reach past the 
 | `y` | copy a link to the thing under the cursor |
 | `p` | pin or unpin the focused issue (Home unpins a Pinned Issue; Repository view, Search results, and Item page pin or unpin) |
 | `/` | open Search |
-| `R` | reload what is on screen now (Item page and Diff reload that Item forced plus its repository listing; Repository view reloads that repository; Home reloads every repository Home shows; Local branch page reloads its branch's clone; Search does nothing) |
+| `R` | reload what is on screen now (Item page and Diff reload that Item forced plus its repository listing; Repository view reloads the default branch and that repository; Home reloads every repository Home shows; Local branch page reloads its branch's clone; Search does nothing) |
 | `?` | open the help overlay with every key for the current screen (`?` or `esc` closes it) |
 | `q` | quit on Home; go back everywhere else |
 | `ctrl-c` | quit (in Search, close Search) |
@@ -105,9 +105,10 @@ Repository is watched — and the footer says the same.
 ## Repository view
 
 The view opens on Code, the README of the default branch, drawn as Markdown in one pane under the
-tabs from what the cache holds. The top-right corner names the commit on screen before the data age
-(`main @ abc1234 · fetched 4s ago`). A commit with no README, a repository with no commits, an
-untracked repository and a README too large to inline each say so in the pane.
+tabs. It draws the cached README at once and reads the head and then its README from GitHub in the
+background; the old README stays until the new one lands. The top-right corner names the commit on
+screen before the data age (`main @ abc1234 · fetched 4s ago`). A commit with no README, a repository
+with no commits, an untracked repository and a README too large to inline each say so in the pane.
 
 | Key | Action |
 |---|---|

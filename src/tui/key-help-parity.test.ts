@@ -15,7 +15,7 @@ import { expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
-import type { ChangedFile, Commit, FullItem, ItemDetail, ListedPR, RepoItems } from "../github/index.ts";
+import type { ChangedFile, Commit, FullItem, GhTransport, ItemDetail, ListedPR, RepoItems } from "../github/index.ts";
 import type { LocalBranch } from "../local/index.ts";
 import { openStore } from "../store/index.ts";
 import { screenStack } from "./app.ts";
@@ -184,10 +184,20 @@ const build = async (columns: number): Promise<Tui> => {
     },
     subscribeLocalChanges: (): (() => void) => () => {},
   };
+  const transport: GhTransport = async (request) =>
+    request.path === "graphql"
+      ? {
+          status: 200,
+          body: JSON.stringify({ data: { repository: { defaultBranchRef: { name: "main", target: { oid: HEAD.oid } } } } }),
+          stderr: "",
+          headers: {},
+        }
+      : { status: 404, body: "", stderr: "", headers: {} };
   const common = {
     store: watched,
     poller,
     clock,
+    githubTransport: transport,
     open: (url: string): void => {
       opens.push(url);
     },

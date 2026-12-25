@@ -5,6 +5,7 @@
 import type { Frame, Key, Rect } from "tui";
 
 import type { Clock } from "../clock.ts";
+import type { GhTransport } from "../github/index.ts";
 import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import type { Notice } from "./chrome.ts";
@@ -104,6 +105,8 @@ export interface ScreenDeps {
   open: (url: string) => void;
   /** Asks for another frame once work a key started has landed. */
   redraw: () => void;
+  /** The transport a screen's GitHub reads run through; the process's own by default. */
+  githubTransport?: GhTransport;
   /** Hands a timed notice to the app: its popup says it until its time is up or the next key. Held
    * notices stay the screen's footer, and a screen built without the app drops the notice. */
   emitNotice?: (notice: Notice) => void;

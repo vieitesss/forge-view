@@ -1,10 +1,13 @@
-// The Repository view's Code tab: the README of the default branch, drawn as Markdown in one pane
-// from what the cache holds. The scrolling body is the Item page's Overview's, shared in
-// scroll-body.ts.
+// The Repository view's Code tab: the README of the default branch, drawn as Markdown in one pane.
+// What the cache holds is drawn at once; the head and then its README are read from GitHub in the
+// background, off the first frame's turn, and once per entry. A new head's README replaces the old
+// only when it lands. The scrolling body is the Item page's Overview's, shared in scroll-body.ts.
 
 import { text, wrap, type Frame, type Key, type Rect } from "tui";
 
-import type { DefaultBranchHead, Readme } from "../github/index.ts";
+import type { Clock } from "../clock.ts";
+import { defaultBranchHead, readme as readReadme } from "../default-branch.ts";
+import type { DefaultBranchHead, GhTransport, Readme } from "../github/index.ts";
 import type { Store } from "../store/index.ts";
 import { drawPane, drawPaneMarks } from "./chrome.ts";
 import { gChord } from "./chord.ts";
@@ -14,16 +17,22 @@ import { drawMarkdownBody, keyOverview, type OverviewScroll } from "./scroll-bod
 import type { Intent } from "./screen.ts";
 import { keepWrap, wrapOf } from "./wrap.ts";
 
-/** What the Code tab reads and writes: the store it caches in, and how it opens a link. */
+/** What the Code tab reads and writes: the store it caches in, how it opens a link, and the
+ * transport and clock every GitHub read runs through. */
 export interface CodeDeps {
   store: Store;
   repo: string;
   open: (url: string) => void;
+  redraw: () => void;
+  clock: Clock;
+  githubTransport?: GhTransport;
 }
 
 export interface CodeTab {
   draw(frame: Frame, box: Rect, log: PaneSink): void;
   key(input: Key, frame: Frame, showTab: (tab: "prs" | "issues") => boolean): boolean | Intent;
+  /** Reads the default branch head and then its README, unless already reading. */
+  refresh(): Promise<void>;
   /** The commit whose README is on screen, or null while none is. */
   shownHead(): DefaultBranchHead | null;
 }
@@ -52,6 +61,8 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   const chord = gChord();
   let view: CodeView = { kind: "loading" };
   let cacheRead = false;
+  let requested = false;
+  let reading = false;
 
   const isTracked = (): boolean => deps.store.trackedRepositories().includes(deps.repo);
   const rememberWrap = (wrap: boolean): void => keepWrap(deps.store, wrap);
@@ -119,6 +130,12 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     // An untracked repository is drawn as untracked at once, even if it left the Allowlist after
     // this view opened.
     if (!isTracked()) view = { kind: "untracked" };
+    if (!requested) {
+      requested = true;
+      // Entering the view draws the cached content first; the read starts after this frame's turn,
+      // as the poller's own missing-repository fetch does.
+      if (isTracked()) setImmediate(() => void refresh());
+    }
     syncWrap();
     const title = titleOf();
     log.open("code", box, { bd: "s", t: title });
@@ -169,9 +186,46 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     return false;
   }
 
+  async function refresh(): Promise<void> {
+    if (reading) return;
+    if (!isTracked()) {
+      view = { kind: "untracked" };
+      deps.redraw();
+      return;
+    }
+    reading = true;
+    try {
+      const head = await defaultBranchHead(deps.store, deps.repo, deps.githubTransport, deps.clock, false);
+      if (!isTracked()) {
+        view = { kind: "untracked" };
+        return;
+      }
+      if (head === null) {
+        deps.store.putDefaultBranchHead(deps.repo, null);
+        view = { kind: "no-commits" };
+        return;
+      }
+      const next = await readReadme(deps.store, deps.repo, head.sha, deps.githubTransport, deps.clock);
+      if (!isTracked()) {
+        view = { kind: "untracked" };
+        return;
+      }
+      // The head row follows its README: a failed or interrupted README read leaves the last
+      // README's commit cached, so the next entry can draw that README at once.
+      deps.store.putDefaultBranchHead(deps.repo, head);
+      view = next === null ? { kind: "no-readme", head } : { kind: "readme", head, readme: next };
+    } catch {
+      // A failed read keeps what is drawn.
+    } finally {
+      reading = false;
+      deps.redraw();
+    }
+  }
+
   return {
     draw,
     key,
+    refresh,
     shownHead: () => (view.kind === "readme" || view.kind === "no-readme" ? view.head : null),
   };
 }

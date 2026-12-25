@@ -70,6 +70,12 @@ const build = (): Tui => {
       subscribeLocalChanges: () => () => {},
     },
     clock,
+    githubTransport: async (request) => ({
+      status: request.path === "graphql" ? 200 : 404,
+      body: request.path === "graphql" ? JSON.stringify({ data: { repository: { defaultBranchRef: null } } }) : "",
+      stderr: "",
+      headers: {},
+    }),
     open: () => {},
     setTimer: () => () => {},
   });
