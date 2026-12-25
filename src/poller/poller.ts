@@ -8,8 +8,10 @@ import {
   RateLimited,
   fetchItem as githubItem,
   fetchRepo as githubRepo,
+  probeDefaultBranchHead,
   probeRepo as githubProbe,
   viewer as githubViewer,
+  type DefaultBranchProbe,
   type Item,
   type ItemDetail,
   type ItemKind,
@@ -96,6 +98,19 @@ interface WatchedLocalBranch extends OpenLocalBranch {
   contents: string | null;
 }
 
+/** What a scheduled check of an open default branch head learned. */
+export type DefaultBranchCheck =
+  | { status: "head"; sha: string }
+  | { status: "empty" }
+  | { status: "unchanged" }
+  | { status: "failed"; error: string };
+
+/** A Repository view watching its repository's default branch head. */
+interface WatchedDefaultBranch {
+  repo: string;
+  listener: (check: DefaultBranchCheck) => void;
+}
+
 /** One Tracked Clone's read inside a repository snapshot: its snapshot, or the error that failed it. */
 export type LocalCloneRead =
   | { path: string; error: null; snapshot: LocalCloneSnapshot }
@@ -117,6 +132,8 @@ export interface PollerDeps {
   /** Reads one repository's Local branches; injected in tests. */
   localSnapshot?: (store: Store, repo: string) => Promise<LocalRepoSnapshot>;
   fetchProbe?: (repo: string, etag: string | null) => Promise<RepoProbe>;
+  /** Checks one repository's default branch head with its last ETag; injected in tests. */
+  fetchDefaultBranchProbe?: (repo: string, etag: string | null) => Promise<DefaultBranchProbe>;
   fetchItem?: (repo: string, kind: ItemKind, number: number) => Promise<ItemDetail>;
   /** The owner's login, asked for once. */
   viewer?: () => Promise<string>;
@@ -159,6 +176,12 @@ export interface Poller {
    * the one opened before it.
    */
   watchLocalBranch(branch: OpenLocalBranch): () => void;
+  /**
+   * Checks this repository's default branch head every PROBE_EVERY_MS until the returned release is
+   * called. Two views of one repository share one check; a check is skipped while backed off or
+   * untracked.
+   */
+  watchDefaultBranch(repo: string, listener: (check: DefaultBranchCheck) => void): () => void;
   /** The in-memory Local branches and clone errors, in Allowlist order. Never in SQLite. */
   localStatus(): LocalRepoStatus[];
   /** Polls every Tracked Clone's Local branches now, outside the schedule. Never rejects. */
@@ -225,6 +248,7 @@ export function createPoller(deps: PollerDeps): Poller {
     localSnapshot = localRepoSnapshot,
     fetchItem = (repo, kind, number) => githubItem(repo, kind, number, undefined, clock),
     fetchProbe = (repo, etag) => githubProbe(repo, etag, undefined, clock),
+    fetchDefaultBranchProbe = (repo, etag) => probeDefaultBranchHead(repo, etag, undefined, clock),
     viewer = () => githubViewer(undefined, clock),
     clock = systemClock,
     setTimer = defaultTimer,
@@ -236,6 +260,10 @@ export function createPoller(deps: PollerDeps): Poller {
   const etags = new Map<string, string>();
   /** Each repository's Local branches, change fingerprint and clone error, memory only: never SQLite. */
   const localStates = new Map<string, LocalRepoSnapshot>();
+  /** Each repository's last default branch check: its ETag and head sha, in memory only. */
+  const branchProbes = new Map<string, { etag: string | null; sha: string | null }>();
+  /** The Repository views watching a default branch head, one entry per view. */
+  const branchWatches: WatchedDefaultBranch[] = [];
   const localListeners = new Set<(repo: string) => void>();
   /** The fetch already running for each key, so a second caller shares it. */
   const repoFetches = new Map<string, Promise<void>>();
@@ -282,6 +310,7 @@ export function createPoller(deps: PollerDeps): Poller {
     for (const repo of [...lastSuccess.keys()]) if (!ids.has(repo)) lastSuccess.delete(repo);
     for (const repo of [...lastError.keys()]) if (!ids.has(repo)) lastError.delete(repo);
     for (const repo of [...etags.keys()]) if (!ids.has(repo)) etags.delete(repo);
+    for (const repo of [...branchProbes.keys()]) if (!ids.has(repo)) branchProbes.delete(repo);
     for (const repo of [...localStates.keys()]) if (!ids.has(repo)) localStates.delete(repo);
     return repos;
   };
@@ -540,6 +569,72 @@ export function createPoller(deps: PollerDeps): Poller {
     };
   };
 
+  const watchDefaultBranch = (repo: string, listener: (check: DefaultBranchCheck) => void): (() => void) => {
+    const watch: WatchedDefaultBranch = { repo, listener };
+    branchWatches.push(watch);
+    return () => {
+      const at = branchWatches.indexOf(watch);
+      if (at !== -1) branchWatches.splice(at, 1);
+    };
+  };
+
+  const reportBranch = (watch: WatchedDefaultBranch, check: DefaultBranchCheck): void => {
+    if (branchWatches.includes(watch)) watch.listener(check);
+  };
+
+  const checkOneDefaultBranch = async (repo: string, watches: readonly WatchedDefaultBranch[]): Promise<void> => {
+    const previous = branchProbes.get(repo);
+    try {
+      const probe = await fetchDefaultBranchProbe(repo, previous?.etag ?? null);
+      // Untracked while out: its answer belongs to no repository.
+      if (!isTracked(repo)) return;
+      let check: DefaultBranchCheck;
+      if (probe.status === "unchanged") {
+        if (previous === undefined) check = { status: "unchanged" };
+        else if (previous.sha === null) check = { status: "empty" };
+        else check = { status: "head", sha: previous.sha };
+        if (previous !== undefined && probe.etag !== previous.etag) {
+          branchProbes.set(repo, { etag: probe.etag, sha: previous.sha });
+        }
+      } else if (probe.status === "head") {
+        check = { status: "head", sha: probe.sha };
+        branchProbes.set(repo, { etag: probe.etag, sha: probe.sha });
+      } else {
+        check = { status: "empty" };
+        branchProbes.set(repo, { etag: probe.etag, sha: null });
+      }
+      for (const watch of watches) reportBranch(watch, check);
+    } catch (error) {
+      if (error instanceof RateLimited) backOff(error);
+      if (!isTracked(repo)) return;
+      const check: DefaultBranchCheck = {
+        status: "failed",
+        error: error instanceof Error ? error.message : String(error),
+      };
+      for (const watch of watches) reportBranch(watch, check);
+    }
+  };
+
+  let checkingBranches = false;
+  const checkDefaultBranches = async (): Promise<void> => {
+    if (checkingBranches || backedOff()) return;
+    const byRepo = new Map<string, WatchedDefaultBranch[]>();
+    const trackedRepos = new Set(tracked());
+    for (const watch of branchWatches) {
+      if (!trackedRepos.has(watch.repo)) continue;
+      const watches = byRepo.get(watch.repo) ?? [];
+      watches.push(watch);
+      byRepo.set(watch.repo, watches);
+    }
+    if (byRepo.size === 0) return;
+    checkingBranches = true;
+    try {
+      await mapPool([...byRepo], ([repo, watches]) => checkOneDefaultBranch(repo, watches), POLL_CONCURRENCY);
+    } finally {
+      checkingBranches = false;
+    }
+  };
+
   /**
    * Refreshes the open branch from its own worktree alone, merging that read back into the cached
    * repository snapshot. Answers null when the cached snapshot cannot be scoped to that worktree, so
@@ -647,6 +742,7 @@ export function createPoller(deps: PollerDeps): Poller {
     if (cancels.length > 0) return;
     cancels = [
       setTimer(() => void cycle(), PROBE_EVERY_MS),
+      setTimer(() => void checkDefaultBranches(), PROBE_EVERY_MS),
       setTimer(() => {
         if (localRun === null) void runLocal(pollLocalAll);
       }, LOCAL_POLL_EVERY_MS),
@@ -691,6 +787,7 @@ export function createPoller(deps: PollerDeps): Poller {
     backOff,
     status,
     watchLocalBranch,
+    watchDefaultBranch,
     localStatus,
     refreshLocal,
     subscribeLocalChanges,

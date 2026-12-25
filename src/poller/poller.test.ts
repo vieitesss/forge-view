@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 
 import { fakeClock, type FakeClock } from "../fake-clock.ts";
-import { RateLimited, type Item, type ItemDetail, type ItemKind, type ItemState, type ListedPR, type PullRequest, type RepoItems, type RepoProbe } from "../github/index.ts";
+import { RateLimited, type DefaultBranchProbe, type Item, type ItemDetail, type ItemKind, type ItemState, type ListedPR, type PullRequest, type RepoItems, type RepoProbe } from "../github/index.ts";
 import { openStore, type Compress, type Store } from "../store/index.ts";
 import {
   BACKOFF_WITHOUT_RESET_MS,
@@ -10,6 +10,7 @@ import {
   POLL_EVERY_MS,
   PROBE_EVERY_MS,
   createPoller,
+  type DefaultBranchCheck,
   type Poller,
 } from "./poller.ts";
 
@@ -112,11 +113,16 @@ interface Github {
   probe: { changed: boolean; etag: string | null; failures: Record<string, Error> };
   /** The state a fetched Item comes back with, by `repo#number`. Defaults to OPEN. */
   states: Map<string, ItemState>;
+  /** Every default branch head check, with the ETag it carried. */
+  headProbes: Array<{ repo: string; etag: string | null }>;
+  /** What the fake default branch probe answers. Mutated by a test. */
+  headProbe: (repo: string, etag: string | null) => Promise<DefaultBranchProbe>;
   /** The most `fetchRepo` calls that were ever in flight at once. */
   peak: () => number;
   fetchRepo: (repo: string, owner: string | Promise<string>) => Promise<RepoItems>;
   fetchItem: (repo: string, kind: ItemKind, number: number) => Promise<ItemDetail>;
   fetchProbe: (repo: string, etag: string | null) => Promise<RepoProbe>;
+  fetchDefaultBranchProbe: (repo: string, etag: string | null) => Promise<DefaultBranchProbe>;
   viewer: () => Promise<string>;
 }
 
@@ -125,14 +131,17 @@ const fakeGithub = (failures: Record<string, Error> = {}): Github => {
   const repoCalls: string[] = [];
   const itemCalls: string[] = [];
   const probes: Array<{ repo: string; etag: string | null }> = [];
+  const headProbes: Array<{ repo: string; etag: string | null }> = [];
   const probe = { changed: false, etag: 'W/"v1"' as string | null, failures: {} as Record<string, Error> };
   const states = new Map<string, ItemState>();
   let active = 0;
   let peak = 0;
-  return {
+  const github: Github = {
     repoCalls,
     itemCalls,
     probes,
+    headProbes,
+    headProbe: async (_repo, etag) => ({ status: "unchanged", etag }),
     probe,
     states,
     peak: () => peak,
@@ -160,8 +169,13 @@ const fakeGithub = (failures: Record<string, Error> = {}): Github => {
       if (failure !== undefined) throw failure;
       return { changed: probe.changed, etag: probe.etag };
     },
+    fetchDefaultBranchProbe: async (repo, etag) => {
+      headProbes.push({ repo, etag });
+      return github.headProbe(repo, etag);
+    },
     viewer: async () => OWNER,
   };
+  return github;
 };
 
 /** A probe that finds nothing new: enough for a test that is not about probing. */
@@ -201,6 +215,7 @@ const harness = (repos: string[], failures: Record<string, Error> = {}, compress
     fetchRepo: github.fetchRepo,
     fetchItem: github.fetchItem,
     fetchProbe: github.fetchProbe,
+    fetchDefaultBranchProbe: github.fetchDefaultBranchProbe,
     viewer: github.viewer,
     clock,
     setTimer: timer.setTimer,
@@ -1051,3 +1066,66 @@ test("status lists the Allowlist in order, with nothing known before the first p
     backedOffUntil: null,
   });
 });
+
+test("two views of one repository share one default branch check, and a 304 restates the last head", async () => {
+  const { poller, github, timer } = harness(["acme/busy"]);
+  poller.start();
+  let answers = 0;
+  github.headProbe = async (_repo, etag) => {
+    answers += 1;
+    return answers === 1 ? { status: "head", sha: "a1", etag: 'W/"1"' } : { status: "unchanged", etag };
+  };
+  const first: DefaultBranchCheck[] = [];
+  const second: DefaultBranchCheck[] = [];
+  const releaseFirst = poller.watchDefaultBranch("acme/busy", (check) => first.push(check));
+  const releaseSecond = poller.watchDefaultBranch("acme/busy", (check) => second.push(check));
+
+  timer.tick(PROBE_EVERY_MS);
+  await drain();
+  expect(github.headProbes).toEqual([{ repo: "acme/busy", etag: null }]);
+  expect(first).toEqual([{ status: "head", sha: "a1" }]);
+  expect(second).toEqual([{ status: "head", sha: "a1" }]);
+
+  releaseFirst();
+  timer.tick(PROBE_EVERY_MS);
+  await drain();
+  expect(github.headProbes).toEqual([
+    { repo: "acme/busy", etag: null },
+    { repo: "acme/busy", etag: 'W/"1"' },
+  ]);
+  expect(first).toHaveLength(1);
+  expect(second.at(-1)).toEqual({ status: "head", sha: "a1" });
+
+  releaseSecond();
+  timer.tick(PROBE_EVERY_MS);
+  await drain();
+  expect(github.headProbes).toHaveLength(2);
+});
+
+test("a default branch check that meets a rate limit starts the back-off and runs again once it clears", async () => {
+  const { poller, github, timer, clock } = harness(["acme/busy"]);
+  poller.start();
+  let attempts = 0;
+  github.headProbe = async () => {
+    attempts += 1;
+    if (attempts === 1) throw new RateLimited(new Date(clock() + 30_000), "GitHub rate limit: slow down");
+    return { status: "head", sha: "a1", etag: 'W/"1"' };
+  };
+  const seen: DefaultBranchCheck[] = [];
+  poller.watchDefaultBranch("acme/busy", (check) => seen.push(check));
+
+  timer.tick(PROBE_EVERY_MS);
+  await drain();
+  expect(seen).toEqual([{ status: "failed", error: "GitHub rate limit: slow down" }]);
+  expect(poller.status().backedOffUntil).toEqual(new Date(clock() + 30_000));
+
+  timer.tick(PROBE_EVERY_MS);
+  await drain();
+  expect(attempts).toBe(1);
+  clock.advance(30_000);
+  timer.tick(PROBE_EVERY_MS);
+  await drain();
+  expect(attempts).toBe(2);
+  expect(seen.at(-1)).toEqual({ status: "head", sha: "a1" });
+});
+
