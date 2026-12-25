@@ -488,6 +488,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     // While `x` waits for its answer the footer is the question and nothing else: this screen says
     // the whole footer, so the app appends none of its keys to it.
     hints: () => (state.tab === "code" ? code.hints() : keysLine(pane.previewDrawn(), pane.focus())),
+    pinnedHints: () => (state.tab === "code" ? code.pinnedHints() : []),
     footer: () => state.confirm ?? labels.footer() ?? links.footer(),
     // What a Debug comment writes of this screen: the repository it is and the fields that differ
     // from the defaults it opens on, then the panes the last draw put on screen — the list and the
@@ -495,6 +496,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     encode: () => {
       const tab = state.tab;
       const list = tab === "code" ? "open" : state.list[tab];
+      const openFile = tab === "code" ? code.shownFile() : null;
       return {
         stack: {
           s: "repo",
@@ -502,6 +504,7 @@ export function repoScreen(deps: RepoDeps): Screen {
           ...(tab === "code" ? {} : { tab }),
           ...(list === "open" ? {} : { list }),
           ...(tab === "code" || pane.focus() === "list" ? {} : { f: pane.focus() }),
+          ...(openFile === null ? {} : { path: openFile.path, commit: openFile.commit }),
         },
         panes: log.panes(),
       };

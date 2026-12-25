@@ -1,7 +1,27 @@
 import { describe, expect, test } from "bun:test";
 import type { Line } from "tui";
 
-import { cellsWidth, cutCells, cutLeft, cutText, tailOf, wrapCells } from "./cells.ts";
+import { cellsWidth, cutCells, cutLeft, cutText, nextWrapRow, tailOf, unitAt, wrapCells } from "./cells.ts";
+
+describe("unitAt", () => {
+  test("keeps a joining mark or keycap with the ASCII character before it", () => {
+    expect(unitAt("e\u0301x", 0)).toEqual({ at: 0, end: 2, width: 1, space: false, tab: false });
+    expect(unitAt("1\uFE0F\u20E3x", 0)).toEqual({ at: 0, end: 3, width: 2, space: false, tab: false });
+    // A lone ASCII character still takes its short cut, and so does one before another ASCII char.
+    expect(unitAt("e", 0)).toEqual({ at: 0, end: 1, width: 1, space: false, tab: false });
+    expect(unitAt("ex", 0)).toEqual({ at: 0, end: 1, width: 1, space: false, tab: false });
+  });
+
+  test("keeps a joining mark in its cut and its wrapped row", () => {
+    expect(cutCells("abcde\u0301f", 0, 5)).toEqual({ text: "abcde\u0301", at: 0, skip: 0, width: 5, more: true });
+    expect(cellsWidth("1\uFE0F\u20E3")).toBe(2);
+    expect(nextWrapRow("e\u0301x", 0, 1)).toEqual({ text: "e\u0301", at: 0, next: 2, done: false });
+    expect(wrapCells("e\u0301x", 1)).toEqual([
+      { text: "e\u0301", at: 0 },
+      { text: "x", at: 2 },
+    ]);
+  });
+});
 
 describe("cutCells", () => {
   test("takes the cells it is asked for from where it is told, one cell a character", () => {
@@ -112,6 +132,26 @@ describe("wrapCells", () => {
       { text: "\t", at: 1 },
       { text: "b", at: 2 },
     ]);
+  });
+
+  test("gives the same rows one at a time as laying out the whole line", () => {
+    const lines = ["", "one two", "ab  cd", "abcdef", "a  b", "\tab", "a\tb", "a\t日b", "日本語 test"];
+    for (const line of lines) {
+      for (let columns = 1; columns <= 8; columns++) {
+        const whole = wrapCells(line, columns);
+        const steps = [];
+        let from = 0;
+        for (;;) {
+          const step = nextWrapRow(line, from, columns);
+          steps.push({ text: step.text, at: step.at });
+          if (step.done) break;
+          from = step.next;
+        }
+        expect(steps, `${JSON.stringify(line)} at ${columns}`).toEqual(
+          line === "" ? [{ text: "", at: 0 }] : whole,
+        );
+      }
+    }
   });
 
   test("wraps and cuts a tab beside a wide character at every width from 1 to 8", () => {

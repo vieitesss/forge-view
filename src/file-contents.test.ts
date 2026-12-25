@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fileContents } from "./file-contents.ts";
+import { fileContents, fileContentsNow } from "./file-contents.ts";
 import { type GhResponse, type GhTransport, RateLimited, type TreeEntry } from "./github/index.ts";
 import { openStore } from "./store/index.ts";
 
@@ -17,6 +17,25 @@ const FILE: TreeEntry = { path: "src/a.ts", kind: "file", sha: BLOB, size: Buffe
 
 const textResponse = (text: string): GhResponse =>
   answer({ size: Buffer.byteLength(text), content: Buffer.from(text).toString("base64"), encoding: "base64" });
+
+test("fileContentsNow answers the cache, the size limit and an untracked repo, and names a read's sha", () => {
+  const store = openStore(":memory:");
+  store.track("acme/widgets");
+  expect(fileContentsNow(store, "acme/widgets", FILE)).toEqual({ kind: "read", sha: BLOB });
+  store.putBlobContents("acme/widgets", BLOB, { kind: "text", text: TEXT });
+  expect(fileContentsNow(store, "acme/widgets", FILE)).toEqual({
+    kind: "done",
+    value: { kind: "text", text: TEXT },
+  });
+  expect(fileContentsNow(store, "acme/widgets", { ...FILE, size: 1_000_001 })).toEqual({
+    kind: "done",
+    value: { kind: "too-large", size: 1_000_001 },
+  });
+  expect(() => fileContentsNow(store, "acme/widgets", { ...FILE, kind: "submodule", sha: null })).toThrow(
+    "submodule",
+  );
+  expect(fileContentsNow(store, "other/repo", FILE)).toEqual({ kind: "done", value: null });
+});
 
 test("a file's contents are fetched once per blob sha, then served from the cache with no request", async () => {
   const store = openStore(":memory:");

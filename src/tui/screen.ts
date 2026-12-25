@@ -147,6 +147,8 @@ export interface Screen {
   endDrag?(): void;
   /** What the footer says this screen's own keys do. The app adds the keys every screen answers. */
   hints(): string;
+  /** Entries of `hints()` that must survive narrow widths whole, before the common tail gives way. */
+  pinnedHints?(): readonly string[];
   /**
    * What this screen puts in a Debug comment: its own entry in the `stack` — the kind it is and the
    * fields that differ from their defaults — and the panes the last draw put on screen, as the data

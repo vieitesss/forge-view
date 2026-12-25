@@ -1954,7 +1954,7 @@ function seek(lines: Line[], at: number, step: 1 | -1, end: number, found: (line
  * A path or a ref as a URL takes it: every `/`-separated segment encoded, so a `#`, a `?` or a space
  * in it cannot end the URL where it sits, and the separators left as they are.
  */
-const encodeSegments = (path: string): string => path.split("/").map((segment) => encodeURIComponent(segment)).join("/");
+export const encodeSegments = (path: string): string => path.split("/").map((segment) => encodeURIComponent(segment)).join("/");
 
 /**
  * The cursor's line on GitHub: the file at the PR's head commit, on the number of the side the cursor

@@ -57,6 +57,7 @@ function keptCursor(rows: readonly TreeRow<TreeEntry>[], oldPath: string | null,
 interface LoadedTree {
   sha: string;
   tree: TreeNode<TreeEntry>[];
+  entries: Map<string, TreeEntry>;
   rows: TreeRow<TreeEntry>[];
   closed: Set<string>;
   scroll: TreeScroll;
@@ -65,6 +66,12 @@ interface LoadedTree {
 
 /** The Files pane's read state: the tree on screen, the read on its way, and the failure to retry. */
 export interface CodeFiles {
+  /** The commit whose tree is loaded, or null while none is. */
+  loadedSha(): string | null;
+  /** The entry at `path` in the loaded tree, or null when the tree lacks it or is not loaded. */
+  entry(path: string): TreeEntry | null;
+  /** Whether GitHub truncated the loaded tree, so a path it lacks may still exist. */
+  loadedTruncated(): boolean;
   /** Reads the cache for the commit on screen and starts a miss's read when `ready` (the README has
    * settled and no head read is in flight); called on every draw so a cached tree is picked up at
    * once. */
@@ -78,8 +85,8 @@ export interface CodeFiles {
   /** Draws the pane: the tree, or the word that stands in its place; `baseWord` overrides the tree
    * when the page has no commit to show, and `focused` draws its heavy border and cursor band. */
   draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null, focused?: boolean): void;
-  /** Applies the tree's keys; false when the key is not one of them. */
-  key(input: Key): boolean;
+  /** Applies the tree's keys; `open` hears a file's `enter` or `l`. False when it is not one of them. */
+  key(input: Key, open?: (entry: TreeEntry, path: string) => void): boolean;
   /** `gg`: the cursor to the first row. */
   top(): true;
 }
@@ -129,7 +136,15 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
     const rows = treeRows(nodes, closed);
     const cursor = keptCursor(rows, oldPath, before?.scroll.cursor ?? 0);
     const top = before === null ? 0 : Math.max(0, before.scroll.top + cursor - before.scroll.cursor);
-    loaded = { sha, tree: nodes, rows, closed, scroll: { cursor, top, page: before?.scroll.page ?? 1 }, truncated: tree.truncated };
+    loaded = {
+      sha,
+      tree: nodes,
+      entries: new Map(leaves.map((leaf) => [leaf.path, leaf.entry])),
+      rows,
+      closed,
+      scroll: { cursor, top, page: before?.scroll.page ?? 1 },
+      truncated: tree.truncated,
+    };
     failedFor = null;
     failedMessage = null;
   }
@@ -218,10 +233,12 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
     wanted = null;
   }
 
-  function key(input: Key): boolean {
+  function key(input: Key, open?: (entry: TreeEntry, path: string) => void): boolean {
     if (loaded === null) return false;
     const folded = loaded.closed.size;
-    const handled = treeKey(loaded.rows, loaded.scroll, loaded.closed, input);
+    const handled = treeKey(loaded.rows, loaded.scroll, loaded.closed, input, {
+      open: (node) => open?.(node.entry, node.path),
+    });
     if (handled && loaded.closed.size !== folded) loaded.rows = treeRows(loaded.tree, loaded.closed);
     return handled;
   }
@@ -292,5 +309,16 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
     });
   }
 
-  return { sync, readAfterReadme, retry, clear, draw, key, top };
+  return {
+    loadedSha: () => loaded?.sha ?? null,
+    entry: (path) => loaded?.entries.get(path) ?? null,
+    loadedTruncated: () => loaded?.truncated ?? false,
+    sync,
+    readAfterReadme,
+    retry,
+    clear,
+    draw,
+    key,
+    top,
+  };
 }
