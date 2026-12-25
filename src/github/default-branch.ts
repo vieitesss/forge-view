@@ -4,7 +4,7 @@
 
 import { systemClock, type Clock } from "../clock.ts";
 import { requireRepo } from "../repo-id.ts";
-import { defaultTransport, graphql, restOrNull, type GhTransport } from "./gh.ts";
+import { defaultTransport, graphql, rest, restOrNull, type GhTransport } from "./gh.ts";
 import { DEFAULT_BRANCH_QUERY } from "./queries.ts";
 import type { DefaultBranchHead, Readme } from "./types.ts";
 
@@ -34,7 +34,10 @@ export async function fetchDefaultBranchHead(
   return { name: ref.name, sha: ref.target.oid };
 }
 
-/** The README GitHub picks for a commit, or null when the commit has none. Its `text` is null when GitHub does not inline it. */
+/**
+ * The README GitHub picks for a commit, or null when the commit has none. Its `text` is null when
+ * GitHub does not inline it. A 404 is only "no README" once the commit itself still reads.
+ */
 export async function fetchReadme(
   repo: string,
   sha: string,
@@ -47,7 +50,12 @@ export async function fetchReadme(
     `repos/${owner}/${name}/readme?ref=${encodeURIComponent(sha)}`,
     clock,
   );
-  if (raw === null) return null;
+  if (raw === null) {
+    // A 404 also answers for a commit the login cannot read, or one that does not exist, so
+    // confirm the commit reads before taking the 404 as "this commit has no README".
+    await rest<unknown>(transport, `repos/${owner}/${name}/commits/${encodeURIComponent(sha)}`, clock);
+    return null;
+  }
   return {
     path: raw.path,
     // GitHub answers `encoding: "none"` with no content for a file over 1 MB; it is still a README.

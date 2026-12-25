@@ -53,15 +53,26 @@ test("a cached no-README answer is served with no request", async () => {
   const store = openStore(":memory:");
   store.track("acme/widgets");
   let count = 0;
-  const transport: GhTransport = async () => {
+  const transport: GhTransport = async (request) => {
     count += 1;
-    return answer({ message: "Not Found" }, 404);
+    return request.path.includes("/readme")
+      ? answer({ message: "Not Found" }, 404)
+      : answer({ sha: SHA });
   };
 
   expect(await readme(store, "acme/widgets", SHA, transport)).toBeNull();
   expect(await readme(store, "acme/widgets", SHA, transport)).toBeNull();
   expect(store.getReadme("acme/widgets", SHA)?.value).toBeNull();
-  expect(count).toBe(1);
+  expect(count).toBe(2);
+});
+
+test("a 404 for a commit the login cannot read throws and caches nothing", async () => {
+  const store = openStore(":memory:");
+  store.track("acme/widgets");
+  const transport: GhTransport = async () => answer({ message: "Not Found" }, 404);
+
+  await expect(readme(store, "acme/widgets", SHA, transport)).rejects.toThrow("commits");
+  expect(store.getReadme("acme/widgets", SHA)).toBeNull();
 });
 
 test("a README failure caches nothing, and a rate limit reaches the caller unchanged", async () => {

@@ -60,10 +60,35 @@ test("the README GitHub picks for a commit is read at its sha and decoded as UTF
   ]);
 });
 
-test("a commit with no README answers null for its 404", async () => {
-  const transport: GhTransport = async () => answer({ message: "Not Found" }, 404);
+test("a commit with no README answers null once the commit itself still reads", async () => {
+  const requests: GhRequest[] = [];
+  const transport: GhTransport = async (request) => {
+    requests.push(request);
+    return request.path.includes("/readme")
+      ? answer({ message: "Not Found" }, 404)
+      : answer({ sha: SHA });
+  };
 
   expect(await fetchReadme("acme/widgets", SHA, transport)).toBeNull();
+  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+    `GET repos/acme/widgets/readme?ref=${SHA}`,
+    `GET repos/acme/widgets/commits/${SHA}`,
+  ]);
+});
+
+test("a 404 for a commit the login cannot read throws instead of meaning no README", async () => {
+  const transport: GhTransport = async () => answer({ message: "Not Found" }, 404);
+
+  await expect(fetchReadme("acme/widgets", SHA, transport)).rejects.toThrow("commits");
+});
+
+test("a rate limit confirming a README 404 throws RateLimited", async () => {
+  const transport: GhTransport = async (request) =>
+    request.path.includes("/readme")
+      ? answer({ message: "Not Found" }, 404)
+      : answer({ message: "API rate limit exceeded", type: "RATE_LIMITED" }, 403);
+
+  await expect(fetchReadme("acme/widgets", SHA, transport)).rejects.toBeInstanceOf(RateLimited);
 });
 
 test("a README GitHub does not inline is kept with no text, from one request only", async () => {
