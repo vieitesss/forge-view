@@ -42,7 +42,7 @@ export interface CodeTab {
   refresh(): Promise<void>;
   /** Applies the scheduled default branch head check: reads only when the head moved or nothing is shown. */
   checked(check: DefaultBranchCheck): void;
-  /** The commit whose README is on screen, or null while none is. */
+  /** The commit whose drawn README or open file is on screen, or null while none is. */
   shownHead(): DefaultBranchHead | null;
   /** The open file's path and commit, or null while the README is shown. */
   shownFile(): { path: string; commit: string } | null;
@@ -491,11 +491,14 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
    * Repository view's own, as the Code tab takes them. */
   function help(): readonly HelpSection[] {
     const focused = filesFocused();
+    const open = file.isOpen();
+    const pane = open ? "file" : "README";
+    const panePossessive = `${pane}'s`;
     return [
       {
         name: EVERYWHERE,
         entries: [
-          ["j k, ↑ ↓", focused ? "move in the tree" : "scroll the README"],
+          ["j k, ↑ ↓", focused ? "move in the tree" : `scroll the ${pane}`],
           ["d u, ctrl-d ctrl-u", "half a page"],
           ["gg / G", focused ? "first / last row" : "first line / last line"],
           ["/", "open Search"],
@@ -512,28 +515,28 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
           ...(focused
             ? []
             : ([
-                ["w", "wrap the README's code, or cut it"],
-                ["← →", "step the README's code sideways"],
+                ["w", `wrap the ${panePossessive} code, or cut it`],
+                ["← →", `step the ${panePossessive} code sideways`],
               ] as HelpEntry[])),
           ["x", "untrack this repository"],
-          ["o", "open the README on GitHub"],
-          ["y", "copy the README's link"],
+          ["o", `open the ${pane} on GitHub`],
+          ["y", `copy the ${panePossessive} link`],
         ] as HelpEntry[],
       },
       {
         name: "Code",
         entries: [
-          ...(file.isOpen()
+          ...(open
             ? ([
                 ["gr", "close the file and show the README"],
                 ["esc", "close the open file, from either pane"],
-                ["enter l", "in Files, open a file, or focus the open one"],
               ] as HelpEntry[])
             : []),
-          ...(filesShown() ? [["tab / shift+tab", "switch between the Files pane and the README"]] as HelpEntry[] : []),
+          ["enter l", "in Files, open a file, or focus the open one"],
+          ...(filesShown() ? [["tab / shift+tab", `switch between the Files pane and the ${pane}`]] as HelpEntry[] : []),
           ["F", "show or hide the Files pane (remembered)"],
           ["gf", "focus the Files tree, showing it when hidden"],
-          ["go / gd", "focus the README"],
+          ["go / gd", `focus the ${pane}`],
           ...(filesShown() ? [["< > =", "narrow, widen or reset the left column"]] as HelpEntry[] : []),
         ] as HelpEntry[],
       },

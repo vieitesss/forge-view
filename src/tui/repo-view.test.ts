@@ -4474,6 +4474,7 @@ test("Code's footer and help name the Files keys only where they work, at every 
     "focus the README",
     "switch between the Files pane and the README",
     "narrow, widen or reset the left column",
+    "in Files, open a file, or focus the open one",
   ]) {
     expect(readmeHelp).toContain(words);
   }
@@ -4539,6 +4540,8 @@ test("an open file's footer keeps gr readme and ? help whole at every width, and
     }
     if (columns === 150) {
       expect(screen.text()).toContain("app file");
+      screen.app.press("g");
+      screen.app.press("o");
       screen.app.press("?");
       const help = screen.text();
       for (const words of [
@@ -4546,8 +4549,26 @@ test("an open file's footer keeps gr readme and ? help whole at every width, and
         "close the open file, from either pane",
         "in Files, open a file, or focus the open one",
         "reload the branch and repository, retry the file",
+        "scroll the file",
+        "wrap the file's code, or cut it",
+        "step the file's code sideways",
+        "open the file on GitHub",
+        "copy the file's link",
+        "focus the file",
+        "switch between the Files pane and the file",
       ]) {
         expect(help).toContain(words);
+      }
+      for (const words of [
+        "scroll the README",
+        "wrap the README's code",
+        "step the README's code",
+        "open the README on GitHub",
+        "copy the README's link",
+        "focus the README",
+        "switch between the Files pane and the README",
+      ]) {
+        expect(help).not.toContain(words);
       }
       for (const key of ["gr", "esc", "enter l", "R"]) expect(help).toContain(key);
       screen.app.press("escape");
