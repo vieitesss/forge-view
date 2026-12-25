@@ -221,33 +221,33 @@ test("the Local branch page draws the whole screen", async () => {
 
   expect(shown.split("\n").map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home › acme/widgets › feature
-     ─ 2 History · 5 ──────────────────────────────────────────────────────────────────────────────────────────────────────
-     ┏ 4 Files ━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ 3 All changes ─────────────────────────────────────────────────────────────────┐
-     ┃                            +6 −0┃ │▾ README.md                                                                +2 −0│
-     ┃▾ assets/                        ┃ │@@ -1 +1,3 @@                                                                   │
-     ┃    logo.bin                +0 −0┃ │   1    1  hello                                                                │
-     ┃  README.md                 +2 −0┃ │        2 +two                                                                  │
-     ┃  one.txt                   +1 −0┃ │        3 +unstaged                                                             │
-     ┃  staged.txt                +1 −0┃ │▾ assets/logo.bin                                                          +0 −0│
-     ┃  three.txt                 +1 −0┃ │No diff shown                                                                   │
-     ┃  untracked.txt             +1 −0┃ │▾ one.txt                                                                  +1 −0│
-     ┃                                 ┃ │@@ -0,0 +1 @@                                                                   │
-     ┃                                 ┃ │        1 +one                                                                  │
-     ┃                                 ┃ │▾ staged.txt                                                               +1 −0│
-     ┃                                 ┃ │@@ -0,0 +1 @@                                                                   │
-     ┃                                 ┃ │        1 +staged                                                               │
-     ┃                                 ┃ │▾ three.txt                                                                +1 −0│
-     ┃                                 ┃ │@@ -0,0 +1 @@                                                                   │
-     ┃                                 ┃ │        1 +three                                                                │
-     ┃                                 ┃ │▾ untracked.txt                                                            +1 −0│
-     ┃                                 ┃ │@@ -0,0 +1,1 @@                                                                 │
-     ┃                                 ┃ │        1 +untracked                                                            │
-     ┃                                 ┃ │                                                                                │
-     ┃                                 ┃ │                                                                                │
-     ┃                                 ┃ │                                                                                │
-     ┃                                 ┃ │                                                                                │
-     ┃                                 ┃ │                                                                                │
-     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────────────────────────────────┘
+     ┌ 2 History · 5 ──────────────────┐ ┏ 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │   All changes                  │ ┃▾ README.md                                                                +2 −0┃
+     │  │                              │ ┃@@ -1 +1,3 @@                                                                   ┃
+     │   Unpushed · 2 commits + unco… │ ┃   1    1  hello                                                                ┃
+     │  │                              │ ┃        2 +two                                                                  ┃
+     │   Uncommitted                  │ ┃        3 +unstaged                                                             ┃
+     │  │                              │ ┃▾ assets/logo.bin                                                          +0 −0┃
+     │   three                        │ ┃No diff shown                                                                   ┃
+     │  │ f4bdb46  local · Owner · 37m…│ ┃▾ one.txt                                                                  +1 −0┃
+     │  │                              │ ┃@@ -0,0 +1 @@                                                                   ┃
+     │   two                          │ ┃        1 +one                                                                  ┃
+     │  │ e77930b  local · Owner · 37m…│ ┃▾ staged.txt                                                               +1 −0┃
+     └──────── ↓ 4 more lines ─────────┘ ┃@@ -0,0 +1 @@                                                                   ┃
+     ┌ 4 Files ────────────────────────┐ ┃        1 +staged                                                               ┃
+     │                            +6 −0│ ┃▾ three.txt                                                                +1 −0┃
+     │▾ assets/                        │ ┃@@ -0,0 +1 @@                                                                   ┃
+     │    logo.bin                +0 −0│ ┃        1 +three                                                                ┃
+     │  README.md                 +2 −0│ ┃▾ untracked.txt                                                            +1 −0┃
+     │  one.txt                   +1 −0│ ┃@@ -0,0 +1,1 @@                                                                 ┃
+     │  staged.txt                +1 −0│ ┃        1 +untracked                                                            ┃
+     │  three.txt                 +1 −0│ ┃                                                                                ┃
+     │  untracked.txt             +1 −0│ ┃                                                                                ┃
+     │                                 │ ┃                                                                                ┃
+     │                                 │ ┃                                                                                ┃
+     │                                 │ ┃                                                                                ┃
+     │                                 │ ┃                                                                                ┃
+     └─────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     j k scroll · space fold · n N box · ] [ file · } { hunk · s split · o y link · R reload · / search · ? help · q back"
   `);
@@ -803,6 +803,7 @@ test("the rail has no divider: width keys and a drag there move nothing", async 
   tui.app.input("\x1b[<0;60;10m");
   expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe(kept);
   expect(await tui.text()).toContain("H ┏ 3 Diff");
+  expect(tui.top().wantsMouse?.()).toBe(false);
 });
 
 test("in fewer than six rows one left pane opens, nothing is written, and both open once there is room", async () => {
@@ -842,54 +843,166 @@ test("in fewer than six rows one left pane opens, nothing is written, and both o
   expect(store.setting(LOCAL_HISTORY_SETTING)).toBeNull();
 });
 
-test("below 150 columns Tab and Shift+Tab walk the Diff and its Files tree", async () => {
-  const tui = show({ columns: 120, rows: 30 });
-  await tui.waitFor("4 Files");
+test("the Local branch page draws History over Files beside the Diff at every width", async () => {
+  for (const columns of [80, 120, 149, 150]) {
+    const tui = show({ columns, rows: 30 });
+    const shown = await tui.waitFor("README.md");
+    const lines = shown.split("\n");
+    const historyLine = lines.findIndex((line) => /[┌┏] 2 History/.test(line));
+    const filesLine = lines.findIndex((line) => /[┌┏] 4 Files/.test(line));
+    const history = historyBox(shown);
+    const files = boxOf(shown, "4 Files");
+    const diff = boxOf(shown, "3 Diff");
 
-  tui.app.press("3");
-  expect(holdsKeys(await tui.text(), "3 All changes")).toBe(true);
-  tui.app.press("tab");
-  expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
-  tui.app.press("tab");
-  expect(holdsKeys(await tui.text(), "3 All changes")).toBe(true);
-  tui.app.press("shift+tab");
-  expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
-  tui.app.press("shift+tab");
-  expect(holdsKeys(await tui.text(), "3 All changes")).toBe(true);
+    expect(shown).toContain("Home › acme/widgets › feature");
+    expect(shown).toContain("2 History · 5");
+    expect(shown).not.toContain("3 All changes");
+    expect(historyLine).toBeGreaterThan(0);
+    expect(filesLine).toBeGreaterThan(historyLine);
+    expect(history.x).toBe(files.x);
+    expect(history.x + history.width).toBeLessThan(diff.x);
+    expect(files.x + files.width).toBeLessThan(diff.x);
+    expect(holdsKeys(shown, "3 Diff")).toBe(true);
+    expect(tui.top().wantsMouse?.()).toBe(true);
+    tui.stop();
+  }
 });
 
-test("the Local branch page opens narrow with its breadcrumb, tabs and only one pane at a time", async () => {
-  const tui = show({ columns: 120, rows: 30 });
-  const shown = await tui.waitFor("README.md");
-
-  expect(shown).toContain("Home › acme/widgets › feature");
-  expect(shown).toContain("3 All changes");
-  expect(shown).toContain("2 History · 5");
-  expect(shown).not.toContain("Unpushed · 2 commits + uncommitted");
-  expect(tui.top().helpTitle?.()).toBe("Keys on the Diff");
-
-  const history = await tui.press("2", "Unpushed · 2 commits + uncommitted");
-  expect(history).toContain("2 History · 5");
-  expect(history).not.toContain("staged.txt");
-  expect(tui.top().helpTitle?.()).toBe("Keys on the History");
+test("at 120 columns the Local branch page answers tab, 1-4, H, F, < > = and a divider drag", async () => {
+  const store = openStore(":memory:", fakeClock());
+  const tui = show({ store, columns: 120, rows: 30 });
+  await tui.waitFor("README.md");
   expect(tui.openBranch()).toEqual({ repo: "acme/widgets", branch: "feature" });
+  expect(tui.top().wantsMouse?.()).toBe(true);
 
-  const diff = await tui.press("3", "README.md");
-  expect(diff).toContain("3 All changes");
-  expect(diff).not.toContain("Unpushed · 2 commits + uncommitted");
-  await tui.ready();
+  // Tab walks History, Files and the Diff, and Shift+Tab walks back.
+  tui.app.press("tab");
+  expect(holdsKeys(await tui.text(), "2 History")).toBe(true);
+  tui.app.press("tab");
+  expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
+  tui.app.press("tab");
+  expect(holdsKeys(await tui.text(), "3 Diff")).toBe(true);
+  tui.app.press("shift+tab");
+  expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
+  tui.app.press("shift+tab");
+  expect(holdsKeys(await tui.text(), "2 History")).toBe(true);
+
+  // 1 to 4 focus the Diff, History, Diff and Files.
+  for (const [key, holds] of [
+    ["1", "3 Diff"],
+    ["2", "2 History"],
+    ["3", "3 Diff"],
+    ["4", "4 Files"],
+  ] as const) {
+    tui.app.press(key);
+    expect(holdsKeys(await tui.text(), holds)).toBe(true);
+  }
+
+  // H hides History while Files keeps the keys, then shows it again.
+  tui.app.press("H");
+  const noHistory = await tui.text();
+  expect(showsPane(noHistory, "2 History")).toBe(false);
+  expect(store.setting(LOCAL_HISTORY_SETTING)).toBe("hidden");
+  expect(holdsKeys(noHistory, "4 Files")).toBe(true);
+  tui.app.press("H");
+  expect(showsPane(await tui.text(), "2 History")).toBe(true);
+
+  // F hides Files, moving the keys to the Diff, then shows it again.
+  tui.app.press("F");
+  const noFiles = await tui.text();
+  expect(showsPane(noFiles, "4 Files")).toBe(false);
+  expect(store.setting(DIFF_TREE_SETTING)).toBe("hidden");
+  expect(holdsKeys(noFiles, "3 Diff")).toBe(true);
+  tui.app.press("F");
+  expect(showsPane(await tui.text(), "4 Files")).toBe(true);
+
+  // < and > resize the left column, and = restores its share.
+  const initial = historyBox(await tui.text()).width;
+  tui.app.press(">");
+  expect(historyBox(await tui.text()).width).toBe(initial + 4);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe(String(initial + 4));
+  tui.app.press("<");
+  tui.app.press("<");
+  expect(historyBox(await tui.text()).width).toBe(initial - 4);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe(String(initial - 4));
+  tui.app.press("=");
+  expect(historyBox(await tui.text()).width).toBe(initial);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("");
+
+  // A divider drag at 120 columns moves the split and lets go remembered.
+  const before = historyBox(await tui.text());
+  const edge = before.x + before.width + 1;
+  tui.app.input(`\x1b[<0;${edge};10M`);
+  tui.app.input(`\x1b[<32;${edge + 12};10M`);
+  expect(historyBox(await tui.text()).width).toBe(before.width + 12);
+  tui.app.input(`\x1b[<0;${edge + 12};10m`);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe(String(before.width + 12));
+
+  // Picking a scope in History leaves the keys in History at 120 columns.
+  tui.app.press("2");
+  tui.app.press("j");
+  tui.app.press("enter");
+  await loaded(tui);
+  const chosen = await tui.text();
+  expect(chosen).toContain("3 Unpushed");
+  expect(holdsKeys(chosen, "2 History")).toBe(true);
+  expect(tui.openBranch()).toEqual({ repo: "acme/widgets", branch: "feature" });
   tui.stop();
   expect(tui.openBranch()).toBeNull();
 });
 
-test("the narrow Local branch page's help offers only the chords it answers", async () => {
+test("every direct key the Local branch page answers spends the Diff's held z", async () => {
+  const cases: ReadonlyArray<readonly [string, readonly string[]]> = [
+    ["1", ["1"]],
+    ["2 and 3", ["2", "3"]],
+    ["3", ["3"]],
+    ["4 and 3", ["4", "3"]],
+    ["tab", ["tab", "tab", "tab"]],
+    ["H", ["H"]],
+    ["F", ["F"]],
+    ["<", ["<"]],
+    [">", [">"]],
+    ["=", ["="]],
+  ];
+  for (const [name, keys] of cases) {
+    const tui = show({ columns: 120, rows: 30 });
+    expect(await tui.waitFor("README.md")).toContain("▾ README.md");
+    tui.app.press("z");
+    for (const key of keys) tui.app.press(key);
+    tui.app.press("space");
+    const folded = await tui.text();
+    expect({ name, folded: folded.includes("▸ README.md"), body: folded.includes("+unstaged") }).toEqual({
+      name,
+      folded: true,
+      body: false,
+    });
+  }
+});
+
+test("the 120-column Local branch page's help names the panes and chords it answers", async () => {
   const tui = show({ columns: 120, rows: 30 });
   await tui.waitFor("README.md");
   const shortcuts = tui.top().help().flatMap((section) => section.entries.flatMap(([shortcut]) => shortcut.split(/\s+/)));
-  // Below 150 columns `go` does nothing, so the help leaves it out and keeps the three that switch tabs.
-  expect(shortcuts).not.toContain("go");
-  expect(shortcuts).toEqual(expect.arrayContaining(["gh", "gd", "gf"]));
+  expect(shortcuts).toEqual(expect.arrayContaining(["1", "2", "3", "4", "go", "gh", "gd", "gf", "tab", "H", "F", "<", ">", "="]));
+  expect(tui.top().helpTitle?.()).toBe("Keys on the Diff");
   tui.stop();
+});
+
+test("the Local branch page draws inside a terminal under 60 columns", async () => {
+  const tui = show({ columns: 40, rows: 20 });
+  const shown = await tui.waitFor("3 Diff");
+  await tui.ready();
+  const lines = (await tui.text()).split("\n");
+  expect(lines.every((line) => line.length <= 40)).toBe(true);
+  for (const title of ["2 History", "4 Files", "3 Diff"]) {
+    const box = boxOf(shown, title);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(40);
+  }
+  tui.app.resize(40, 8);
+  const short = (await tui.text()).split("\n");
+  expect(short.length).toBeLessThanOrEqual(8);
+  expect(short.every((line) => line.length <= 40)).toBe(true);
 });
 
 test("the history pane hides and shows with H, and the store remembers it", async () => {
@@ -927,16 +1040,18 @@ test("the history pane hides and shows with H, and the store remembers it", asyn
   expect(tui.top().helpTitle?.()).toBe("Keys on the Diff");
   tui.stop();
 
-  // The store's hidden choice opens the next wide page after the same choice, and a narrow page
-  // still keeps its History tab.
+  // The store's hidden choice opens the next page after the same choice at any width: the
+  // 120-column page folds History too, and `2` shows it again, focused.
   const wide = show({ store });
   expect(await wide.waitFor("README.md")).not.toContain("Unpushed");
   wide.stop();
   const narrow = show({ store, columns: 120, rows: 30 });
   const narrowShown = await narrow.waitFor("README.md");
   expect(narrowShown).toContain("2 History · 5");
-  const opened = await narrow.press("2", "Unpushed · 2 commits + uncommitted");
+  expect(showsPane(narrowShown, "2 History")).toBe(false);
+  const opened = await narrow.press("2", "Unpushed · 2 commits");
   expect(opened).toContain("2 History · 5");
+  expect(showsPane(opened, "2 History")).toBe(true);
   narrow.stop();
 });
 

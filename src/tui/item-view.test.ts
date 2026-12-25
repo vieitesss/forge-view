@@ -5,7 +5,7 @@ import type { BranchUpdateResult, CheckRun, ItemDetail, ListedPR, RepoItems } fr
 import { NOTICE_MS } from "./chrome.ts";
 import { commit, HEAD } from "./history-testing.ts";
 import { NF } from "./icons.ts";
-import { detail, flush, link, show, withFiles } from "./item-view-testing.ts";
+import { detail, flush, holdsKeys, link, panesOf, show, withFiles } from "./item-view-testing.ts";
 import { LIGHT, usePalette } from "./palette.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
@@ -100,59 +100,59 @@ test("an Issue's page carries no PR health and no Diff tab", () => {
   page.app.press("4");
   page.app.press("g");
   page.app.press("f");
-  expect(page.text()).not.toContain("tab focus");
+  expect(page.text()).toContain("tab focus");
+  expect(page.text()).not.toContain("3 Diff");
   expect(page.text()).not.toContain("4 Files");
 });
 
-test("below 150 columns Tab outside the Diff does nothing: 1 to 4 and go/gh/gd/gf are the tab keys", () => {
+test("at 120 columns 1 to 4 and go/gh/gd/gf focus the page's panes", () => {
   const page = show({ columns: 120, rows: 30 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withFiles());
 
-  // One pane is the page: `tab` on the Overview has no second pane to move the keys to, so it leaves
-  // the Overview where it is.
-  page.app.press("tab");
-  expect(page.text()).toContain("Body of 7");
-  page.app.press("tab");
+  // The numbers put the keys on each pane: 1 and 3 the right pane's two tabs, 2 and 4 the left.
+  page.app.press("1");
   expect(page.text()).toContain("Body of 7");
   expect(page.text()).not.toContain("same line");
-
-  // The numbers and the chords are the tabs' own keys.
   page.app.press("2");
-  expect(page.text()).toContain("space fold");
-  page.app.press("tab");
-  expect(page.text()).toContain("space fold");
-  page.app.press("g");
-  page.app.press("o");
-  expect(page.text()).toContain("Body of 7");
-  page.app.press("g");
-  page.app.press("h");
   expect(page.text()).toContain("space fold");
   page.app.press("3");
   expect(page.text()).toContain("same line");
   page.app.press("4");
   expect(page.text()).toContain("┏ 4 Files");
+
+  // The chords go to the same panes, and `gf` reveals a hidden tree.
   page.app.press("1");
+  page.app.press("g");
+  page.app.press("o");
+  expect(page.text()).toContain("Body of 7");
+  page.app.press("g");
+  page.app.press("h");
+  expect(page.text()).toContain("┏ 2 History");
+  page.app.press("g");
+  page.app.press("d");
+  expect(page.text()).toContain("same line");
+  page.app.press("F");
+  expect(page.text()).not.toContain("┏ 4 Files");
   page.app.press("g");
   page.app.press("f");
   expect(page.text()).toContain("┏ 4 Files");
 });
 
-test("at 40 columns the folded tabs keep their labels", () => {
+test("at 40 columns the page draws both columns and keeps the labels it has room for", () => {
   const page = show({ columns: 40, rows: 12 });
   page.store.track("acme/busy");
   const body = Array.from({ length: 20 }, (_, i) => `Line ${i + 1} of the body.`).join("\n\n");
   page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body })));
 
   const lines = page.screen();
-  const open = lines.findIndex((line) => line.includes("1 Overview"));
 
-  // The open tab takes the rows, and the ones folded around it keep their labels whole: how far the
-  // body has scrolled rides in the open box's own borders, never on a tab's line.
-  expect(open).toBeGreaterThan(0);
+  // Both columns draw at 40 columns: the left column's History pane and folded Files label, and the
+  // right pane's Overview. Every line stays inside the terminal.
   expect(lines.join("\n")).toContain("2 History");
-  expect(lines.join("\n")).toContain("3 Diff");
-  expect(lines[open]).not.toContain("more line");
+  expect(lines.join("\n")).toContain("4 Files");
+  expect(lines.join("\n")).toContain("1 Overview");
+  expect(lines.every((line) => [...line].length <= 40)).toBe(true);
   expect(page.text()).not.toMatch(/lines \d+–\d+ of \d+/);
 });
 
@@ -172,7 +172,7 @@ test("U asks in the footer, and y updates the branch in a popup", async () => {
   expect(page.updates).toEqual(["acme/busy#7"]);
   const lines = page.screen();
   expect(lines.at(-1)).not.toContain("Branch updated");
-  expect(lines.at(-1)).toContain("1/2/3/4 tabs");
+  expect(lines.at(-1)).toContain("1/2/3/4 panes");
   const top = lines.findIndex((line) => line.includes("Notice"));
   expect(lines[top]).toContain("╭  Notice  ");
   expect(lines[top + 1]).toContain("Branch updated");
@@ -218,7 +218,7 @@ test("a notice leaves the popup on its own once its time is up, with no key pres
   // frame past it drops the sentence and has the page's keys back, with no key pressed.
   page.clock.advance(NOTICE_MS * 2);
   expect(page.text()).not.toContain("Branch updated");
-  expect(page.screen().at(-1)).toContain("1/2/3/4 tabs");
+  expect(page.screen().at(-1)).toContain("1/2/3/4 panes");
 });
 
 test("any other key cancels U's question", async () => {
@@ -231,7 +231,7 @@ test("any other key cancels U's question", async () => {
   await flush();
 
   expect(page.updates).toEqual([]);
-  expect(page.screen().at(-1)).toContain("1/2/3/4 tabs");
+  expect(page.screen().at(-1)).toContain("1/2/3/4 panes");
 });
 
 test("a second U while the update runs is ignored, and the footer says so", async () => {
@@ -382,7 +382,7 @@ test("an Item that is not there draws no age and offers only the keys that work"
   // The footer offers the keys this screen still answers, and no other: the tabs, the split and
   // the Links list have nothing to act on.
   expect(lines.at(-1)).toBe("R reload · ? help · q back");
-  expect(lines.at(-1)).not.toContain("1/2 tabs");
+  expect(lines.at(-1)).not.toContain("1/2 panes");
   expect(lines.at(-1)).not.toContain("L Links");
 
   // `R` still asks GitHub again, and is the one key it offers beyond the help and the way out.
@@ -433,18 +433,25 @@ test("an Item the listing carries draws at once, and only the detail's regions l
   expect(overview).toContain(`${NF.dot} checks failing`);
   expect(overview).toContain("1 Link");
   expect(overview).toContain("Because it is broken.");
-  expect(waiting(overview)).toEqual([]);
+  // The right pane already draws the listing's Overview; the detail's own left panes say they load.
+  const { divider, titles } = panesOf(page);
+  const right = page.screen().slice(titles).map((line) => line.slice(divider + 1)).join("\n");
+  expect(right).not.toContain("loading…");
+  expect(waiting(overview)).toHaveLength(2);
 
-  // Only the tabs the detail fills say they are loading, and each says it alone.
+  // The History pane keeps the keys while the right pane stays on the Overview.
   page.app.press("2");
   const history = page.text();
   expect(history).toContain("Fix the thing");
-  expect(waiting(history)).toHaveLength(1);
+  expect(history).toContain("Because it is broken.");
+  expect(waiting(history)).toHaveLength(2);
 
+  // The Diff replaces the right pane: the History and the Diff's own pane are what still load.
   page.app.press("3");
   const diff = page.text();
   expect(diff).toContain("Fix the thing");
-  expect(waiting(diff)).toHaveLength(1);
+  expect(diff).not.toContain("Because it is broken.");
+  expect(diff.split("\n").slice(1).join("\n").match(/loading…/g)).toHaveLength(2);
 
   page.app.press("1");
   expect(page.text()).toContain("Because it is broken.");
@@ -477,14 +484,15 @@ test("a tab the owner picked before the detail lands stays the tab on screen", a
   await page.store.putRepo("acme/busy", listedPage("# Why\n\nBecause it is broken."));
 
   page.app.press("2");
-  expect(waiting(page.text())).toHaveLength(1);
+  expect(holdsKeys(page, "2 History")).toBe(true);
+  expect(page.text()).toContain("Because it is broken.");
 
   page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { title: "Fix the thing", body: "# Why\n\nBecause it is broken." }), { commits: [commit(HEAD)] }));
 
   const history = page.text();
   expect(waiting(history)).toEqual([]);
   expect(history).toContain("2 History · 1");
-  expect(history).not.toContain("Because it is broken.");
+  expect(history).toContain("Because it is broken.");
 });
 
 test("o opens the Item on GitHub and y copies its link", () => {
@@ -598,24 +606,26 @@ test("the Item page's header draws labels under the flags, in their place withou
 });
 
 test("the footer lists the tabs the Item has, its Links count, and U only where it writes", () => {
-  const issuePage = show({ number: 12 });
+  const issuePage = show({ columns: 180, number: 12 });
   issuePage.store.track("acme/busy");
   issuePage.store.putItem("acme/busy", 12, detail(fullIssue("acme/busy", 12, { links: [link(30, "mention")] })));
 
-  const issueFooter = issuePage.screen().find((line) => line.includes(" tabs ·"))!;
+  const issueFooter = issuePage.screen().find((line) => line.includes(" panes ·"))!;
 
-  expect(issueFooter).toContain("1/2 tabs · j k scroll · w wrap · L Links (1)");
+  expect(issueFooter).toContain("1/2 panes · tab focus · H history · j k scroll · < > = width · w wrap · L Links (1)");
   expect(issueFooter).not.toContain("U update branch");
 
-  const behindPage = show();
+  const behindPage = show({ columns: 180 });
   behindPage.store.track("acme/busy");
   behindPage.store.putItem("acme/busy", 7, behind("acme/busy", 7));
-  expect(behindPage.screen().find((line) => line.includes(" tabs ·"))).toContain("1/2/3/4 tabs · j k scroll · w wrap · L Links (0) · U update branch");
+  expect(behindPage.screen().find((line) => line.includes(" panes ·"))).toContain(
+    "1/2/3/4 panes · tab focus · H history · F files · j k scroll · < > = width · w wrap · L Links (0) · U update branch",
+  );
 
-  const upToDate = show();
+  const upToDate = show({ columns: 180 });
   upToDate.store.track("acme/busy");
   upToDate.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { merge: { mergeable: "MERGEABLE", status: "CLEAN", viewerCanUpdateBranch: true } }));
-  expect(upToDate.screen().find((line) => line.includes(" tabs ·"))).not.toContain("U update branch");
+  expect(upToDate.screen().find((line) => line.includes(" panes ·"))).not.toContain("U update branch");
 });
 
 test("the Overview's footer keeps its first keys, the help and the way out at 80 columns", () => {
@@ -624,7 +634,7 @@ test("the Overview's footer keeps its first keys, the help and the way out at 80
   page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7)));
 
   const footer = page.screen().at(-1)?.trimEnd() ?? "";
-  expect(footer).toBe("1/2/3/4 tabs · j k scroll · o y link · R reload · / search · ? help · q back");
+  expect(footer).toBe("1/2/3/4 panes · tab focus · o y link · R reload · / search · ? help · q back");
   expect([...footer].length).toBeLessThanOrEqual(80);
 });
 
@@ -659,30 +669,30 @@ test("a PR's page draws the whole screen", () => {
       changes requested ·  1/2 checks failing ·  behind base · 1 Link
       bug   documentation
 
-     ┏ 1 Overview ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-     ┃Why                                                                                                                 ┃
-     ┃                                                                                                                    ┃
-     ┃Because it is broken.                                                                                               ┃
-     ┃                                                                                                                    ┃
-     ┃                                                                                                                    ┃
-     ┃                                                                                                                    ┃
-     ┃                                                                                                                    ┃
-     ┃                                                                                                                    ┃
-     ┃                                                                                                                    ┃
-     ┃                                                                                                                    ┃
-     ┃                                                                                                                    ┃
-     ┃                                                                                                                    ┃
-     ┃                                                                                                                    ┃
-     ┃                                                                                                                    ┃
-     ┃                                                                                                                    ┃
-     ┃                                                                                                                    ┃
-     ┃                                                                                                                    ┃
-     ┃                                                                                                                    ┃
-     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-     ─ 2 History ──────────────────────────────────────────────────────────────────────────────────────────────────────────
-     ─ 3 Diff ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     ┌ 2 History ──────────────────────┐ ┏ 1 Overview · 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │   All changes                  │ ┃Why                                                                             ┃
+     │                                 │ ┃                                                                                ┃
+     │                                 │ ┃Because it is broken.                                                           ┃
+     │                                 │ ┃                                                                                ┃
+     │                                 │ ┃                                                                                ┃
+     │                                 │ ┃                                                                                ┃
+     │                                 │ ┃                                                                                ┃
+     │                                 │ ┃                                                                                ┃
+     │                                 │ ┃                                                                                ┃
+     └─────────────────────────────────┘ ┃                                                                                ┃
+     ┌ 4 Files ────────────────────────┐ ┃                                                                                ┃
+     │                            +0 −0│ ┃                                                                                ┃
+     │                                 │ ┃                                                                                ┃
+     │                                 │ ┃                                                                                ┃
+     │                                 │ ┃                                                                                ┃
+     │                                 │ ┃                                                                                ┃
+     │                                 │ ┃                                                                                ┃
+     │                                 │ ┃                                                                                ┃
+     │                                 │ ┃                                                                                ┃
+     │                                 │ ┃                                                                                ┃
+     └─────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    1/2/3/4 tabs · j k scroll · w wrap · L Links (1) · t Labels (2) · o y link · R reload · / search · ? help · q back"
+    1/2/3/4 panes · tab focus · H history · F files · j k scroll · o y link · R reload · / search · ? help · q back"
   `);
 });
 
@@ -704,12 +714,10 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
     for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q h esc", "ctrl-c", "1 2 3 4", "go gh gd gf", "L", "U", "p", "o", "y"]) {
       expect(overview).toContain(key);
     }
-    // `tab`, H, F and the column's width keys are offered only where the wide page draws them.
-    expect(overview.includes("switch between History, Files and the right pane")).toBe(columns >= 150);
-    expect(overview.includes("show or hide the History pane (remembered)")).toBe(columns >= 150);
-    expect(overview.includes("show or hide the Files pane (remembered)")).toBe(columns >= 150);
-    expect(overview.includes("narrow, widen or reset the left column")).toBe(columns >= 150);
-    expect(overview.includes("< > =")).toBe(columns >= 150);
+    // `tab`, H, F and the column's width keys are offered at every width, since the page always splits.
+    for (const text of ["switch between History, Files and the right pane", "show or hide the History pane (remembered)", "show or hide the Files pane (remembered)", "narrow, widen or reset the left column", "< > ="]) {
+      expect(overview).toContain(text);
+    }
     expect(overview).not.toContain("cycle tabs");
     page.app.press("?");
 
@@ -723,10 +731,9 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
     for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3 4", "go gh gd gf", "L", "U", "p", "space", "h l", "gd", "o / y"]) {
       expect(history).toContain(key);
     }
-    expect(history.includes("switch between History, Files and the right pane")).toBe(columns >= 150);
-    expect(history.includes("show or hide the History pane (remembered)")).toBe(columns >= 150);
-    expect(history.includes("show or hide the Files pane (remembered)")).toBe(columns >= 150);
-    expect(history.includes("narrow, widen or reset the left column")).toBe(columns >= 150);
+    for (const text of ["switch between History, Files and the right pane", "show or hide the History pane (remembered)", "show or hide the Files pane (remembered)", "narrow, widen or reset the left column"]) {
+      expect(history).toContain(text);
+    }
     expect(history).not.toContain("cycle tabs");
     page.app.press("?");
 
@@ -742,8 +749,8 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
     for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3 4", "go gh gd gf", "L", "U", "tab", "] / [", "} / {", "space", "F", "< > =", "s", "w", "o / y", "l", "enter", "h", "h l", "0"]) {
       expect(diff).toContain(key);
     }
-    expect(diff.includes("show or hide the History pane (remembered)")).toBe(columns >= 150);
-    expect(diff.includes("narrow, widen or reset the left column")).toBe(columns >= 150);
+    expect(diff).toContain("show or hide the History pane (remembered)");
+    expect(diff).toContain("narrow, widen or reset the left column");
   }
 });
 

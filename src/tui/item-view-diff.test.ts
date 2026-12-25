@@ -23,7 +23,9 @@ test("the Files tree is numbered 4, and 4 or gf opens the Diff on it and reveals
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withFiles());
 
-  expect(page.text()).not.toContain("4 Files");
+  // The two columns draw from the start: History beside the right pane, with Files beneath History.
+  expect(page.text()).toContain("4 Files");
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
   page.app.press("4");
   expect(page.text()).toContain("┏ 4 Files");
   expect(page.text()).toContain("3 Diff");
@@ -32,7 +34,7 @@ test("the Files tree is numbered 4, and 4 or gf opens the Diff on it and reveals
 
   // `F` hides the tree, remembering it; `4` or `gf` shows it again, focused and remembered.
   page.app.press("F");
-  expect(page.text()).not.toContain("4 Files");
+  expect(page.text()).not.toContain("┌ 4 Files");
   expect(page.store.setting("tui.diff.tree")).toBe("hidden");
   page.app.press("4");
   expect(page.text()).toContain("┏ 4 Files");
@@ -78,7 +80,7 @@ test("3 and gd focus the patch, never the Files tree", () => {
   expect(holdsKeys(page, "3 Diff")).toBe(true);
 });
 
-test("below 150 columns Tab and Shift+Tab walk the Diff and its Files tree", () => {
+test("at 120 columns Tab and Shift+Tab walk the drawn panes", () => {
   const page = show({ columns: 120, rows: 30 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withFiles());
@@ -86,11 +88,15 @@ test("below 150 columns Tab and Shift+Tab walk the Diff and its Files tree", () 
   page.app.press("3");
   expect(holdsKeys(page, "3 Diff")).toBe(true);
   page.app.press("tab");
+  expect(holdsKeys(page, "2 History")).toBe(true);
+  page.app.press("tab");
   expect(holdsKeys(page, "4 Files")).toBe(true);
   page.app.press("tab");
   expect(holdsKeys(page, "3 Diff")).toBe(true);
   page.app.press("shift+tab");
   expect(holdsKeys(page, "4 Files")).toBe(true);
+  page.app.press("shift+tab");
+  expect(holdsKeys(page, "2 History")).toBe(true);
   page.app.press("shift+tab");
   expect(holdsKeys(page, "3 Diff")).toBe(true);
 });
@@ -117,7 +123,6 @@ test("z 1 3 space folds the file: a key the page answers spends the Diff's held 
 
   // The Diff's keys, with its cursor on the first file's header, which `space` folds.
   page.app.press("3");
-  page.app.press("tab");
   expect(page.text()).toContain("same line");
 
   // `1` and `3` are the page's own: they never reach the Diff, so they spend a held `z` as `j`
@@ -131,13 +136,44 @@ test("z 1 3 space folds the file: a key the page answers spends the Diff's held 
   expect(page.text()).toContain("3 Diff");
 });
 
+test("every direct key the Item page answers spends the Diff's held z", () => {
+  const cases: ReadonlyArray<readonly [string, readonly string[]]> = [
+    ["1 and 3", ["1", "3"]],
+    ["2 and 3", ["2", "3"]],
+    ["3", ["3"]],
+    ["4 and 3", ["4", "3"]],
+    ["tab", ["tab", "tab", "tab"]],
+    ["H", ["H"]],
+    ["F", ["F"]],
+    ["<", ["<"]],
+    [">", [">"]],
+    ["=", ["="]],
+  ];
+  for (const [name, keys] of cases) {
+    const page = show();
+    page.store.track("acme/busy");
+    page.store.putItem("acme/busy", 7, withFiles());
+
+    page.app.press("3");
+    expect(page.text()).toContain("same line");
+    page.app.press("z");
+    for (const key of keys) page.app.press(key);
+    page.app.press("space");
+    const text = page.text();
+    expect({ name, folded: !text.includes("same line"), onDiff: text.includes("3 Diff") }).toEqual({
+      name,
+      folded: true,
+      onDiff: true,
+    });
+  }
+});
+
 test("z g space folds the file too: a g the page holds spends the Diff's z", () => {
   const page = show();
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withFiles());
 
   page.app.press("3");
-  page.app.press("tab");
   expect(page.text()).toContain("same line");
 
   // The first `g` is the page's, so the `z` it interrupts is spent: `space` folds, it does not
@@ -155,7 +191,6 @@ test("h on the Diff tab never goes back, and esc does", () => {
   page.store.putItem("acme/busy", 7, withFiles());
 
   page.app.press("3");
-  page.app.press("tab");
   page.app.press("h");
   expect(page.screen()[0]).toContain("Home › acme/busy#7");
 
@@ -288,29 +323,29 @@ test("a PR's Diff tab draws the whole screen", () => {
      PR 7
       review needed
 
-     ─ 1 Overview ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-     ─ 2 History · 1 ──────────────────────────────────────────────────────────────────────────────────────────────────────
-     ┌ 4 Files ────────────────────────┐ ┏ 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-     │                            +3 −3│ ┃▾ src/app auth.ts                                                          +1 −1┃
-     │▾ src/                           │ ┃@@ -1,3 +1,4 @@                                                                 ┃
-     │    app auth.ts             +1 −1│ ┃   1    1  same line                                                            ┃
-     │    other.ts                +1 −1│ ┃   2      -old line                                                             ┃
-     │  pnpm-lock.yaml            +1 −1│ ┃        2 +new line                                                             ┃
+     ┌ 2 History · 1 ──────────────────┐ ┏ 1 Overview · 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │   All changes                  │ ┃▾ src/app auth.ts                                                          +1 −1┃
+     │  │                              │ ┃@@ -1,3 +1,4 @@                                                                 ┃
+     │   Fix the thing                │ ┃   1    1  same line                                                            ┃
+     │    a1b2c3d  owner · 6m ago      │ ┃   2      -old line                                                             ┃
+     │                                 │ ┃        2 +new line                                                             ┃
      │                                 │ ┃        3 +extra line                                                           ┃
      │                                 │ ┃        4 +word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 w»┃
      │                                 │ ┃▾ src/other.ts                                                             +1 −1┃
      │                                 │ ┃@@ -1,30 +1,30 @@                                                               ┃
-     │                                 │ ┃   1    1  line 1                                                               ┃
-     │                                 │ ┃   2    2  line 2                                                               ┃
-     │                                 │ ┃   3    3  line 3                                                               ┃
-     │                                 │ ┃   4    4  line 4                                                               ┃
-     │                                 │ ┃   5    5  line 5                                                               ┃
-     │                                 │ ┃   6    6  line 6                                                               ┃
-     │                                 │ ┃   7    7  line 7                                                               ┃
+     └─────────────────────────────────┘ ┃   1    1  line 1                                                               ┃
+     ┌ 4 Files ────────────────────────┐ ┃   2    2  line 2                                                               ┃
+     │                            +3 −3│ ┃   3    3  line 3                                                               ┃
+     │▾ src/                           │ ┃   4    4  line 4                                                               ┃
+     │    app auth.ts             +1 −1│ ┃   5    5  line 5                                                               ┃
+     │    other.ts                +1 −1│ ┃   6    6  line 6                                                               ┃
+     │  pnpm-lock.yaml            +1 −1│ ┃   7    7  line 7                                                               ┃
      │                                 │ ┃   8    8  line 8                                                               ┃
      │                                 │ ┃   9    9  line 9                                                               ┃
      │                                 │ ┃  10   10  line 10                                                              ┃
-     └─────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 22 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+     │                                 │ ┃  11   11  line 11                                                              ┃
+     │                                 │ ┃  12   12  line 12                                                              ┃
+     └─────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 20 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     j k scroll · space fold · n N box · ] [ file · } { hunk · s split · o y link · R reload · / search · ? help · q back"
   `);
@@ -375,28 +410,26 @@ test("the Diff's boxes draw the whole screen", () => {
      PR 7
       review needed
 
-     ─ 1 Overview ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-     ─ 2 History · 2 ──────────────────────────────────────────────────────────────────────────────────────────────────────
-     ┌ 4 Files ────────────────────────┐ ┏ 3 Diff · 2 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-     │                            +1 −1│ ┃▾ src/claims.ts                                                            +1 −1┃
-     │▾ src/                           │ ┃@@ -1,3 +1,5 @@                                                                 ┃
-     │    claims.ts · 2           +1 −1│ ┃   1    1  same one                                                             ┃
-     │                                 │ ┃   2      -old line                                                             ┃
-     │                                 │ ┃        2 +new line                                                             ┃
-     │                                 │ ┃│ ▸ you · just now · resolved · Naming is hard.                                │┃
-     │                                 │ ┃        3▐+extra line                                                           ┃
-     │                                 │ ┃╭──────────────────────────────────────────────────────────────────────────────╮┃
-     │                                 │ ┃│ you · just now                                                               │┃
-     │                                 │ ┃│ Does this retry twice?                                                       │┃
+     ┌ 2 History · 2 ──────────────────┐ ┏ 1 Overview · 3 Diff · 2 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │   All changes                  │ ┃▾ src/claims.ts                                                            +1 −1┃
+     │  │                              │ ┃@@ -1,3 +1,5 @@                                                                 ┃
+     │▾  src/claims.ts:4   open 2m ago│ ┃   1    1  same one                                                             ┃
+     │  │ rev · 2m ago                 │ ┃   2      -old line                                                             ┃
+     │  │ This drops the retry.        │ ┃        2 +new line                                                             ┃
+     │  │ owner · 1m ago               │ ┃│ ▸ you · just now · resolved · Naming is hard.                                │┃
+     │  │ It does, on purpose.         │ ┃        3▐+extra line                                                           ┃
+     │  │                              │ ┃╭──────────────────────────────────────────────────────────────────────────────╮┃
+     │   Fix the thing                │ ┃│ you · just now                                                               │┃
+     │    a1b2c3d  owner · 6m ago      │ ┃│ Does this retry twice?                                                       │┃
      │                                 │ ┃│ agent · just now                                                             │┃
      │                                 │ ┃│ Twice, when the first is slow.                                               │┃
      │                                 │ ┃╰──────────────────────────────────────────────────────────────────────────────╯┃
      │                                 │ ┃        4▐+more line                                                            ┃
-     │                                 │ ┃╭──────────────────────────────────────────────────────────────────────────────╮┃
-     │                                 │ ┃│ rev · 2m ago · GitHub                                                        │┃
-     │                                 │ ┃│ This drops the retry.                                                        │┃
-     │                                 │ ┃│ you · 1m ago                                                                 │┃
-     │                                 │ ┃│ It does, on purpose.                                                         │┃
+     └─────────────────────────────────┘ ┃╭──────────────────────────────────────────────────────────────────────────────╮┃
+     ┌ 4 Files ────────────────────────┐ ┃│ rev · 2m ago · GitHub                                                        │┃
+     │                            +1 −1│ ┃│ This drops the retry.                                                        │┃
+     │▾ src/                           │ ┃│ you · 1m ago                                                                 │┃
+     │    claims.ts · 2           +1 −1│ ┃│ It does, on purpose.                                                         │┃
      │                                 │ ┃╰──────────────────────────────────────────────────────────────────────────────╯┃
      │                                 │ ┃   3    5  same two                                                             ┃
      │                                 │ ┃Outdated                                                                        ┃
@@ -406,6 +439,8 @@ test("the Diff's boxes draw the whole screen", () => {
      │                                 │ ┃│ you · just now                                                               │┃
      │                                 │ ┃│ This moved away.                                                             │┃
      │                                 │ ┃╰──────────────────────────────────────────────────────────────────────────────╯┃
+     │                                 │ ┃                                                                                ┃
+     │                                 │ ┃                                                                                ┃
      │                                 │ ┃                                                                                ┃
      └─────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -456,7 +491,6 @@ test("the Note composer over the Diff draws the whole screen", () => {
   // The frame the Diff's keys act on, drawn once so its pane is there for `c` to stand in, and the
   // patch given the keys it takes to write a Note.
   page.screen();
-  page.app.press("tab");
   // Down to the patch's first code row, which is the line `c` writes a Note on.
   page.app.press("j");
   page.app.press("j");
@@ -471,25 +505,25 @@ test("the Note composer over the Diff draws the whole screen", () => {
      PR 7
       review needed
 
-     ─ 1 Overview ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-     ─ 2 History · 1 ──────────────────────────────────────────────────────────────────────────────────────────────────────
-     ┌ 4 Files ────────────────────────┐ ┏ 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-     │                            +3 −3│ ┃▾ src/app auth.ts                                                          +1 −1┃
-     │▾ src/                           │ ┃@@ -1,3 +1,4 @@                                                                 ┃
-     │    app auth.ts             +1 −1│ ┃   1    1  same line                                                            ┃
-     │    other.ts                +1 −1│ ┃   2      -old line                                                             ┃
-     │  pnpm-lock.yaml            +1 −1│ ┃        2 +new line                                                             ┃
-     │                                 │ ┃        3 +extra line                                                           ┃
-     │                                 │ ┃        4 +word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 w»┃
-     │                                 │ ┃▾ src/other.ts                                                             +1 −1┃
-     │                                 │ ┃@@ -1,30 +1,30 @@                                                               ┃
-     │                                 │ ┃   1    1  line 1                                                               ┃
-     │
-     │                           ╭  Copied  ───────────────────────────────────────────────────────────────────────────────╮
-     │                           │ https://github.com/acme/busy/blob/a1b2c3d4e5f60718293a4b5c6d7e8f9012345678/src/other.ts │
-     └────────────────────────── ╰─────────────────────────────────────────────────────────────────────────────────────────╯
+     ┌ 2 History · 1 ──────────────────┐ ┏  Note on src/app auth.ts line 1  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │   All changes                  │ ┃Retries twice, and only on a 5xx.                                               ┃
+     │  │                              │ ┃Ask what the retry costs.▉                                                      ┃
+     │   Fix the thing                │ ┃                                                                                ┃
+     │    a1b2c3d  owner · 6m ago      │ ┃                                                                                ┃
+     │                                 │ ┃                                                                                ┃
+     │                                 │ ┃                                                                                ┃
+     └─────────────────────────────────┘ ┃                                                                                ┃
+     ┌ 4 Files ────────────────────────┐ ┃                                                                                ┃
+     │                            +3 −3│ ┃                                                                                ┃
+     │▾ src/                           │ ┃                                                                                ┃
+     │    app auth.ts             +1 −1│ ┃                                                                                ┃
+     │    other.ts                +1 −1│ ┃                                                                                ┃
+     │  pnpm-lock.yaml            +1 −1│ ┃                                                                                ┃
+     │                                 │ ┃                                                                                ┃
+     │                                 │ ┃                                                                                ┃
+     └─────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j k scroll · space fold · n N box · ] [ file · } { hunk · s split · o y link · R reload · / search · ? help · q back"
+    enter new line · ctrl+s save · esc discard"
   `);
 });
 
@@ -792,7 +826,7 @@ test("the History marks the entry whose scope the Diff shows, and the mark follo
   const { transport } = commitTransport({
     [SECOND]: [{ filename: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
   });
-  const page = show({ columns: 120, rows: 30, githubTransport: transport });
+  const page = show({ columns: 200, rows: 30, githubTransport: transport });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withSecondCommit());
 
@@ -814,7 +848,7 @@ test("the History marks the entry whose scope the Diff shows, and the mark follo
   page.app.press("k");
   lines = page.screen();
   const all = lines.findIndex((line) => line.includes("All changes"));
-  const second = lines.findIndex((line) => line.includes("Second commit"));
+  const second = lines.findIndex((line) => line.includes("Second commit") && /^\s*[┃│]/u.test(line));
   expect(page.app.cell(2, all).bg).toBe(palette().focusBg);
   expect(page.app.cell(2, second).bg).toBe(palette().markBg);
 
@@ -825,7 +859,7 @@ test("the History marks the entry whose scope the Diff shows, and the mark follo
   page.app.press("2");
   lines = page.screen();
   const allAfter = lines.findIndex((line) => line.includes("All changes"));
-  const secondAfter = lines.findIndex((line) => line.includes("Second commit"));
+  const secondAfter = lines.findIndex((line) => line.includes("Second commit") && /^\s*[┃│]/u.test(line));
   expect(page.app.cell(2, allAfter).bg).toBe(palette().markBg);
   expect(page.app.cell(2, secondAfter).bg).toBe(palette().focusBg);
 });

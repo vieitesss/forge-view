@@ -21,7 +21,6 @@ import { openLocalBranch } from "./local-view.ts";
 import { repoScreen } from "./repo-view.ts";
 import { searchScreen } from "./search-screen.ts";
 import { EVERYWHERE, type HelpSection, type Screen } from "./screen.ts";
-import { WIDE_COLUMNS } from "./wide-page.ts";
 
 /** One In-flight PR: enough for a list screen to draw the Preview beside it, which is what makes
  * Home and the Repository view name the Preview's keys in `?`. */
@@ -113,7 +112,7 @@ const drawnHelp = async (): Promise<{ screens: Record<ScreenKind, Screen>; boxes
   const localDiff = local.help();
   press(local, "2");
   const localHistory = local.help();
-  const wide = createTestApp({ columns: WIDE_COLUMNS, rows: 30, view: () => {}, keys: () => false }).frame;
+  const wide = createTestApp({ columns: 150, rows: 30, view: () => {}, keys: () => false }).frame;
   local.draw(wide, split(wide.rect, "rows", [1, -1, 1, 1])[1]!);
   const localWide = local.help();
 

@@ -119,6 +119,28 @@ test("o and y on the Item page's Links list open and copy the Item a Link names"
   expect(page.text()).toContain("Links of acme/busy#7");
 });
 
+test("a Links list at 120 columns keeps its rows and keys across a resize", () => {
+  const page = show({ columns: 120, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { links: [link(12, "mention"), link(20, "closing")] })));
+
+  page.app.press("L");
+  expect(page.text()).toContain("Links of acme/busy#7");
+  expect(page.text()).toContain("acme/busy#12");
+  expect(page.text()).toContain("acme/busy#20");
+
+  page.app.press("j");
+  page.app.resize(160, 30);
+  expect(page.text()).toContain("acme/busy#20");
+  page.app.resize(120, 30);
+  expect(page.text()).toContain("acme/busy#12");
+  page.app.press("y");
+  expect(page.text()).toContain("https://github.com/acme/busy/issues/12");
+  expect(page.text()).toContain("Links of acme/busy#7");
+  page.app.press("escape");
+  expect(page.text()).not.toContain("Links of acme/busy#7");
+});
+
 test("the Links box clears its rows across the page, so the Diff's tree box never splices with it", () => {
   const page = show({ columns: 120, rows: 30 });
   page.store.track("acme/busy");
@@ -146,11 +168,11 @@ test("the Links box clears its rows across the page, so the Diff's tree box neve
   const bottom = lines.findIndex((line, y) => y > top && line.includes("┗"));
   expect(lines[bottom + 1]!.slice(left - 1, right + 2).trim()).toBe("");
 
-  // The page above the box stays drawn: the tabs folded to their lines, then the Diff's own box, the
-  // border row the box's top border stands under.
-  expect(lines[top - 3]).toContain("1 Overview");
-  expect(lines[top - 2]).toContain("2 History");
-  expect(lines[top - 1]).toContain("3 Diff");
+  // The page above the box stays drawn: its header, then the two panes' titles, the border row the
+  // box's top border stands under.
+  expect(lines[top - 3]).toContain("review needed");
+  expect(lines[top - 2]?.trim()).toBe("");
+  expect(lines[top - 1]).toContain("1 Overview · 3 Diff");
   expect(lines[top - 1]![1]).toBe("┌");
 });
 
@@ -246,7 +268,7 @@ test("the Links box over the page draws the whole screen", () => {
      Fix the thing
       review needed · 2 Links
 
-     ┌ 1 Overview ────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+     ┌ 2 History ──────────────────────┐ ┌ 1 Overview · 3 Diff ───────────────────────────────────────────────────────────┐
      │ ┏  Links of acme/busy#7  ━━━━━━━━━━━ 2 Links ┓                                                                     │
      │ ┃Closing Links                               ┃                                                                     │
      │ ┃           Pin me                          ┃                                                                     │
@@ -256,19 +278,19 @@ test("the Links box over the page draws the whole screen", () => {
      │ ┃            acme/busy#20 · mentions         ┃                                                                     │
      │ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                                                                     │
      │                                                                                                                    │
-     │                                                                                                                    │
-     │                                                                                                                    │
-     │                                                                                                                    │
-     │                                                                                                                    │
-     │                                                                                                                    │
-     │                                                                                                                    │
-     │                                                                                                                    │
-     │                                                                                                                    │
-     │                                                                                                                    │
-     │                                                                                                                    │
-     └────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-     ─ 2 History ──────────────────────────────────────────────────────────────────────────────────────────────────────────
-     ─ 3 Diff ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     └─────────────────────────────────┘ │                                                                                │
+     ┌ 4 Files ────────────────────────┐ │                                                                                │
+     │                            +0 −0│ │                                                                                │
+     │                                 │ │                                                                                │
+     │                                 │ │                                                                                │
+     │                                 │ │                                                                                │
+     │                                 │ │                                                                                │
+     │                                 │ │                                                                                │
+     │                                 │ │                                                                                │
+     │                                 │ │                                                                                │
+     │                                 │ │                                                                                │
+     │                                 │ │                                                                                │
+     └─────────────────────────────────┘ └────────────────────────────────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     Links: j k move · enter l open · o y link · esc L close"
   `);

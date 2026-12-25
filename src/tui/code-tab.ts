@@ -88,7 +88,6 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     hasFiles: () => true,
     diffView: () => null,
     forgetChord: () => chord.forget(),
-    mouseAtEveryWidth: true,
   });
   let view: CodeView = { kind: "loading" };
   let error: string | null = null;
