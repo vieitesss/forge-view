@@ -22,6 +22,7 @@ import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
 import { tuiSettings } from "./debug.ts";
 import { expectCommentFits, paneOf, panesOf, writeDebugComment as debugComment } from "./debug-testing.ts";
+import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING } from "./diff-view.ts";
 import { NO_COMMITS } from "./github-testing.ts";
 import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
@@ -2140,6 +2141,98 @@ test("Code's Files pane says loading until the tree arrives, only at 150 columns
   expect(narrow.text()).not.toContain("loading…");
   const wide = await openCode(NO_COMMITS, { columns: 150, rows: 24, cached });
   expect(wide.text()).toContain("loading…");
+});
+
+test("Code remembers the Files width and shows the rail when hidden, only at 150 columns", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["src/", "src/app.ts", "README.md"]);
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.putSetting(DIFF_TREE_WIDTH_SETTING, "30");
+  store.putSetting(DIFF_TREE_SETTING, "hidden");
+  const screen = await openCode(NO_COMMITS, {
+    columns: 149,
+    rows: 24,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+
+  expect(screen.text()).not.toContain("F Files");
+  expect(screen.app.cell(0, 2).text).toBe("┏");
+
+  screen.app.resize(150, 24);
+  screen.text();
+  expect(screen.text()).not.toContain("F Files");
+  expect(screen.app.cell(1, 2).text).toBe("F");
+  expect(screen.app.cell(3, 2).text).toBe("┏");
+  expect(screen.app.cell(148, 2).text).toBe("┓");
+  expect(screen.text()).toContain("README.md");
+
+  store.putSetting(DIFF_TREE_SETTING, "shown");
+  screen.text();
+  expect(screen.text()).toContain("F Files");
+  expect(screen.app.cell(1, 2).text).toBe("┌");
+  expect(screen.app.cell(30, 2).text).toBe("┐");
+  expect(screen.app.cell(32, 2).text).toBe("┏");
+  expect(screen.app.cell(148, 2).text).toBe("┓");
+});
+
+test("the README keeps its keys on Code at 150 columns beside Files", async () => {
+  const body = Array.from({ length: 40 }, (_, i) => `Line ${i + 1}.`).join("\n\n");
+  const cachedReadme = readmeOf(`# Cached\n\n${body}`, "README.md");
+  const tree = treeOf(["src/", "src/app.ts"]);
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+
+  expect(screen.text()).toContain("Line 1.");
+  screen.app.press("G");
+  expect(screen.text()).toContain("Line 40.");
+  screen.app.press("g");
+  screen.app.press("g");
+  expect(screen.text()).toContain("Line 1.");
+  screen.app.press("o");
+  expect(screen.opened).toEqual([`https://github.com/acme/busy/blob/${CODE_SHA}/README.md`]);
+});
+
+test("the Code tab draws the whole screen with Files beside the README at 150 columns", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["docs/", "docs/guide.md", "src/", "src/app.ts", "README.md"]);
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+
+  expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
+    "Home › acme/busy                                                                                                     main @ a1b2c3d · fetched just now
+     1 Code    2 PRs · open · 1    3 Issues · open · 0
+     ┌ F Files ─────────────────────────────────┐ ┏ README.md ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │▸ docs/                                   │ ┃Cached README                                                                                        ┃
+     │▸ src/                                    │ ┃                                                                                                     ┃
+     │  README.md                               │ ┃Cached body.                                                                                         ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     └──────────────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j/k scroll · d/u page · gg/G ends · w wrap · 1/2/3 gp/gi · x untrack · o y link · R reload · / search · ? help · q back"
+  `);
 });
 
 test("a Repository view on Code writes its Debug comment without tab or list and records its README pane", async () => {
