@@ -7,7 +7,7 @@ import type { Clock } from "../clock.ts";
 import { fileContents, fileContentsNow } from "../file-contents.ts";
 import { RateLimited, type FileContents, type GhTransport, type TreeEntry } from "../github/index.ts";
 import type { Store } from "../store/index.ts";
-import { TAB_MARK, TAB_WIDTH, cutCells, unitAt, type Cut } from "./cells.ts";
+import { TAB_MARK, TAB_WIDTH, cellsWidth, cutCells, nextWrapRow, unitAt, type Cut } from "./cells.ts";
 import { drawWord } from "./chrome.ts";
 import type { PaneSink } from "./encode.ts";
 import { pageOf } from "./page.ts";
@@ -19,6 +19,56 @@ const LOADING = "loading…";
 const NUMBER_COLUMNS = 4;
 /** How much of a cut line a Debug comment keeps: enough to name it, never a whole huge line. */
 const LOG_LINE_CAP = 1000;
+
+interface TextLayout {
+  lines: readonly string[];
+  columns: number;
+  wrap: boolean;
+  total: number;
+  starts: Int32Array | null;
+  froms: Int32Array | null;
+  wide: number;
+}
+
+/** The rows of `lines` at `columns`, wrapped or one row each: wrapped lines keep where each source
+ * line and each row starts, so a pane can draw any window of a huge file without laying it out again. */
+function buildLayout(lines: readonly string[], columns: number, wrap: boolean, wide: number): TextLayout {
+  if (!wrap) return { lines, columns, wrap, total: lines.length, starts: null, froms: null, wide };
+  const starts = new Int32Array(lines.length + 1);
+  const froms: number[] = [];
+  for (let index = 0; index < lines.length; index++) {
+    starts[index] = froms.length;
+    const line = lines[index]!;
+    let from = 0;
+    for (;;) {
+      froms.push(from);
+      const step = nextWrapRow(line, from, columns);
+      if (step.done) break;
+      from = step.next;
+    }
+  }
+  starts[lines.length] = froms.length;
+  return { lines, columns, wrap, total: froms.length, starts, froms: Int32Array.from(froms), wide: 0 };
+}
+
+/** The source line a wrapped row starts in, and that row's offset within the line. */
+function lineAtRow(layout: TextLayout, row: number): { line: number; offset: number } {
+  if (!layout.wrap || layout.starts === null) return { line: row, offset: 0 };
+  let low = 0;
+  let high = layout.lines.length - 1;
+  while (low < high) {
+    const middle = (low + high + 1) >> 1;
+    if (layout.starts[middle]! <= row) low = middle;
+    else high = middle - 1;
+  }
+  return { line: low, offset: row - layout.starts[low]! };
+}
+
+/** The widest cells a line of `lines` takes, and the lines it was measured for. */
+interface Widest {
+  lines: readonly string[];
+  width: number;
+}
 
 export interface CodeFileDeps {
   store: Store;
@@ -108,8 +158,35 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
   let open: OpenFile | null = null;
   let generation = 0;
   let reading = false;
+  let layout: TextLayout | null = null;
+  let widest: Widest | null = null;
   const scroll: ScrollBody = { top: 0, max: 0, page: 1, wrap: wrapOf(deps.store), left: 0, leftmost: 0 };
   const rememberWrap = (wrap: boolean): void => keepWrap(deps.store, wrap);
+
+  const widestOf = (lines: readonly string[]): number => {
+    if (widest !== null && widest.lines === lines) return widest.width;
+    let width = 0;
+    for (const line of lines) width = Math.max(width, cellsWidth(line));
+    widest = { lines, width };
+    return width;
+  };
+
+  /** The layout for the pane's width, keeping the source line at the top on screen when the width,
+   * or whether rows wrap, changes. */
+  const layoutOf = (lines: readonly string[], columns: number): TextLayout => {
+    const wrap = scroll.wrap && columns > 0;
+    const old = layout;
+    if (old !== null && old.lines === lines && old.wrap === wrap && old.columns === columns) return old;
+    let anchor: number | null = null;
+    if (old !== null && old.lines === lines && old.total > 0) {
+      const at = Math.max(0, Math.min(old.total - 1, scroll.top));
+      anchor = old.wrap ? lineAtRow(old, at).line : at;
+    }
+    const next = buildLayout(lines, columns, wrap, wrap ? 0 : widestOf(lines));
+    layout = next;
+    if (anchor !== null) scroll.top = next.wrap && next.starts !== null ? next.starts[Math.min(anchor, lines.length - 1)]! : anchor;
+    return next;
+  };
 
   const syncWrap = (): void => {
     const wrap = wrapOf(deps.store);
@@ -174,6 +251,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     scroll.left = 0;
     scroll.leftmost = 0;
     scroll.max = 0;
+    layout = null;
     let now;
     try {
       now = fileContentsNow(deps.store, deps.repo, entry);
@@ -206,19 +284,43 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     const muted = frame.theme.muted;
     const gutter = frame.styles.style(muted);
     const lines = state.lines;
+    const laid = layoutOf(lines, columns);
+    scroll.leftmost = laid.wrap ? 0 : Math.max(0, laid.wide - columns);
+    if (scroll.left > scroll.leftmost) scroll.left = scroll.leftmost;
+    if (laid.wrap) scroll.left = 0;
     scroll.page = pageOf(rect.rows);
-    scroll.max = Math.max(0, lines.length - rect.rows);
+    scroll.max = Math.max(0, laid.total - rect.rows);
     if (scroll.top > scroll.max) scroll.top = scroll.max;
-    const visible = Math.min(rect.rows, lines.length - scroll.top);
+    const visible = Math.min(rect.rows, laid.total - scroll.top);
+    const first = lineAtRow(laid, scroll.top);
+    let lineIndex = first.line;
+    let rowInLine = first.offset;
     for (let offset = 0; offset < visible; offset++) {
-      const at = scroll.top + offset;
-      const source = lines[at]!;
+      const row = scroll.top + offset;
       const y = rect.y + offset;
-      text(frame, rect.x, y, String(at + 1).padStart(numberColumns), gutter, rect);
-      const cut = cutCells(source, 0, columns);
-      if (columns > 0) drawPlainCode(frame, codeX, y, cut, muted, rect);
-      const whole = source.length > LOG_LINE_CAP ? truncate(source, LOG_LINE_CAP) : source;
-      log.line(cut.text, cut.text === source ? undefined : whole);
+      if (laid.wrap) {
+        const source = lines[lineIndex]!;
+        const from = laid.froms![row]!;
+        const step = nextWrapRow(source, from, columns);
+        if (rowInLine === 0) text(frame, rect.x, y, String(lineIndex + 1).padStart(numberColumns), gutter, rect);
+        const cut = cutCells(step.text, 0, columns);
+        drawPlainCode(frame, codeX, y, cut, muted, rect);
+        const whole = step.text.length > LOG_LINE_CAP ? truncate(step.text, LOG_LINE_CAP) : step.text;
+        log.line(cut.text, cut.text === step.text ? undefined : whole);
+        if (lineIndex + 1 < lines.length && laid.starts![lineIndex + 1] === row + 1) {
+          lineIndex += 1;
+          rowInLine = 0;
+        } else {
+          rowInLine += 1;
+        }
+      } else {
+        const source = lines[row]!;
+        text(frame, rect.x, y, String(row + 1).padStart(numberColumns), gutter, rect);
+        const cut = cutCells(source, scroll.left, columns);
+        if (columns > 0) drawPlainCode(frame, codeX, y, cut, muted, rect);
+        const whole = source.length > LOG_LINE_CAP ? truncate(source, LOG_LINE_CAP) : source;
+        log.line(cut.text, cut.text === source ? undefined : whole);
+      }
     }
     return { above: scroll.top, below: scroll.max - scroll.top };
   }

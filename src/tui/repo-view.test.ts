@@ -2669,6 +2669,7 @@ test("an open file logs the text it shows, with the cut line capped", async () =
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   store.track("acme/busy");
+  store.putSetting("tui.overview.wrap", "off");
   const long = `${"a".repeat(5000)}TAIL`;
   store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: `short line\n${long}\n` });
   store.putBlobContents("acme/busy", "readme-sha", { kind: "text", text: "# Cached README\n" });
@@ -2779,7 +2780,7 @@ test("an open file scrolls with the README's keys, clamped at both ends, and mar
   expect(above()).toBe(0);
 });
 
-test("opening another file starts at its top, with the README scrolled as it was", async () => {
+test("opening another file starts at its top after the README has scrolled", async () => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   store.track("acme/busy");
@@ -2827,6 +2828,117 @@ test("opening another file starts at its top, with the README scrolled as it was
   expect(screen.text()).toContain("other 001");
   expect(screen.text()).not.toContain("app 040");
   expect(otherTop()).not.toContain("↑");
+});
+
+test("an open file wraps with blank gutters, shares the README's wrap setting, and steps sideways unwrapped", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const long = `${"A".repeat(120)}TAILMARK`;
+  const body = `${long}\nSECOND\n`;
+  store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: body });
+  const cachedReadme = readmeOf("# Cached README", "README.md");
+  const tree = fileTree([
+    { path: "app.ts", kind: "file", sha: "app-sha", size: body.length },
+    { path: "README.md", kind: "file", sha: "readme-sha", size: 16 },
+  ]);
+  const requests: GhRequest[] = [];
+  const transport = branchTransport({ requests, readmes: { [CODE_SHA]: cachedReadme } });
+  const screen = await openCode(transport, {
+    columns: 100,
+    rows: 24,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  const paneRows = (): string[] => {
+    const lines = screen.screen();
+    const top = lines.findIndex((line) => line.includes("┏ app.ts"));
+    const x = lines[top]!.indexOf("┏");
+    const rows: string[] = [];
+    for (let i = top + 1; i < lines.length; i++) {
+      const row = lines[i]!;
+      const edge = row[x];
+      if (edge !== "┃" && edge !== "│") break;
+      rows.push(row.slice(x));
+    }
+    return rows;
+  };
+
+  screen.app.press("w");
+  expect(screen.store.setting("tui.overview.wrap")).toBe("off");
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  expect(screen.text()).not.toContain("TAILMARK");
+  const unwrapped = paneRows();
+  expect(unwrapped[0]).toMatch(/^┃\s+1 A{5}/);
+  expect(unwrapped[1]).toMatch(/^┃\s+2 SECOND/);
+
+  screen.app.press("w");
+  expect(screen.store.setting("tui.overview.wrap")).toBe("on");
+  expect(paneRows().join("").replace(/[┃│\s]/g, "")).toContain("TAILMARK");
+  const wrapped = paneRows();
+  expect(wrapped[0]).toMatch(/^┃\s+1 A{5}/);
+  expect(wrapped[1]).toContain("A");
+  expect(wrapped[1]).not.toMatch(/\d/);
+  expect(wrapped.find((row) => row.includes("SECOND"))).toMatch(/^┃\s+2 SECOND/);
+
+  screen.app.press("w");
+  expect(screen.store.setting("tui.overview.wrap")).toBe("off");
+  for (let i = 0; i < 40; i += 1) screen.app.press("right");
+  expect(screen.text()).toContain("TAILMARK");
+  const scrolled = paneRows();
+  expect(scrolled[0]).toMatch(/^┃\s+1\s/);
+  expect(scrolled[1]).toMatch(/^┃\s+2\s/);
+  expect(scrolled[0]!.indexOf("1")).toBe(unwrapped[0]!.indexOf("1"));
+  expect(scrolled[1]!.indexOf("2")).toBe(unwrapped[1]!.indexOf("2"));
+
+  for (let i = 0; i < 40; i += 1) screen.app.press("left");
+  expect(screen.text()).not.toContain("TAILMARK");
+  const back = paneRows();
+  expect(back[0]).toMatch(/^┃\s+1 A{5}/);
+  expect(back[1]).toMatch(/^┃\s+2 SECOND/);
+});
+
+test("resizing an open file keeps the first line on screen", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const body = `${Array.from({ length: 40 }, (_, i) => `row ${String(i + 1).padStart(3, "0")} ${"A".repeat(140)}`).join("\n")}\n`;
+  store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: body });
+  const cachedReadme = readmeOf("# Cached README", "README.md");
+  const tree = fileTree([
+    { path: "app.ts", kind: "file", sha: "app-sha", size: body.length },
+    { path: "README.md", kind: "file", sha: "readme-sha", size: 16 },
+  ]);
+  const requests: GhRequest[] = [];
+  const transport = branchTransport({ requests, readmes: { [CODE_SHA]: cachedReadme } });
+  const screen = await openCode(transport, {
+    columns: 120,
+    rows: 24,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  const topBorder = (): string => screen.screen().find((line) => line.includes("┏ app.ts")) ?? "";
+
+  screen.app.press("j");
+  expect(topBorder()).toMatch(/↑ 1 more line/);
+  expect(screen.text()).not.toContain("row 001");
+
+  screen.app.resize(300, 24);
+  expect(topBorder()).not.toContain("↑");
+  expect(screen.text()).toContain("row 001");
+  const lines = screen.screen();
+  const top = lines.findIndex((line) => line.includes("┏ app.ts"));
+  const x = lines[top]!.indexOf("┏");
+  expect(lines[top + 1]!.slice(x)).toContain("row 001");
 });
 
 const blobAnswer = (text: string | null, size?: number): GhResponse => {
@@ -4056,3 +4168,4 @@ test("the Code tab draws the whole screen", async () => {
     j/k scroll · d/u page · gg/G ends · w wrap · tab · F files · gf files · o y link · R reload · / search · ? help · q back"
   `);
 });
+
