@@ -6,7 +6,7 @@ import { text, truncate, widthOf, type Frame, type Key, type Rect } from "tui";
 
 import type { Clock } from "../clock.ts";
 import { commitHistory } from "../commit-history.ts";
-import { GHOST_AUTHOR, type GhTransport, type HistoryCommit } from "../github/index.ts";
+import { GHOST_AUTHOR, RateLimited, type GhTransport, type HistoryCommit } from "../github/index.ts";
 import { ago } from "../home.ts";
 import type { Store } from "../store/index.ts";
 import { drawPane, drawPaneMarks, drawWord, paneTitleWords, type TabTitle } from "./chrome.ts";
@@ -49,6 +49,8 @@ interface CodeHistory {
   sync(headSha: string | null): void;
   /** Reads the first page of `sha` after its tree, unless the cache already holds it. */
   readAfterTree(sha: string): void;
+  /** Retries a failed first page read for `sha`. */
+  retry(sha: string): void;
   /** Drops the list when the repository has no commits or is no longer tracked. */
   clear(): void;
   /** Draws the pane, or the word that stands in its place while the page has none. */
@@ -98,6 +100,13 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
   }
 
   async function startRead(sha: string): Promise<void> {
+    if (deps.poller.status().backedOffUntil !== null) {
+      if (failedFor !== sha) {
+        failedFor = sha;
+        failedMessage = null;
+      }
+      return;
+    }
     const mine = ++generation;
     reading = sha;
     failedFor = null;
@@ -116,8 +125,10 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
       adopt(page);
     } catch (failure) {
       if (mine !== generation || wanted !== sha) return;
+      const message = failure instanceof Error ? failure.message : String(failure);
+      if (failure instanceof RateLimited) deps.poller.backOff(failure);
       failedFor = sha;
-      failedMessage = failure instanceof Error ? failure.message : String(failure);
+      failedMessage = message;
     } finally {
       if (mine === generation) {
         reading = null;
@@ -139,6 +150,26 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
       adopt(cached.value);
       failedFor = null;
       failedMessage = null;
+      return;
+    }
+    if (reading !== sha) void startRead(sha);
+  }
+
+  function retry(sha: string): void {
+    if (failedFor !== sha) return;
+    wanted = sha;
+    if (loaded?.sha === sha) {
+      failedFor = null;
+      failedMessage = null;
+      deps.redraw();
+      return;
+    }
+    const cached = deps.store.getCommitHistory(deps.repo);
+    if (cached !== null && cached.value.sha === sha) {
+      adopt(cached.value);
+      failedFor = null;
+      failedMessage = null;
+      deps.redraw();
       return;
     }
     if (reading !== sha) void startRead(sha);
@@ -245,5 +276,5 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
     }
   }
 
-  return { sync, readAfterTree, clear, draw, key, top };
+  return { sync, readAfterTree, retry, clear, draw, key, top };
 }

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
 import { fakeClock } from "../fake-clock.ts";
-import { type GhRequest, type GhResponse, type GhTransport, type HistoryCommit } from "../github/index.ts";
+import { RateLimited, type GhRequest, type GhResponse, type GhTransport, type HistoryCommit } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import { createCodeHistory, HISTORY_TITLE } from "./code-history.ts";
 import { paneLog } from "./encode.ts";
@@ -95,7 +95,21 @@ const pageAnswer = (commits: readonly HistoryCommit[]): GhResponse => ({
   }),
 });
 
-const poller = {} as unknown as RefreshPoller;
+const poller = { status: () => ({ backedOffUntil: null }) } as unknown as RefreshPoller;
+
+const fakePoller = () => {
+  const state = { backedOffUntil: null as Date | null, backOffs: [] as RateLimited[] };
+  return {
+    state,
+    poller: {
+      status: () => ({ backedOffUntil: state.backedOffUntil }),
+      backOff: (failure: RateLimited) => {
+        state.backOffs.push(failure);
+        state.backedOffUntil = failure.resetAt;
+      },
+    } as unknown as RefreshPoller,
+  };
+};
 
 const flush = async (): Promise<void> => {
   for (let step = 0; step < 4; step += 1) await new Promise<void>((resolve) => setImmediate(resolve));
@@ -210,4 +224,73 @@ test("a first page for a head no longer shown, or a repository untracked meanwhi
   app.resize(60, 5);
   expect(app.screen().join("\n")).not.toContain("Dropped repo");
   expect(store.getCommitHistory("acme/busy")).toBeNull();
+});
+
+test("a rate-limited first page backs off the poller, says why, and retries once the back-off clears", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const sha = "a".repeat(40);
+  let calls = 0;
+  let response: GhResponse = {
+    status: 429,
+    body: JSON.stringify({ message: "API rate limit exceeded" }),
+    stderr: "",
+    headers: { "retry-after": "60" },
+  };
+  const transport: GhTransport = async () => {
+    calls += 1;
+    return response;
+  };
+  const { state, poller: backing } = fakePoller();
+  const history = createCodeHistory({ store, repo: "acme/busy", poller: backing, clock, redraw: () => {}, githubTransport: transport });
+  const app = paneApp(history);
+  history.sync(sha);
+  history.readAfterTree(sha);
+  await flush();
+  app.resize(60, 5);
+  expect(app.screen().join("\n")).toContain("could not load the history:");
+  expect(state.backOffs).toHaveLength(1);
+  expect(state.backedOffUntil).not.toBeNull();
+  history.retry(sha);
+  await flush();
+  expect(calls).toBe(1);
+
+  state.backedOffUntil = null;
+  response = pageAnswer([commitOf(sha, "Recovered subject", "ada", "2026-11-30T22:00:00.000Z")]);
+  history.retry(sha);
+  await flush();
+  app.resize(60, 5);
+  expect(calls).toBe(2);
+  expect(app.screen().join("\n")).toContain("Recovered subject");
+  expect(app.screen().join("\n")).not.toContain("could not load the history:");
+});
+
+test("a first page sends no request while the poller is backed off", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const sha = "a".repeat(40);
+  let calls = 0;
+  const transport: GhTransport = async () => {
+    calls += 1;
+    return pageAnswer([commitOf(sha, "After the back-off", "ada", "2026-11-30T22:00:00.000Z")]);
+  };
+  const { state, poller: backing } = fakePoller();
+  state.backedOffUntil = new Date(clock() + 60_000);
+  const history = createCodeHistory({ store, repo: "acme/busy", poller: backing, clock, redraw: () => {}, githubTransport: transport });
+  const app = paneApp(history);
+  history.sync(sha);
+  history.readAfterTree(sha);
+  await flush();
+  app.resize(60, 5);
+  expect(calls).toBe(0);
+  expect(app.screen().join("\n")).toContain("loading…");
+
+  state.backedOffUntil = null;
+  history.retry(sha);
+  await flush();
+  app.resize(60, 5);
+  expect(calls).toBe(1);
+  expect(app.screen().join("\n")).toContain("After the back-off");
 });
