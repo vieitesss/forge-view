@@ -1,7 +1,8 @@
-// A Tracked Repository's default branch head and the README for a commit: the cache first, GitHub
-// only on a miss, and never for a repository outside the Allowlist (ADR 0002). The head is one row
-// per repository, overwritten by each read; a README is kept for good under its commit's sha, and
-// GitHub answering 404 is cached as "this commit has no README" only once the commit still reads.
+// A Tracked Repository's default branch head and the README for a commit, never for a repository
+// outside the Allowlist (ADR 0002). The head is always read from GitHub and replaces one row per
+// repository. A README is the cache first, GitHub only on a miss, kept for good under its commit's
+// sha; GitHub answering 404 is cached as "this commit has no README" only once the commit still
+// reads.
 
 import { systemClock, type Clock } from "./clock.ts";
 import {
