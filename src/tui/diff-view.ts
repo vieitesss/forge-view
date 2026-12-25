@@ -19,7 +19,7 @@ import { whenHighlighted, type Token } from "../highlight.ts";
 import { BASE_ANCHOR, WORKING_TREE_ANCHOR, linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnswer, type NoteDraft, type NoteSide, type NoteWrite } from "../notes.ts";
 import type { Store } from "../store/index.ts";
 import { cutCells, cellsWidth, wrapCells, type Stretch } from "./cells.ts";
-import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, type Notice, type TabbedTitle, type TabTitle } from "./chrome.ts";
+import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, type Notice, type PaneTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
 import { buildTree, clamp, drawTreeRows, flip, markOf, treeKey as keyTree, treeRows as rowsOf, type TreeNode, type TreeRow } from "./file-tree.ts";
@@ -589,15 +589,16 @@ export function drawDiffPanes(
   view: DiffView,
   theme: Theme,
   now: number,
-  title: TabTitle | TabbedTitle,
+  title: PaneTitle,
   log?: PaneSink,
   focused = true,
+  treeTitle?: string,
 ): void {
   // The composer opens over the area the page gives the Diff, not over either pane the page chose
   // inside it.
   view.area = panes.area;
   followSettings(view);
-  if (panes.tree !== null) drawDiffTree(frame, panes.tree, view, log, focused);
+  if (panes.tree !== null) drawDiffTree(frame, panes.tree, view, log, focused, treeTitle);
   drawPatch(frame, panes.patch, view, theme, now, title, log, focused);
 }
 
@@ -616,10 +617,10 @@ const treeRowOf = (node: TreeNode<DiffFile>, notes: number, folded: boolean): Pa
 
 /** Draws only the Files tree in the rect a page chose, for a page that shows it beside a pane that
  * is not the Diff. */
-export function drawDiffTree(frame: Frame, rect: Rect, view: DiffView, log?: PaneSink, pageFocused = true): void {
+export function drawDiffTree(frame: Frame, rect: Rect, view: DiffView, log?: PaneSink, pageFocused = true, titleOverride?: string): void {
   const { styles } = frame;
   const focused = pageFocused && view.focus === "tree";
-  const title = paneTitleWords({ number: "4", words: "Files" });
+  const title = titleOverride ?? paneTitleWords({ number: "4", words: "Files" });
   const inner = drawPane(frame, rect, { title, hint: "4", focused });
   // The tree is a pane of its own, its name on the box's top border and the counts under it: the rows
   // a Debug comment reads are the tree's own, so the counts row is the box's, not a row of its own.
@@ -706,7 +707,7 @@ function drawPatch(
   view: DiffView,
   theme: Theme,
   now: number,
-  title: TabTitle | TabbedTitle,
+  title: PaneTitle,
   log?: PaneSink,
   pageFocused = true,
 ): void {
@@ -715,7 +716,7 @@ function drawPatch(
   // The code pane carries the tab's title, which the page builds: the Diff names itself no more than
   // any tab does, and the tree beside it keeps its own name.
   const words = paneTitleWords(title);
-  const hint = "number" in title ? title.number : null;
+  const hint = typeof title === "string" ? null : "number" in title ? title.number : null;
   // One read of the choice a draw, handed to everything it draws: a row never asks for it again.
   const { wrap } = view;
   const inner = drawPane(frame, rect, { title: hint === null ? title : words, ...(hint === null ? {} : { hint }), focused });
@@ -1608,7 +1609,7 @@ export function keepPlace(view: DiffView, last: DiffView): void {
 
 /** Starts a selection at the cursor's code row, if it is on one and the keys are in the patch. */
 function startSelection(view: DiffView): boolean {
-  if (view.focus !== "diff") return false;
+  if (view.focus !== "diff" || view.notes === null) return false;
   const lines = diffLines(view);
   const at = clamp(view.diff.cursor, lines.length - 1);
   if (!isCode(lines[at]!)) return false;

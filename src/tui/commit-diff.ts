@@ -3,7 +3,7 @@
 
 import type { Clock } from "../clock.ts";
 import { commitFiles } from "../commit-files.ts";
-import { defaultTransport, type Commit, type CommitFiles, type GhTransport } from "../github/index.ts";
+import { defaultTransport, RateLimited, type Commit, type CommitFiles, type GhTransport } from "../github/index.ts";
 import type { DiffComment } from "../notes.ts";
 import type { Store } from "../store/index.ts";
 import { errorNotice, type Notice } from "./chrome.ts";
@@ -20,6 +20,8 @@ export interface CommitDiffDeps {
   redraw: () => void;
   /** Hands a timed notice to the app: the page's own, so an error clears a held footer line too. */
   emitNotice: (notice: Notice) => void;
+  /** Asks the poller to back off when a read meets a rate limit. */
+  backOff?: (failure: RateLimited) => void;
 }
 
 /** What the caller's Notes add to a commit's Diff: its boxes, and what it writes Notes through. */
@@ -76,6 +78,7 @@ export function createCommitDiffs(deps: CommitDiffDeps): CommitDiffs {
         }
       })
       .catch((error: unknown) => {
+        if (error instanceof RateLimited) deps.backOff?.(error);
         if (isShown(sha)) {
           const message = error instanceof Error ? error.message : String(error);
           errors.set(sha, message);
