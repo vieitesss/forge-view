@@ -274,6 +274,9 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       return true;
     }
     if (answer === "second" && plain) {
+      // Code has no History pane, so `gh` is consumed here rather than reaching the app's `h` or
+      // the tree below it.
+      if (input.text === "h") return true;
       if (input.text === "p") return showTab("prs");
       if (input.text === "i") return showTab("issues");
       if (wide) {
@@ -292,7 +295,8 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       chord.forget();
       return true;
     }
-    if (wide && input.name === "tab") return column.paneKey(input, frame);
+    // The column answers F, tab and the width keys wherever the keys sit at 150 columns or wider.
+    if (wide && column.paneKey(input, frame)) return true;
     if (wide && filesFocused()) return files.key(input);
     if (keyScrollBody(scroll, input, rememberWrap)) return true;
     if (plain && input.alone) {

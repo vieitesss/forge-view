@@ -1,4 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createTestApp } from "tui";
 
 import { fakeClock } from "../fake-clock.ts";
@@ -2415,6 +2418,162 @@ test("Code remembers the Files width and shows the rail when hidden, only at 150
   expect(screen.app.cell(30, 2).text).toBe("┐");
   expect(screen.app.cell(32, 2).text).toBe("┏");
   expect(screen.app.cell(148, 2).text).toBe("┓");
+});
+
+test("F hides and shows Code's Files pane from either pane, and moves the keys off a pane it hides", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["docs/", "docs/guide.md", "src/", "src/app.ts", "README.md"]);
+  const store = openStore(":memory:", fakeClock());
+  store.putSetting(DIFF_TREE_WIDTH_SETTING, "30");
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  const corners = (): string => {
+    screen.screen();
+    return `${screen.app.cell(1, 2).text}${screen.app.cell(32, 2).text}`;
+  };
+
+  // From the README, F hides Files and leaves the keys on the README, over the rail.
+  expect(corners()).toBe("┌┏");
+  screen.app.press("F");
+  expect(screen.text()).not.toContain("F Files");
+  expect(screen.app.cell(1, 2).text).toBe("F");
+  expect(screen.app.cell(3, 2).text).toBe("┏");
+  expect(store.setting(DIFF_TREE_SETTING)).toBe("hidden");
+
+  // F from the README brings Files back, with the width it had, and the keys stay on the README.
+  screen.app.press("F");
+  expect(corners()).toBe("┌┏");
+  expect(screen.app.cell(30, 2).text).toBe("┐");
+  expect(store.setting(DIFF_TREE_SETTING)).toBe("shown");
+
+  // From the Files pane, F hides it and hands the keys to the README.
+  screen.app.press("g");
+  screen.app.press("f");
+  expect(corners()).toBe("┏┌");
+  screen.app.press("F");
+  expect(screen.app.cell(1, 2).text).toBe("F");
+  expect(screen.app.cell(3, 2).text).toBe("┏");
+  expect(store.setting(DIFF_TREE_SETTING)).toBe("hidden");
+  screen.app.press("F");
+  expect(corners()).toBe("┌┏");
+
+  // H and gh are not keys on Code, from either pane; gh must not climb the open tree either.
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("space");
+  expect(screen.text()).toContain("guide.md");
+  const before = screen.text();
+  screen.app.press("H");
+  expect(screen.text()).toBe(before);
+  screen.app.press("g");
+  screen.app.press("h");
+  expect(screen.text()).toBe(before);
+  expect(trail(screen)).toContain("acme/busy");
+  screen.app.press("g");
+  screen.app.press("d");
+  const readme = screen.text();
+  screen.app.press("H");
+  screen.app.press("g");
+  screen.app.press("h");
+  expect(screen.text()).toBe(readme);
+  expect(trail(screen)).toContain("acme/busy");
+
+  // Below 150 columns Files is not drawn, and F writes nothing.
+  screen.app.resize(149, 24);
+  const narrow = screen.text();
+  expect(narrow).not.toContain("F Files");
+  screen.app.press("F");
+  expect(screen.text()).toBe(narrow);
+  expect(store.setting(DIFF_TREE_SETTING)).toBe("shown");
+});
+
+test("Code's width keys move the column from either pane at 150 columns, and do nothing at 149", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["src/", "src/app.ts", "README.md"]);
+  const store = openStore(":memory:", fakeClock());
+  store.putSetting(DIFF_TREE_WIDTH_SETTING, "30");
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  const edge = (): number => {
+    screen.screen();
+    const row = screen.screen()[2] ?? "";
+    for (let at = 2; at < row.length; at += 1) if (row[at] === "┐" || row[at] === "┓") return at;
+    return -1;
+  };
+
+  // From the README, `>` widens, `<` narrows and `=` resets to the share, each remembered.
+  expect(edge()).toBe(30);
+  screen.app.press(">");
+  expect(edge()).toBe(34);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("34");
+  screen.app.press("<");
+  expect(edge()).toBe(30);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("30");
+  screen.app.press("=");
+  expect(edge()).toBe(44);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("");
+
+  // From the Files pane the same keys move the same edge.
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press(">");
+  expect(edge()).toBe(48);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("48");
+  screen.app.press("<");
+  expect(edge()).toBe(44);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("44");
+
+  // At 149 columns there is no divider to size, and the keys write nothing.
+  screen.app.resize(149, 24);
+  const narrow = screen.text();
+  screen.app.press(">");
+  screen.app.press("<");
+  screen.app.press("=");
+  expect(screen.text()).toBe(narrow);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("44");
+});
+
+test("Code remembers hidden Files and the column width in a reopened store", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-view-code-pane-"));
+  const path = join(dir, "forge-view.db");
+  const readme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["src/", "src/app.ts", "README.md"]);
+  const cached = { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: tree } };
+  try {
+    const firstStore = openStore(path, fakeClock());
+    const first = await openCode(NO_COMMITS, { columns: 150, rows: 24, store: firstStore, cached });
+    first.app.press(">");
+    first.app.press("g");
+    first.app.press("f");
+    first.app.press("F");
+    expect(first.store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("48");
+    expect(first.store.setting(DIFF_TREE_SETTING)).toBe("hidden");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    first.store.close();
+
+    const secondStore = openStore(path, fakeClock());
+    const second = await openCode(NO_COMMITS, { columns: 150, rows: 24, store: secondStore, cached });
+    expect(second.text()).not.toContain("F Files");
+    expect(second.app.cell(1, 2).text).toBe("F");
+    expect(second.app.cell(3, 2).text).toBe("┏");
+
+    second.app.press("F");
+    expect(second.text()).toContain("F Files");
+    expect(second.app.cell(48, 2).text).toBe("┐");
+    expect(second.app.cell(50, 2).text).toBe("┏");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    second.store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("the README keeps its keys on Code at 150 columns beside Files", async () => {
