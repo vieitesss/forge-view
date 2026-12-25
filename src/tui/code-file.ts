@@ -365,7 +365,6 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     }
     generation += 1;
     reading = false;
-    ink = null;
     open.entry = entry;
     open.target = commit;
     loadEntry(entry, true);
