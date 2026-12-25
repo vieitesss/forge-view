@@ -3254,6 +3254,80 @@ test("a moved head says an open file is not in this commit when its path is gone
   expect(blobRequests(server.requests)).toEqual([]);
 });
 
+test("untracking closes an open file and a late read draws nothing", async () => {
+  const current = { sha: CODE_SHA };
+  const cachedReadme = readmeOf("# Cached README", "README.md");
+  const entry = { path: "app.ts", kind: "file" as const, sha: "slow-sha", size: 10 };
+  const gate = deferred<GhResponse>();
+  const requests: GhRequest[] = [];
+  const server = {
+    requests,
+    head: BRANCH_HEAD as DefaultBranchHead | null,
+    onRequest: (request: GhRequest): GhResponse | Promise<GhResponse> | undefined => {
+      if (request.path === COMMITS_PATH) return jsonAnswer([{ sha: current.sha }], 200, { etag: 'W/"head"' });
+      if (request.path === "repos/acme/busy/git/blobs/slow-sha") return gate.promise;
+      return undefined;
+    },
+  };
+  const screen = await liveCode(branchTransport(server), {
+    columns: 120,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: fileTree([entry]) } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  await screen.flush();
+  expect(blobRequests(requests)).toHaveLength(1);
+  expect(screen.text()).toContain("loading…");
+
+  expect(screen.store.untrack("acme/busy")).toBe(true);
+  const after = screen.text();
+  expect(after).toContain("not tracked");
+  expect(after).not.toContain("loading…");
+
+  gate.resolve(blobAnswer("late text"));
+  const settled = (await screen.flush()).join("\n");
+  expect(settled).toContain("not tracked");
+  expect(settled).not.toContain("late text");
+});
+
+test("a repository with no commits closes an open file", async () => {
+  const current: { sha: string | null } = { sha: CODE_SHA };
+  const oldReadme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const entry = { path: "app.ts", kind: "file" as const, sha: "app-sha", size: 10 };
+  const requests: GhRequest[] = [];
+  const server = {
+    requests,
+    head: BRANCH_HEAD as DefaultBranchHead | null,
+    onRequest: (request: GhRequest): GhResponse | undefined => {
+      if (request.path === COMMITS_PATH) {
+        return jsonAnswer(current.sha === null ? [] : [{ sha: current.sha }], 200, { etag: 'W/"head"' });
+      }
+      return undefined;
+    },
+  };
+  const screen = await liveCode(branchTransport(server), {
+    columns: 120,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: oldReadme, trees: { [CODE_SHA]: fileTree([entry]) } },
+  });
+  screen.store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: "old text\n" });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("old text");
+
+  server.head = null;
+  current.sha = null;
+  const after = await screen.pollText();
+  await screen.flush();
+  expect(after).toContain("This repository has no commits.");
+  expect(after).not.toContain("old text");
+  expect(after).not.toContain("main @");
+  expect(blobRequests(requests)).toEqual([]);
+});
+
 test("an open file wraps with blank gutters, shares the README's wrap setting, and steps sideways unwrapped", async () => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);

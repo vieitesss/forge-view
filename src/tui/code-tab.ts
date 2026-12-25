@@ -118,6 +118,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     retryRead = false;
     readmeSettled = false;
     files.clear();
+    file.close();
   }
 
   /** Reads the cache once, on the first draw: the head's README if it was kept, else whatever the
@@ -430,6 +431,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         retryRead = false;
         readmeSettled = false;
         files.clear();
+        file.close();
         return;
       }
       const next = await readReadme(deps.store, deps.repo, head.sha, deps.githubTransport, deps.clock);
