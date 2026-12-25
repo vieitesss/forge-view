@@ -458,7 +458,6 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       }
       if (history.key(input)) return true;
     } else if (commit.isOpen()) {
-      if (plain && input.alone && input.text === "a") return showReadme();
       const view = commit.view();
       if (filesFocused()) {
         if (view !== null) {
@@ -621,14 +620,13 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
 
   /** What the footer says the commit Diff answers: the Diff's read-only keys, without the Note
    * and box keys the commit view has no data for. */
-  const COMMIT_HINTS = "j k scroll · space fold · ] [ file · } { hunk · s split · w wrap · h l scroll · F files · a all changes";
+  const COMMIT_HINTS = "j k scroll · space fold · ] [ file · } { hunk · s split · w wrap · h l scroll · F files";
 
   /** The commit Diff's help tables: the Diff's sections that act on a commit's files. */
   const COMMIT_SECTIONS: readonly HelpSection[] = [
     {
       name: "Diff",
       entries: [
-        ["a", "close the commit and show the README"],
         ["] / [", "next / previous file"],
         ["} / {", "next / previous hunk"],
         ["zz / z space / z enter", "scroll so the cursor's row is centred, at the bottom, or at the top of the pane"],

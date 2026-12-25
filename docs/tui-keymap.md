@@ -279,7 +279,7 @@ The keys that work whichever pane has the focus.
 
 | Key | Action |
 |---|---|
-| `a` | return to the whole pull request's changes from a commit's Diff; on Code, close the commit and return to the README |
+| `a` | return to the whole pull request's changes from a commit's Diff |
 | `tab` / `shift+tab` | on the Item page, cycle the drawn panes History, Files and the right pane (see Item page); on the Local branch page, cycle Files, Diff and History skipping hidden ones; `shift+tab` walks the cycle backwards |
 | `space` | fold or unfold: a folder or a file in the tree, the file under the patch's cursor, or a Note's box |
 | `]`/`[` | next or previous file |

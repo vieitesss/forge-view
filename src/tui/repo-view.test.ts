@@ -5740,6 +5740,15 @@ test("Code closes a commit on esc, gr and a tab switch, and keeps its History ro
   expect(screen.app.cell(2, markedRow).bg).toBe(LIGHT.markBg);
   expect(banded.join("\n")).toContain("only in commit");
 
+  // `a` does nothing on a commit Diff and is listed nowhere.
+  screen.app.press("a");
+  expect(screen.text()).toContain("only in commit");
+  screen.app.press("?");
+  const commitHelp = screen.text();
+  expect((commitHelp.match(/close the commit and show the README/g) ?? []).length).toBe(1);
+  screen.app.press("escape");
+  expect(screen.screen().at(-1) ?? "").not.toContain("all changes");
+
   screen.app.press("escape");
   expect(screen.text()).toContain("Cached body.");
   expect(screen.text()).not.toContain("only in commit");
