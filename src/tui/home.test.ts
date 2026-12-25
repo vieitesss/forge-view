@@ -13,6 +13,7 @@ import { screenStack } from "./app.ts";
 import { COPIED_MS } from "./chrome.ts";
 import { tuiSettings } from "./debug.ts";
 import { writeDebugComment } from "./debug-testing.ts";
+import { NO_COMMITS } from "./github-testing.ts";
 import { homeScreen } from "./home.ts";
 import { show as showItem } from "./item-view-testing.ts";
 import { DARK, LIGHT, palette, usePalette } from "./palette.ts";
@@ -122,6 +123,7 @@ const show = (
     refreshMissing: (repos: readonly string[]): void => {
       missing.push([...repos]);
     },
+    backOff: () => {},
     localStatus: () => options.local?.() ?? [],
   };
   let redraw = (): void => {};
@@ -131,6 +133,7 @@ const show = (
     store: counted.store,
     poller,
     clock,
+    githubTransport: NO_COMMITS,
     open: (url: string) => {
       opened.push(url);
     },
@@ -1376,7 +1379,7 @@ test("r opens the repository of the Item the keys are on", async () => {
 
   expect(screen.screen()[0]).toContain("Home › acme/busy");
   // The repository's own screen: every open PR it holds, in-flight or not.
-  expect(screen.text()).toContain(" 1 PRs · open · 2");
+  expect(screen.text()).toContain(" 2 PRs · open · 2");
 });
 
 // The whole screen, so a layout change shows in the diff as the screen it draws: a blank line, a

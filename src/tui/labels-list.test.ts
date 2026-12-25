@@ -7,6 +7,7 @@ import type { Label } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
+import { NO_COMMITS } from "./github-testing.ts";
 import { homeScreen } from "./home.ts";
 import { detail, panesOf, show } from "./item-view-testing.ts";
 import { LIGHT, usePalette } from "./palette.ts";
@@ -42,8 +43,9 @@ const homeOn = (store: Store, options: { columns?: number; rows?: number } = {})
   });
   const home = homeScreen({
     store,
-    poller: { status: () => ({ repos: [], backedOffUntil: null }), refreshRepo: async () => {}, refreshMissing: () => {} },
+    poller: { status: () => ({ repos: [], backedOffUntil: null }), refreshRepo: async () => {}, refreshMissing: () => {}, backOff: () => {} },
     clock,
+    githubTransport: NO_COMMITS,
     open: () => {},
     redraw: () => redraw(),
     item: (repo, number) => {
@@ -133,6 +135,7 @@ test("t opens the Labels list over Home's Preview and the Repository view's", as
 
   const repo = await onHome([label("bug"), label("docs", "0075ca")]);
   repo.app.press("r");
+  repo.app.press("2");
   expect(repo.text()).toContain("PRs · open");
   expect(repo.text()).toContain("t Labels");
   repo.app.press("t");
@@ -145,7 +148,10 @@ test("t opens the Labels list over Home's Preview and the Repository view's", as
 test("t opens the Labels list over the list where no Preview is drawn", async () => {
   for (const view of ["home", "repo"]) {
     const screen = await onHome([label("bug")], { columns: PREVIEW_MIN_COLUMNS - 1, rows: 30 });
-    if (view === "repo") screen.app.press("r");
+    if (view === "repo") {
+      screen.app.press("r");
+      screen.app.press("2");
+    }
     expect(screen.text()).not.toContain("Preview");
     screen.app.press("t");
     expect(screen.text()).toContain("Labels of acme/busy#7");
@@ -312,7 +318,10 @@ test("`?` names the Labels list and its keys over it, and closing help returns t
 test("the Labels list closes when a refresh moves the focus off the Item it was opened on", async () => {
   for (const view of ["home", "repo"]) {
     const screen = await onHome([label("bug")]);
-    if (view === "repo") screen.app.press("r");
+    if (view === "repo") {
+      screen.app.press("r");
+      screen.app.press("2");
+    }
     screen.app.press("t");
     expect(screen.text()).toContain("Labels of acme/busy#7");
 

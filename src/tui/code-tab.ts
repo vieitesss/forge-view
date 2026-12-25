@@ -1,0 +1,250 @@
+// The Repository view's Code tab: the README of the default branch, drawn as Markdown in one pane.
+// What the cache holds is drawn at once; the head and then its README are read from GitHub in the
+// background, off the first frame's turn, and once per entry. A new head's README replaces the old
+// only when it lands. The scrolling body is the Item page's Overview's, shared in scroll-body.ts.
+
+import { text, wrap, type Frame, type Key, type Rect } from "tui";
+
+import type { Clock } from "../clock.ts";
+import { defaultBranchHead, readme as readReadme } from "../default-branch.ts";
+import { RateLimited, type DefaultBranchHead, type GhTransport, type Readme } from "../github/index.ts";
+import type { Store } from "../store/index.ts";
+import { drawPane, drawPaneMarks } from "./chrome.ts";
+import { gChord } from "./chord.ts";
+import type { PaneSink } from "./encode.ts";
+import { markdownLines } from "./markdown.ts";
+import { palette } from "./palette.ts";
+import { drawMarkdownBody, keyScrollBody, type ScrollBody } from "./scroll-body.ts";
+import type { Intent, RefreshPoller } from "./screen.ts";
+import { keepWrap, wrapOf } from "./wrap.ts";
+
+/** What the Code tab reads and writes: the store it caches in, the poller that fills the repository
+ * listing and takes rate limits, and the transport and clock every GitHub read runs through. */
+export interface CodeDeps {
+  store: Store;
+  repo: string;
+  poller: RefreshPoller;
+  clock: Clock;
+  open: (url: string) => void;
+  redraw: () => void;
+  githubTransport?: GhTransport;
+}
+
+export interface CodeTab {
+  draw(frame: Frame, box: Rect, log: PaneSink): void;
+  key(input: Key, frame: Frame, showTab: (tab: "prs" | "issues") => boolean): boolean | Intent;
+  /** Reads the default branch head and then its README, unless already reading or backed off. */
+  refresh(): Promise<void>;
+  /** The commit whose README is on screen, or null while none is. */
+  shownHead(): DefaultBranchHead | null;
+}
+
+/** The one-line states, and the README that replaces them once a commit's README is on screen. */
+type CodeView =
+  | { kind: "loading" | "no-commits" | "untracked" }
+  | { kind: "no-readme"; head: DefaultBranchHead }
+  | { kind: "readme"; head: DefaultBranchHead; readme: Readme };
+
+const LOADING = "loading…";
+const NO_README = "This commit has no README.";
+const NO_COMMITS = "This repository has no commits.";
+const TOO_LARGE = "README is too large to show — press o to open it on GitHub.";
+
+export function createCodeTab(deps: CodeDeps): CodeTab {
+  const lines = markdownLines();
+  const scroll: ScrollBody = {
+    top: 0,
+    max: 0,
+    page: 1,
+    wrap: wrapOf(deps.store),
+    left: 0,
+    leftmost: 0,
+  };
+  const chord = gChord();
+  let view: CodeView = { kind: "loading" };
+  let error: string | null = null;
+  let cacheRead = false;
+  let requested = false;
+  let reading = false;
+
+  const isTracked = (): boolean => deps.store.trackedRepositories().includes(deps.repo);
+  const rememberWrap = (wrap: boolean): void => keepWrap(deps.store, wrap);
+
+  /** Reads the cache once, on the first draw: the head's README if it was kept, else whatever the
+   * cache says about the head, else loading. */
+  function readCache(): void {
+    cacheRead = true;
+    if (!isTracked()) {
+      view = { kind: "untracked" };
+      return;
+    }
+    const head = deps.store.getDefaultBranchHead(deps.repo);
+    if (head === null) {
+      view = { kind: "loading" };
+      return;
+    }
+    if (head.value === null) {
+      view = { kind: "no-commits" };
+      return;
+    }
+    const cached = deps.store.getReadme(deps.repo, head.value.sha);
+    if (cached === null) {
+      view = { kind: "loading" };
+      return;
+    }
+    if (cached.value === null) {
+      view = { kind: "no-readme", head: head.value };
+      return;
+    }
+    view = { kind: "readme", head: head.value, readme: cached.value };
+  }
+
+  /** Keeps the body's wrapping in step with the store's shared setting, as the Preview does. */
+  function syncWrap(): void {
+    const wrap = wrapOf(deps.store);
+    if (wrap === scroll.wrap) return;
+    scroll.wrap = wrap;
+    scroll.left = 0;
+  }
+
+  /** One line in the pane's place: loading, no README, no commits, untracked or the README too
+   * large to inline. Wrapped to the pane and recorded as it is drawn. */
+  function drawState(frame: Frame, pane: Rect, message: string, log: PaneSink): void {
+    if (pane.rows <= 0 || pane.columns <= 0) return;
+    const muted = frame.styles.style(frame.theme.muted);
+    for (const [offset, line] of wrap(message, pane.columns).slice(0, pane.rows).entries()) {
+      text(frame, pane.x, pane.y + offset, line, muted, pane);
+      log.line(line);
+    }
+  }
+
+  /** The README on screen, as its path for the pane's title: the pane has no README yet to name. */
+  function titleOf(): string {
+    return view.kind === "readme" ? view.readme.path : "Code";
+  }
+
+  /** The README's GitHub page, when one is on screen. */
+  function urlOf(): string | null {
+    return view.kind === "readme" ? view.readme.htmlUrl : null;
+  }
+
+  function draw(frame: Frame, box: Rect, log: PaneSink): void {
+    if (!cacheRead) readCache();
+    // An untracked repository is drawn as untracked at once, even if it left the Allowlist after
+    // this view opened, and no read is started for it.
+    if (!isTracked()) view = { kind: "untracked" };
+    if (!requested) {
+      requested = true;
+      // Entering the view draws the cached content first; the read starts after this frame's turn,
+      // as the poller's own missing-repository fetch does.
+      if (isTracked()) setImmediate(() => void refresh());
+    }
+    syncWrap();
+    const title = titleOf();
+    log.open("code", box, { bd: "s", t: title });
+    const inner = drawPane(frame, box, { title, focused: true });
+    const failure =
+      error === null || inner.rows <= 0
+        ? []
+        : wrap(`could not refresh the default branch: ${error}`, inner.columns).slice(0, inner.rows);
+    const body: Rect = { ...inner, rows: Math.max(0, inner.rows - failure.length) };
+
+    if (view.kind === "readme" && view.readme.text !== null) {
+      drawMarkdownBody(scroll, frame, body, view.readme.text, lines, log);
+      drawPaneMarks(frame, box, { title, above: scroll.top, below: scroll.max - scroll.top });
+    } else {
+      const message =
+        view.kind === "readme"
+          ? TOO_LARGE
+          : view.kind === "no-readme"
+            ? NO_README
+            : view.kind === "no-commits"
+              ? NO_COMMITS
+              : view.kind === "untracked"
+                ? "not tracked"
+                : LOADING;
+      drawState(frame, body, message, log);
+    }
+    if (failure.length > 0) {
+      const bad = frame.styles.style({ fg: palette().tone.bad });
+      for (const [offset, line] of failure.entries()) {
+        text(frame, inner.x, inner.y + inner.rows - failure.length + offset, line, bad, inner);
+        log.line(line);
+      }
+    }
+  }
+
+  function key(input: Key, frame: Frame, showTab: (tab: "prs" | "issues") => boolean): boolean | Intent {
+    const plain = !input.ctrl && !input.alt;
+    const answer = chord.feed(input);
+    if (answer === "held") return true;
+    if (answer === "gg") {
+      scroll.top = 0;
+      return true;
+    }
+    if (answer === "second" && plain) {
+      if (input.text === "p") return showTab("prs");
+      if (input.text === "i") return showTab("issues");
+    }
+    if (keyScrollBody(scroll, input, rememberWrap)) return true;
+    if (plain && input.alone) {
+      const url = urlOf();
+      if (input.text === "o" && url !== null) {
+        deps.open(url);
+        return true;
+      }
+      if (input.text === "y" && url !== null) {
+        frame.copy(url);
+        return { kind: "copied", url };
+      }
+    }
+    return false;
+  }
+
+  async function refresh(): Promise<void> {
+    if (reading) return;
+    if (!isTracked()) {
+      view = { kind: "untracked" };
+      deps.redraw();
+      return;
+    }
+    // No read starts while the poller is backed off: a rate limit already asked for quiet.
+    if (deps.poller.status().backedOffUntil !== null) return;
+    reading = true;
+    error = null;
+    try {
+      const head = await defaultBranchHead(deps.store, deps.repo, deps.githubTransport, deps.clock);
+      if (!isTracked()) {
+        view = { kind: "untracked" };
+        return;
+      }
+      if (head === null) {
+        deps.store.putDefaultBranchHead(deps.repo, null);
+        view = { kind: "no-commits" };
+        return;
+      }
+      const next = await readReadme(deps.store, deps.repo, head.sha, deps.githubTransport, deps.clock);
+      if (!isTracked()) {
+        view = { kind: "untracked" };
+        return;
+      }
+      // The head row follows its README: a failed or interrupted README read leaves the last
+      // README's commit cached, so the next entry can draw that README at once.
+      deps.store.putDefaultBranchHead(deps.repo, head);
+      view = next === null ? { kind: "no-readme", head } : { kind: "readme", head, readme: next };
+    } catch (failure) {
+      if (failure instanceof RateLimited) deps.poller.backOff(failure);
+      error = failure instanceof Error ? failure.message : String(failure);
+    } finally {
+      reading = false;
+      deps.redraw();
+    }
+  }
+
+  return {
+    draw,
+    key,
+    refresh,
+    shownHead: () => (view.kind === "readme" || view.kind === "no-readme" ? view.head : null),
+  };
+}

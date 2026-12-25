@@ -5,6 +5,7 @@
 import type { Frame, Key, Rect } from "tui";
 
 import type { Clock } from "../clock.ts";
+import type { GhTransport } from "../github/index.ts";
 import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import type { Notice } from "./chrome.ts";
@@ -86,7 +87,7 @@ export type LocalBranchOpener = (repo: string, branch: string) => Screen | null;
  * the ask for the repositories the store has never fetched, which the poller starts itself, off
  * the asking frame's turn.
  */
-export type RefreshPoller = Pick<Poller, "status" | "refreshRepo" | "refreshMissing">;
+export type RefreshPoller = Pick<Poller, "status" | "refreshRepo" | "refreshMissing" | "backOff">;
 
 /** What Home reads from the poller: its GitHub status and, when the poller holds one, the Local
  * snapshot the Local loop keeps in memory. */
@@ -104,6 +105,8 @@ export interface ScreenDeps {
   open: (url: string) => void;
   /** Asks for another frame once work a key started has landed. */
   redraw: () => void;
+  /** The transport a screen's GitHub reads run through; the process's own by default. */
+  githubTransport?: GhTransport;
   /** Hands a timed notice to the app: its popup says it until its time is up or the next key. Held
    * notices stay the screen's footer, and a screen built without the app drops the notice. */
   emitNotice?: (notice: Notice) => void;

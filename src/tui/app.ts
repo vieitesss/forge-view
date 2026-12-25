@@ -479,7 +479,7 @@ export function tuiParts(deps: TuiDeps): TuiParts {
   // GitHub writes the screens already wake for do.
   stopLocal = poller.subscribeLocalChanges(() => redrawNow());
   const notices = createNoticeSlot();
-  const common: ScreenDeps & { poller: HomePoller } = { store, poller, clock, open: deps.open ?? openInBrowser, redraw: redrawNow, emitNotice: notices.emit };
+  const common: ScreenDeps & { poller: HomePoller } = { store, poller, clock, open: deps.open ?? openInBrowser, redraw: redrawNow, emitNotice: notices.emit, githubTransport: deps.githubTransport };
   // The Item page every list pushes, built once: it reads the poller's per-Item refresh and writes
   // the branch through src/github's Update branch.
   const transport = deps.githubTransport ?? defaultTransport;

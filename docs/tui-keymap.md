@@ -15,20 +15,20 @@ Everywhere outside a text field. The overlay keeps the keys that reach past the 
 
 | Key | Action |
 |---|---|
-| `j`/`k`, `↑`/`↓` | move in a list; scroll on a text screen (Overview, Diff) |
+| `j`/`k`, `↑`/`↓` | move in a list; scroll on a text screen (Overview, Diff, Code) |
 | `d`/`u`, `ctrl-d`/`ctrl-u` | move half a page, on the same target as `j`/`k` |
 | `gg` / `G` | first / last row or line |
 | `enter`, `l` | open the focused Item, repository header or Local branch row (lists); `l` unfolds (History, Diff tree) |
 | `h`, `esc` | go back by popping the navigation stack (Home does nothing; in History and Diff, `h` acts inside the pane and `esc` goes back) |
 | `J`/`K` | scroll the Preview one line |
 | `D`/`U` | scroll the Preview half a page |
-| `1`/`2`/`3`/`4` | switch tabs or panes: `1`/`2` on the Repository view and the Item page (an Issue has only those two), `3` for the Item's Diff, `4` for its Files tree; at 150 columns or wider on the Item page and the Local branch page `1`/`3` switch the right pane and `2`/`4` focus the left column's History and Files; below 150 columns the Local branch page's `2`/`3`/`4` are its History, Diff and Files |
+| `1`/`2`/`3`/`4` | switch tabs or panes: `1`/`2`/`3` on the Repository view (Code, PRs, Issues) and `1`/`2` on the Item page (an Issue has only those two), `3` for the Item's Diff, `4` for its Files tree; at 150 columns or wider on the Item page and the Local branch page `1`/`3` switch the right pane and `2`/`4` focus the left column's History and Files; below 150 columns the Local branch page's `2`/`3`/`4` are its History, Diff and Files |
 | `tab` / `shift+tab` | switch focus between the panes: the list and the Preview, the Item page's drawn panes at 150 columns or wider (or the Diff's panes Files and Diff below that), the Diff's panes Files, Diff and History, or the Local branch page's History, Files and right pane at 150 columns or wider (the Diff's Files tree and diff below that); `shift+tab` walks a cycle backwards |
 | `o` | open the thing under the cursor on GitHub |
 | `y` | copy a link to the thing under the cursor |
 | `p` | pin or unpin the focused issue (Home unpins a Pinned Issue; Repository view, Search results, and Item page pin or unpin) |
 | `/` | open Search |
-| `R` | reload what is on screen now (Item page and Diff reload that Item forced plus its repository listing; Repository view reloads that repository; Home reloads every repository Home shows; Local branch page reloads its branch's clone; Search does nothing) |
+| `R` | reload what is on screen now (Item page and Diff reload that Item forced plus its repository listing; Repository view reloads the default branch and that repository; Home reloads every repository Home shows; Local branch page reloads its branch's clone; Search does nothing) |
 | `?` | open the help overlay with every key for the current screen (`?` or `esc` closes it) |
 | `q` | quit on Home; go back everywhere else |
 | `ctrl-c` | quit (in Search, close Search) |
@@ -43,7 +43,7 @@ key until the comment is saved or thrown away. `ctrl-o` again throws it away fro
 offers it as `ctrl-o debug comment`, and `?` lists it under `Everywhere`, both only in Debug mode. See
 `GLOSSARY.md` for **Debug mode** and **Debug comment**.
 
-The top-right corner always shows the data age, such as `fetched 40s ago`: it is when Forge View fetched what is on screen, not when an Item changed on GitHub. After `R` it reads `reloading…`, then `fetched just now`. While GitHub's rate limit is spent it reads `GitHub rate limit: resumes HH:MM`. In Debug mode a `debug` mark stands before it, and while a Debug comment is pointed at or written the whole bar is the one the comment froze.
+The top-right corner always shows the data age, such as `fetched 40s ago`: it is when Forge View fetched what is on screen, not when an Item changed on GitHub. On the Code tab it names the commit whose README is on screen before the age (`main @ abc1234 · fetched 40s ago`). After `R` it reads `reloading…`, then `fetched just now`. While GitHub's rate limit is spent it reads `GitHub rate limit: resumes HH:MM`. In Debug mode a `debug` mark stands before it, and while a Debug comment is pointed at or written the whole bar is the one the comment froze.
 
 ## Debug pointing
 
@@ -104,21 +104,29 @@ Repository is watched — and the footer says the same.
 
 ## Repository view
 
+The view opens on Code, the README of the default branch, drawn as Markdown in one pane under the
+tabs. It draws the cached README at once and reads the head and then its README from GitHub in the
+background; the old README stays until the new one lands. The top-right corner names the commit on
+screen before the data age (`main @ abc1234 · fetched 4s ago`). A commit with no README, a repository
+with no commits, an untracked repository, a README too large to inline and a failed read each say so
+in the pane (a failed read keeps what was drawn and names the failure).
+
 | Key | Action |
 |---|---|
-| `enter`, `l` | open the Item |
-| `1`/`2`, `gp`/`gi` | switch between the PRs and Issues tabs |
+| `enter`, `l` | open the Item (PRs and Issues tabs) |
+| `1`/`2`/`3`, `gp`/`gi` | switch between the Code, PRs and Issues tabs (`gp`/`gi` reach PRs and Issues) |
+| `j`/`k`, `d`/`u`, `gg`/`G` | scroll the README on Code (`j`/`k`, `d`/`u`, `gg`/`G` as under Everywhere) |
 | `L` | open the focused Item's Links list, over the Preview |
 | `t` | open the focused Item's Labels list, over the Preview |
 | `tab` / `shift+tab` | switch focus between the list and the Preview |
 | `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
-| `w` | wrap the Preview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, the setting the Overview shares; on by default) |
-| `←` / `→` | step the Preview's code sideways by 4 columns while wrapping is off, with the keys in the Preview; the prose around it stays put |
-| `c` | toggle Open or Closed for the active tab only; the tab label shows which (`PRs · closed`) |
+| `w` | wrap the README's or Preview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, shared with the Overview; on by default) |
+| `←` / `→` | step the README's or Preview's code sideways by 4 columns while wrapping is off; the prose around it stays put |
+| `c` | toggle Open or Closed for the active list tab only; the tab label shows which (`PRs · closed`) |
 | `p` | pin or unpin the Issue |
 | `x` | untrack the repository, after `Untrack owner/name? y/n` |
-| `o` | open on GitHub |
-| `y` | copy the link |
+| `o` | open the focused Item or README on GitHub |
+| `y` | copy the link to the focused Item or README |
 
 ## Item page
 

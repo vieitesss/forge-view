@@ -85,6 +85,7 @@ const build = (
         refreshed.push(repo);
       },
       refreshMissing: () => {},
+      backOff: () => {},
       refreshItem: async () => false,
       start: () => {},
       refreshLocal: async () => {},
@@ -879,6 +880,7 @@ const onlySearch = (): {
       status: () => ({ repos: [], backedOffUntil: null }),
       refreshRepo: async () => {},
       refreshMissing: () => {},
+      backOff: () => {},
       refreshItem: async () => false,
       start: () => {},
       refreshLocal: async () => {},
@@ -1010,6 +1012,7 @@ test("Search builds its index once a pass, and a keystroke matches the query in 
       status: () => ({ repos: [], backedOffUntil: null }),
       refreshRepo: async () => {},
       refreshMissing: () => {},
+      backOff: () => {},
       refreshItem: async () => false,
       start: () => {},
       refreshLocal: async () => {},

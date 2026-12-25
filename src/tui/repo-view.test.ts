@@ -3,13 +3,14 @@ import { createTestApp } from "tui";
 
 import { fakeClock } from "../fake-clock.ts";
 import { issue, listing, pr } from "../fixtures.ts";
-import type { RepoItems } from "../github/index.ts";
+import { RateLimited, type DefaultBranchHead, type GhRequest, type GhResponse, type GhTransport, type Readme, type RepoItems } from "../github/index.ts";
 import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
 import { tuiSettings } from "./debug.ts";
 import { expectCommentFits, paneOf, panesOf, writeDebugComment as debugComment } from "./debug-testing.ts";
+import { NO_COMMITS } from "./github-testing.ts";
 import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
 import { LIGHT } from "./palette.ts";
@@ -31,21 +32,36 @@ interface Screen {
   type: (words: string) => string;
   screen: () => string[];
   text: () => string;
+  /** Lets the background reads a frame started run, then draws what they landed. */
+  tick: () => Promise<string[]>;
 }
 
 /** Home on a test app, as src/tui/home.test.ts builds it, for a Repository view pushed over it. One
  * in Debug mode when `debug` is set, so `ctrl-o` writes a Debug comment into `written`. */
-const show = (options: { columns?: number; rows?: number; errors?: Record<string, string>; debug?: boolean } = {}): Screen => {
-  const clock = fakeClock();
-  const store = openStore(":memory:", clock);
+const show = (
+  options: {
+    columns?: number;
+    rows?: number;
+    errors?: Record<string, string>;
+    debug?: boolean;
+    githubTransport?: GhTransport;
+    backedOffUntil?: number;
+    onBackOff?: (error: RateLimited) => void;
+    store?: Store;
+    clock?: ReturnType<typeof fakeClock>;
+  } = {},
+): Screen => {
+  const clock = options.clock ?? fakeClock();
+  const store = options.store ?? openStore(":memory:", clock);
   const refreshed: string[] = [];
   const missing: string[][] = [];
   const opened: string[] = [];
   const written: { fileName: string; text: string }[] = [];
+  let backedOffUntil: number | null = options.backedOffUntil ?? null;
   const poller = {
     status: () => ({
       repos: store.trackedRepositories().map((repo) => ({ repo, lastSuccessAt: null, lastError: options.errors?.[repo] ?? null })),
-      backedOffUntil: null,
+      backedOffUntil: backedOffUntil !== null && clock() < backedOffUntil ? new Date(backedOffUntil) : null,
     }),
     refreshRepo: async (repo: string): Promise<void> => {
       refreshed.push(repo);
@@ -53,6 +69,11 @@ const show = (options: { columns?: number; rows?: number; errors?: Record<string
     // The poller, not the frame, starts what a draw found uncached: this fake only records the ask.
     refreshMissing: (repos: readonly string[]): void => {
       missing.push([...repos]);
+    },
+    backOff: (error: RateLimited): void => {
+      const reset = error.resetAt?.getTime();
+      backedOffUntil = reset !== undefined && Number.isFinite(reset) ? reset : clock() + 60_000;
+      options.onBackOff?.(error);
     },
   };
   let redraw = (): void => {};
@@ -66,6 +87,7 @@ const show = (options: { columns?: number; rows?: number; errors?: Record<string
     // trail is the stub's own ref. It names itself as the real page does, `owner/name#314`.
     item: (repo, number) => ({ breadcrumb: () => [`${repo}#${number}`], draw: () => null, key: () => false, hints: () => "", encode: () => ({ stack: { s: "item" }, panes: [] }), helpTitle: () => "", help: () => [] }),
     localBranch: (repo, branch) => ({ breadcrumb: () => [repo, branch], draw: () => null, key: () => false, hints: () => "", encode: () => ({ stack: { s: "local" }, panes: [] }), helpTitle: () => "", help: () => [] }),
+    githubTransport: options.githubTransport ?? NO_COMMITS,
   });
   const stack = screenStack(home, {
     quit: () => {},
@@ -94,24 +116,126 @@ const show = (options: { columns?: number; rows?: number; errors?: Record<string
     app.type(words);
     return settle().join("\n");
   };
-  return { app, store, clock, refreshed, missing, opened, written, press, type, screen: () => settle(), text: () => settle().join("\n") };
+  const tick = async (): Promise<string[]> => {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    app.frame.redraw();
+    app.settle();
+    return app.screen();
+  };
+  return { app, store, clock, refreshed, missing, opened, written, press, type, screen: () => settle(), text: () => settle().join("\n"), tick };
 };
 
 /**
  * A Repository view on the test app: `acme/busy` holds one In-flight PR, so `r` on it pushes the
  * repository — the way the owner opens one.
  */
-const repoView = async (options: { columns?: number; rows?: number; debug?: boolean } = {}, extra: Partial<RepoItems> = {}): Promise<Screen> => {
+const repoView = async (
+  options: { columns?: number; rows?: number; debug?: boolean } = {},
+  extra: Partial<RepoItems> = {},
+  tab: "code" | "prs" | "issues" = "prs",
+): Promise<Screen> => {
   const screen = show(options);
   screen.store.track("acme/busy");
   await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })], extra));
   screen.text();
   screen.app.press("r");
   screen.text();
+  if (tab === "prs") screen.app.press("2");
+  if (tab === "issues") screen.app.press("3");
+  screen.text();
   return screen;
 };
 
-/** The row the breadcrumb is on: the top bar, where the screen says where the owner is. */
+
+const CODE_SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+const NEXT_SHA = "b2c3d4e5f60718293a4b5c6d7e8f90123456789a";
+const BRANCH_HEAD: DefaultBranchHead = { name: "main", sha: CODE_SHA };
+
+/** The README GitHub answers for a commit, with a link its repo and path build. */
+const readmeOf = (text: string | null, path = "README.md", sha = CODE_SHA): Readme => ({
+  path,
+  text,
+  htmlUrl: `https://github.com/acme/busy/blob/${sha}/${path}`,
+});
+
+const jsonAnswer = (body: unknown, status = 200, headers: Record<string, string> = {}): GhResponse => ({
+  status,
+  body: typeof body === "string" ? body : JSON.stringify(body),
+  stderr: "",
+  headers,
+});
+
+const headAnswer = (head: DefaultBranchHead | null): GhResponse =>
+  jsonAnswer({ data: { repository: { defaultBranchRef: head === null ? null : { name: head.name, target: { oid: head.sha } } } } });
+
+const readmeAnswer = (readme: Readme | null): GhResponse =>
+  readme === null
+    ? jsonAnswer("not found", 404)
+    : jsonAnswer({ path: readme.path, content: readme.text === null ? null : Buffer.from(readme.text).toString("base64"), html_url: readme.htmlUrl });
+
+/** A fake GitHub that answers the default branch head, its READMEs and commits, recording every
+ * request. `onRequest` may answer one itself, as a failure or a gate the test opens later. */
+const branchTransport = (options: {
+  requests: GhRequest[];
+  head?: DefaultBranchHead | null;
+  readmes?: Record<string, Readme | null>;
+  onRequest?: (request: GhRequest) => GhResponse | Promise<GhResponse> | undefined;
+}): GhTransport =>
+  async (request) => {
+    options.requests.push(request);
+    const override = await options.onRequest?.(request);
+    if (override !== undefined) return override;
+    if (request.path === "graphql") return headAnswer(options.head === undefined ? BRANCH_HEAD : options.head);
+    const ref = /^repos\/acme\/busy\/readme\?ref=(.+)$/.exec(request.path)?.[1];
+    if (ref !== undefined) return readmeAnswer(options.readmes?.[ref] ?? null);
+    if (request.path.startsWith("repos/acme/busy/commits/")) return jsonAnswer({ sha: CODE_SHA });
+    return jsonAnswer("not found", 404);
+  };
+
+const deferred = <T,>(): { promise: Promise<T>; resolve: (value: T) => void } => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
+
+/** A Repository view on Code, over a cache the test fills before the view opens. */
+const openCode = async (
+  transport: GhTransport,
+  setup: {
+    columns?: number;
+    rows?: number;
+    debug?: boolean;
+    cached?: { head: DefaultBranchHead | null; readme?: Readme | null };
+    onBackOff?: (error: RateLimited) => void;
+    store?: Store;
+    clock?: ReturnType<typeof fakeClock>;
+  } = {},
+): Promise<Screen> => {
+  const screen = show({
+    columns: setup.columns,
+    rows: setup.rows,
+    debug: setup.debug,
+    githubTransport: transport,
+    onBackOff: setup.onBackOff,
+    store: setup.store,
+    clock: setup.clock,
+  });
+  screen.store.track("acme/busy");
+  await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
+  if (setup.cached) {
+    screen.store.putDefaultBranchHead("acme/busy", setup.cached.head);
+    if ("readme" in setup.cached && setup.cached.head !== null) {
+      screen.store.putReadme("acme/busy", setup.cached.head.sha, setup.cached.readme ?? null);
+    }
+  }
+  screen.text();
+  screen.app.press("r");
+  screen.text();
+  return screen;
+};
+
 const trail = (screen: Screen): string => screen.screen()[0] ?? "";
 
 test("a repository view draws its breadcrumb, its two tabs with their counts, and the open list's Items", async () => {
@@ -121,8 +245,8 @@ test("a repository view draws its breadcrumb, its two tabs with their counts, an
 
   expect(trail(screen)).toContain("Home › acme/busy");
   // Each tab shows its number, its own list and that list's count: PRs open, Issues open.
-  expect(text).toContain(" 1 PRs · open · 1");
-  expect(text).toContain(" 2 Issues · open · 1");
+  expect(text).toContain(" 2 PRs · open · 1");
+  expect(text).toContain(" 3 Issues · open · 1");
   // The title, whole, and its flags at the list's right edge.
   expect(text).toContain("#7 Fix the thing");
   // The Preview beside the list is the focused Item's.
@@ -140,19 +264,20 @@ test("the tab row draws each tab's number, the active one inverse, and the list 
   };
   // The tabs as the Item page draws them: each with the number that opens it, two blank columns
   // apart, the row starting at the list's left edge rather than the Items' glyph column.
-  const first = " 1 PRs · open · 1 ";
-  const second = " 2 Issues · open · 0 ";
-  expect(screen.screen()[at("PRs · open").y]?.trimEnd()).toBe(`${first}  ${second}`.trimEnd());
-  expect(at("1 PRs").x).toBe(1);
+  expect(screen.screen()[at("PRs · open").y]?.trimEnd()).toBe(
+    " 1 Code    2 PRs · open · 1    3 Issues · open · 0",
+  );
+  expect(at("1 Code").x).toBe(1);
   // The strip stands over the list's box, not inside it: the box's top border is the row below.
   expect(screen.app.cell(0, at("PRs · open").y + 1).text).toBe("┏");
-  // The active tab is drawn inverse, the other muted.
+  // The active tab is drawn inverse, the others muted.
+  expect(screen.app.cell(at("Code").x, at("Code").y).dim).toBe(true);
   expect(screen.app.cell(at("PRs · open").x, at("PRs · open").y).inverse).toBe(true);
   expect(screen.app.cell(at("Issues · open").x, at("Issues · open").y).dim).toBe(true);
   // The list's first Item sits under the box's border, two columns in.
   expect(screen.screen()[at("PRs · open").y + 2]).toContain("#7 Fix the thing");
 
-  screen.app.press("2");
+  screen.app.press("3");
 
   expect(at("Issues · open").x).toBeGreaterThan(at("PRs · open").x);
   expect(screen.app.cell(at("PRs · open").x, at("PRs · open").y).dim).toBe(true);
@@ -166,24 +291,34 @@ test("a tab whose list is not cached says its name and list, with no count to be
 
   const row = screen.screen().find((line) => line.includes("PRs · open")) ?? "";
 
-  expect(row.trimEnd()).toBe([" 1 PRs · open ", " 2 Issues · open "].join("  ").trimEnd());
+  expect(row.trimEnd()).toBe([" 1 Code ", " 2 PRs · open ", " 3 Issues · open "].join("  ").trimEnd());
 });
 
-test("1 and 2 switch tabs, and c toggles only the tab on screen", async () => {
-  const screen = await repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)], closedPRsLast30Days: [pr("acme/busy", 5, { state: "MERGED" }), pr("acme/busy", 6, { state: "CLOSED" })] });
+test("1, 2 and 3 switch tabs, and c toggles only the tab on screen", async () => {
+  const screen = await repoView(
+    { columns: 120, rows: 30 },
+    { openIssues: [issue("acme/busy", 12)], closedPRsLast30Days: [pr("acme/busy", 5, { state: "MERGED" }), pr("acme/busy", 6, { state: "CLOSED" })] },
+  );
 
-  screen.app.press("2");
-  expect(screen.text()).toContain(" 2 Issues · open · 1");
+  screen.app.press("3");
+  expect(screen.text()).toContain(" 3 Issues · open · 1");
 
   screen.app.press("c");
-  expect(screen.text()).toContain(" 2 Issues · closed · 0");
+  expect(screen.text()).toContain(" 3 Issues · closed · 0");
 
   // The PRs tab kept its own list: `c` changed only the tab that was on screen.
-  screen.app.press("1");
-  expect(screen.text()).toContain(" 1 PRs · open · 1");
+  screen.app.press("2");
+  expect(screen.text()).toContain(" 2 PRs · open · 1");
 
   screen.app.press("c");
-  expect(screen.text()).toContain(" 1 PRs · closed · 2");
+  expect(screen.text()).toContain(" 2 PRs · closed · 2");
+  expect(screen.text()).toContain("#5 PR 5");
+
+  // `1` is Code, with its own pane, and the closed PRs are still there when `2` comes back.
+  screen.app.press("1");
+  expect(screen.text()).toContain("┏ Code");
+  expect(screen.text()).not.toContain("#5 PR 5");
+  screen.app.press("2");
   expect(screen.text()).toContain("#5 PR 5");
 });
 
@@ -199,7 +334,7 @@ test("an empty list says src/repo.ts's words, and the closed ones say how far ba
   expect(screen.text()).toContain(NO_CLOSED_PRS);
   expect(screen.text()).toContain(CLOSED_WINDOW);
 
-  screen.app.press("2");
+  screen.app.press("3");
   expect(screen.text()).toContain(NO_OPEN_ISSUES);
 
   screen.app.press("c");
@@ -225,6 +360,7 @@ test("the Preview shows a dependabot body's Markdown, its closed details, and no
   await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Bump tar from 7.5.23 to 7.5.24", body })]));
   screen.text();
   screen.app.press("r");
+  screen.app.press("2");
 
   const text = screen.text();
   expect(text).not.toMatch(/<\/?[a-z][a-z0-9-]*(\s[^<>]*)?>/i);
@@ -256,7 +392,7 @@ test("R reloads this repository, and the corner says so until it lands", async (
 
 test("p pins the focused open Issue and unpins it again", async () => {
   const screen = await repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)] });
-  screen.app.press("2");
+  screen.app.press("3");
 
   screen.app.press("p");
   expect(screen.store.pins()).toEqual([{ repo: "acme/busy", number: 12 }]);
@@ -267,7 +403,7 @@ test("p pins the focused open Issue and unpins it again", async () => {
 
 test("a Pinned Issue's second row ends with a pin at the list's right edge, and `p` adds and removes it", async () => {
   const screen = await repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)] });
-  screen.app.press("2");
+  screen.app.press("3");
 
   // The list's last inner column is two before the blank column off the Preview's box.
   const lines = screen.screen();
@@ -288,9 +424,9 @@ test("a Pinned Issue's second row ends with a pin at the list's right edge, and 
 
 test("a PR never carries the pin, though an Issue in its repository is pinned", async () => {
   const screen = await repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)] });
-  screen.app.press("2");
+  screen.app.press("3");
   screen.app.press("p");
-  screen.app.press("1");
+  screen.app.press("2");
 
   const lines = screen.screen();
   const box = (lines.find((line) => line.includes("┌ Preview ─")) ?? "").indexOf("┌");
@@ -305,7 +441,7 @@ test("a PR never carries the pin, though an Issue in its repository is pinned", 
 test("a narrow list keeps the pin and cuts the author and age before it", async () => {
   const author = "an-author-whose-name-runs-on-well-past-the-column-the-pin-takes-and-then-keeps-going-past-the-lists-edge";
   const screen = await repoView({ columns: PREVIEW_MIN_COLUMNS - 1, rows: 30 }, { openIssues: [issue("acme/busy", 12, { author })] });
-  screen.app.press("2");
+  screen.app.press("3");
   screen.app.press("p");
 
   const lines = screen.screen();
@@ -331,7 +467,7 @@ test("enter on an Item opens its page: the trail says which Item, and `esc` is t
 
   expect(trail(screen)).toContain("Home › acme/busy");
   expect(trail(screen)).not.toContain("#7");
-  expect(screen.text()).toContain(" 1 PRs · open · 1");
+  expect(screen.text()).toContain(" 2 PRs · open · 1");
 });
 
 test("x asks before untracking, and y untracks the repository and goes back to Home", async () => {
@@ -384,6 +520,7 @@ test("a repository nothing has cached says why its fetch failed, before the firs
   // Home draws the repository it cannot fill; `r` opens the view over the same nothing.
   screen.text();
   screen.app.press("r");
+  screen.app.press("2");
 
   expect(screen.text()).toContain("could not refresh: HTTP 502");
 });
@@ -432,20 +569,20 @@ test("the repository view fits 200x40", async () => {
   const wide = await repoView({ columns: 200, rows: 40 }, { openIssues: [issue("acme/busy", 12)] });
 
   for (const line of wide.screen()) expect([...line].length).toBeLessThanOrEqual(200);
-  expect(wide.text()).toContain(" 1 PRs · open · 1");
+  expect(wide.text()).toContain(" 2 PRs · open · 1");
 });
 
 test("a narrow terminal cuts the tab row cleanly, as the Item page's tabs are", async () => {
-  const screen = await repoView({ columns: 30, rows: 30 });
+  const screen = await repoView({ columns: 25, rows: 30 });
   /** The row the two tabs are on. */
   const strip = (): string => screen.screen().find((line) => line.includes("PRs · open")) ?? "";
 
-  // The first tab fits whole; the second is cut at the row's edge with an ellipsis, never past it.
-  expect(strip()).toStartWith(" 1 PRs · open · 1");
-  expect(strip()).toContain(" 2 Iss");
+  // Code fits whole; the tabs after it are cut at the row's edge with an ellipsis, never past it.
+  expect(strip()).toStartWith(" 1 Code");
+  expect(strip()).toContain(" 2 PRs ·");
   expect(strip()).toEndWith("…");
-  expect([...strip()].length).toBeLessThanOrEqual(30);
-  for (const line of screen.screen()) expect([...line].length).toBeLessThanOrEqual(30);
+  expect([...strip()].length).toBeLessThanOrEqual(25);
+  for (const line of screen.screen()) expect([...line].length).toBeLessThanOrEqual(25);
 });
 
 test("tab and shift+tab switch the keys between the list and the Preview, and switch no tab", async () => {
@@ -521,7 +658,7 @@ test("gp shows the PRs tab and gi the Issues tab, and `gg` still goes to the fir
   expect(title()).toBe("Open PRs");
 
   // `gg` is still the list's start, past the tab chord the one `g` could have begun.
-  screen.app.press("2");
+  screen.app.press("3");
   screen.app.press("G");
   expect(focused(13)).toBe(true);
   screen.app.press("g");
@@ -533,7 +670,7 @@ test("the footer is the screen's own keys, then the ones every screen answers", 
   const screen = await repoView({ columns: 160, rows: 30 });
 
   expect(screen.screen().at(-1)).toBe(
-    "j/k move · enter open · L Links · t Labels · 1/2 gp/gi · c open/closed · x untrack · tab preview · o y link · R reload · / search · ? help · q back",
+    "j/k move · enter open · L Links · t Labels · 1/2/3 gp/gi · c open/closed · x untrack · tab preview · o y link · R reload · / search · ? help · q back",
   );
 });
 
@@ -591,6 +728,7 @@ const linked = async (columns = 140, rows = 24): Promise<Screen> => {
   );
   screen.text();
   screen.app.press("r");
+  screen.app.press("2");
   screen.text();
   return screen;
 };
@@ -672,7 +810,7 @@ test("the Preview's box stands a blank column off the list, as Home's does", asy
     { columns: 120, rows: 24 },
     { openIssues: [issue("acme/busy", 12, { title: "Provisioner fails with 401 after the GitHub App token expires" })] },
   );
-  screen.app.press("2");
+  screen.app.press("3");
 
   const lines = screen.screen();
   const box = (lines.find((line) => line.includes("┌ Preview ─")) ?? "").indexOf("┌");
@@ -702,7 +840,7 @@ test("the Preview's box starts on the list's top border row, so the tab row stan
 test("the Preview's last body line is reachable with D and J in its shorter box", async () => {
   const body = Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the body.`).join("\n\n");
   const screen = await repoView({ columns: 120, rows: 24 }, { openIssues: [issue("acme/busy", 12, { body })] });
-  screen.app.press("2");
+  screen.app.press("3");
 
   // Its last line starts past the box's foot, and the box says how many lines are below it.
   expect(screen.text()).not.toContain("Line 60 of the body.");
@@ -727,7 +865,7 @@ test("a repository view draws the whole screen", async () => {
 
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home › acme/busy                                                                                        fetched just now
-     1 PRs · open · 1    2 Issues · open · 1
+     1 Code    2 PRs · open · 1    3 Issues · open · 1
     ┏ Open PRs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ Preview ───────────────────────────────────────────┐
     ┃   #7 Fix the thing                                          ┃ │ open    acme/busy#7                               │
     ┃    owner · 6m ago                                             ┃ │Fix the thing                                       │
@@ -749,7 +887,7 @@ test("a repository view draws the whole screen", async () => {
     ┃                                                               ┃ │                                                    │
     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j/k move · enter open · L Links · t Labels · 1/2 gp/gi · o y link · R reload · / search · ? help · q back"
+    j/k move · enter open · L Links · t Labels · 1/2/3 gp/gi · o y link · R reload · / search · ? help · q back"
   `);
 });
 
@@ -772,11 +910,11 @@ test("the list's border names the list the tab shows, and the Preview beside it 
   expect(title()).toBe("Open PRs");
 
   // Another tab, and the other list of the tab on screen, each rename the pane.
-  screen.app.press("2");
+  screen.app.press("3");
   expect(title()).toBe("Open Issues");
   screen.app.press("c");
   expect(title()).toBe("Closed Issues");
-  screen.app.press("1");
+  screen.app.press("2");
   expect(title()).toBe("Open PRs");
   screen.app.press("c");
   expect(title()).toBe("Closed PRs");
@@ -801,7 +939,7 @@ test("`?` names the screen and groups its keys, and lists every key the reposito
     expect(box).toContain("Help: ? or esc close");
     for (const name of ["Everywhere", "Repository view"]) expect(box).toContain(name);
     // Every key this screen answers, once: the ones the app keeps on every screen, then its own.
-    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q h esc", "ctrl-c", "enter l", "1 2, gp gi", "c", "p", "x", "o", "y"]) {
+    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q h esc", "ctrl-c", "enter l", "1 2 3, gp gi", "c", "p", "x", "o", "y"]) {
       expect(box).toContain(key);
     }
     // The Preview's keys only while a Preview is beside the list: 80 columns leaves it out, and
@@ -838,7 +976,7 @@ test("a Repository view writes its stack and its panes as a Debug comment", asyn
   );
   // Another tab, the other list of it, and the keys moved into the Preview: the three fields that
   // differ from their defaults, under the repository the screen is.
-  screen.app.press("2");
+  screen.app.press("3");
   screen.app.press("c");
   screen.app.press("tab");
   screen.text();
@@ -876,4 +1014,517 @@ test("a Repository view writes its stack and its panes as a Debug comment", asyn
   expect([preBox[0], preBox[1]]).toEqual([border.indexOf("┏"), top]);
   expect(preBox[0] + preBox[2] - 1).toBe(border.indexOf("┓"));
   expect(preBox[1] + preBox[3] - 1).toBe(lastRow("┗"));
+});
+
+test("Code opens on the cached README at once, then reads the head once after the first frame", async () => {
+  const requests: GhRequest[] = [];
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "docs/README.md");
+  const screen = await openCode(
+    branchTransport({ requests, head: BRANCH_HEAD, readmes: { [CODE_SHA]: cachedReadme } }),
+    { columns: 140, rows: 30, cached: { head: BRANCH_HEAD, readme: cachedReadme } },
+  );
+
+  // The first frame draws what the cache holds, and leaves the read for a later turn.
+  const first = screen.text();
+  expect(requests).toEqual([]);
+  expect(first).toContain("docs/README.md");
+  expect(first).toContain("Cached README");
+  expect(first).toContain("Cached body.");
+  expect(first).toContain("main @ a1b2c3d · fetched just now");
+  const tabRow = screen.screen()[1] ?? "";
+  expect(screen.app.cell(tabRow.indexOf("Code"), 1).inverse).toBe(true);
+
+  const after = (await screen.tick()).join("\n");
+  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual(["POST graphql"]);
+  expect(after).toContain("Cached body.");
+  expect(after).toContain("main @ a1b2c3d · fetched just now");
+
+  // Once per entry: no redraw or tab trip asks GitHub again.
+  await screen.tick();
+  screen.app.press("2");
+  screen.app.press("1");
+  await screen.tick();
+  expect(requests).toHaveLength(1);
+});
+
+test("R twice while a Code read is in flight makes one head request", async () => {
+  const requests: GhRequest[] = [];
+  const gate = deferred<GhResponse>();
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.");
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    onRequest: (request) => (request.path === "graphql" ? gate.promise : undefined),
+  });
+  const screen = await openCode(transport, { columns: 120, rows: 30, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+
+  // The first frame's read reaches the head request and waits there.
+  await screen.tick();
+  const headRequests = (): number => requests.filter((request) => request.path === "graphql").length;
+  expect(headRequests()).toBe(1);
+
+  // Each R asks to reload while that read is in flight; both must wait for it, not start another.
+  screen.app.press("R");
+  screen.app.press("R");
+  expect(headRequests()).toBe(1);
+
+  gate.resolve(headAnswer(BRANCH_HEAD));
+  const after = (await screen.tick()).join("\n");
+  expect(headRequests()).toBe(1);
+  expect(after).toContain("Cached body.");
+  expect(after).not.toContain("could not refresh");
+});
+
+test("Code says loading until its head and README arrive, and says a commit has no README", async () => {
+  const requests: GhRequest[] = [];
+  const screen = await openCode(branchTransport({ requests, head: BRANCH_HEAD }), { columns: 120, rows: 30 });
+
+  const first = screen.text();
+  expect(first).toContain("┏ Code");
+  expect(first).toContain("loading…");
+  expect(trail(screen)).not.toContain("main @");
+  expect(requests).toEqual([]);
+
+  const after = (await screen.tick()).join("\n");
+  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+    "POST graphql",
+    `GET repos/acme/busy/readme?ref=${CODE_SHA}`,
+    `GET repos/acme/busy/commits/${CODE_SHA}`,
+  ]);
+  expect(after).toContain("This commit has no README.");
+  expect(after).not.toContain("loading…");
+  expect(trail(screen)).toContain("main @ a1b2c3d");
+});
+
+test("Code says a repository has no commits, and makes no README request", async () => {
+  const requests: GhRequest[] = [];
+  const screen = await openCode(branchTransport({ requests, head: null }), { columns: 120, rows: 30 });
+
+  expect(screen.text()).toContain("loading…");
+  expect(screen.text()).not.toContain("This repository has no commits.");
+
+  const after = (await screen.tick()).join("\n");
+  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual(["POST graphql"]);
+  expect(after).toContain("This repository has no commits.");
+  expect(trail(screen)).not.toContain("main @");
+});
+
+test("Code says a cached commit has no README at once and only checks its head", async () => {
+  const requests: GhRequest[] = [];
+  const screen = await openCode(branchTransport({ requests, head: BRANCH_HEAD }), {
+    columns: 120,
+    rows: 30,
+    cached: { head: BRANCH_HEAD, readme: null },
+  });
+
+  expect(screen.text()).toContain("This commit has no README.");
+  expect(trail(screen)).toContain("main @ a1b2c3d");
+  expect(requests).toEqual([]);
+
+  const after = (await screen.tick()).join("\n");
+  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual(["POST graphql"]);
+  expect(after).toContain("This commit has no README.");
+  expect(trail(screen)).toContain("main @ a1b2c3d");
+});
+
+test("Code says a cached commit has no commits", async () => {
+  const requests: GhRequest[] = [];
+  const screen = await openCode(branchTransport({ requests, head: null }), {
+    columns: 120,
+    rows: 30,
+    cached: { head: null },
+  });
+
+  expect(screen.text()).toContain("This repository has no commits.");
+  await screen.tick();
+  expect(screen.text()).toContain("This repository has no commits.");
+});
+
+test("Code says README is too large, titles it with its path, and still opens and copies it", async () => {
+  const requests: GhRequest[] = [];
+  const cachedReadme = readmeOf(null, "README.md");
+  const screen = await openCode(
+    branchTransport({ requests, head: BRANCH_HEAD, readmes: { [CODE_SHA]: cachedReadme } }),
+    { columns: 120, rows: 30, cached: { head: BRANCH_HEAD, readme: cachedReadme } },
+  );
+  await screen.tick();
+
+  const text = screen.text();
+  expect(text).toContain("┏ README.md");
+  expect(text).toContain("README is too large to show — press o to open it on GitHub.");
+  expect(text).toContain("main @ a1b2c3d · fetched just now");
+
+  screen.app.press("o");
+  expect(screen.opened).toEqual([cachedReadme.htmlUrl]);
+  screen.app.press("y");
+  expect(screen.app.copied()).toEqual([cachedReadme.htmlUrl]);
+});
+
+test("Code says not tracked and makes no request once the repository leaves the Allowlist", async () => {
+  const requests: GhRequest[] = [];
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const screen = await openCode(
+    branchTransport({ requests, head: BRANCH_HEAD, readmes: { [CODE_SHA]: cachedReadme } }),
+    { columns: 120, rows: 30, cached: { head: BRANCH_HEAD, readme: cachedReadme } },
+  );
+  expect(screen.text()).toContain("Cached body.");
+
+  screen.store.untrack("acme/busy");
+  const after = screen.text();
+  expect(after).toContain("not tracked");
+  expect(after).not.toContain("Cached body.");
+  expect(trail(screen)).not.toContain("main @");
+  await screen.tick();
+  expect(requests).toEqual([]);
+});
+
+test("a moved head keeps the old README until the new head's README lands", async () => {
+  const requests: GhRequest[] = [];
+  const gate = deferred<GhResponse>();
+  const oldReadme = readmeOf("# Old README\n\nOld body.", "README.md", CODE_SHA);
+  const newReadme = readmeOf("# New README\n\nNew body.", "docs/README.md", NEXT_SHA);
+  const transport = branchTransport({
+    requests,
+    head: { name: "main", sha: NEXT_SHA },
+    readmes: { [CODE_SHA]: oldReadme, [NEXT_SHA]: newReadme },
+    onRequest: (request) => (request.path.endsWith(`/readme?ref=${NEXT_SHA}`) ? gate.promise : undefined),
+  });
+  const screen = await openCode(transport, { columns: 120, rows: 30, cached: { head: BRANCH_HEAD, readme: oldReadme } });
+
+  expect(screen.text()).toContain("Old body.");
+  expect(screen.text()).toContain("main @ a1b2c3d");
+  expect(screen.store.getDefaultBranchHead("acme/busy")?.value).toEqual(BRANCH_HEAD);
+
+  const pending = (await screen.tick()).join("\n");
+  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+    "POST graphql",
+    `GET repos/acme/busy/readme?ref=${NEXT_SHA}`,
+  ]);
+  expect(pending).toContain("Old body.");
+  expect(pending).not.toContain("New body.");
+  expect(pending).not.toContain("docs/README.md");
+  expect(pending).toContain("main @ a1b2c3d · fetched just now");
+  expect(pending).not.toContain("b2c3d4e");
+  expect(screen.store.getDefaultBranchHead("acme/busy")?.value).toEqual(BRANCH_HEAD);
+
+  gate.resolve(readmeAnswer(newReadme));
+  const landed = (await screen.tick()).join("\n");
+  expect(landed).toContain("New body.");
+  expect(landed).not.toContain("Old body.");
+  expect(landed).toContain("docs/README.md");
+  expect(landed).toContain("main @ b2c3d4e · fetched just now");
+  expect(landed).not.toContain("a1b2c3d");
+  expect(screen.store.getDefaultBranchHead("acme/busy")?.value).toEqual({ name: "main", sha: NEXT_SHA });
+});
+
+test("a failed head read keeps the drawn README and names the reason", async () => {
+  const requests: GhRequest[] = [];
+  const oldReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const transport = branchTransport({
+    requests,
+    onRequest: (request) => (request.path === "graphql" ? jsonAnswer("graphql boom", 500) : undefined),
+  });
+  const screen = await openCode(transport, { columns: 120, rows: 30, cached: { head: BRANCH_HEAD, readme: oldReadme } });
+
+  const after = (await screen.tick()).join("\n");
+  expect(after).toContain("Cached body.");
+  expect(after).toContain("could not refresh the default branch: POST graphql failed (500): graphql boom");
+  expect(after).toContain("main @ a1b2c3d · fetched just now");
+});
+
+test("when a moved head's README fails, the old README and its commit stay on screen", async () => {
+  const requests: GhRequest[] = [];
+  const oldReadme = readmeOf("# Old README\n\nOld body.", "README.md", CODE_SHA);
+  const transport = branchTransport({
+    requests,
+    head: { name: "main", sha: NEXT_SHA },
+    onRequest: (request) =>
+      request.path.includes(`/readme?ref=${NEXT_SHA}`) ? jsonAnswer("readme boom", 500) : undefined,
+  });
+  const screen = await openCode(transport, { columns: 120, rows: 30, cached: { head: BRANCH_HEAD, readme: oldReadme } });
+
+  const after = (await screen.tick()).join("\n");
+  expect(after).toContain("Old body.");
+  expect(after).toContain(`could not refresh the default branch: GET repos/acme/busy/readme?ref=${NEXT_SHA} failed`);
+  expect(after).toContain("(500): readme boom");
+  expect(trail(screen)).toContain("main @ a1b2c3d · fetched just now");
+  expect(trail(screen)).not.toContain("b2c3d4e");
+  // A failed README read leaves the old README's commit in the cache for the next entry.
+  expect(screen.store.getDefaultBranchHead("acme/busy")?.value?.sha).toBe(CODE_SHA);
+
+  const second = await openCode(transport, { columns: 120, rows: 30, store: screen.store, clock: screen.clock });
+  expect(second.text()).toContain("Old body.");
+  expect(second.text()).not.toContain("New body.");
+  expect(trail(second)).toContain("main @ a1b2c3d");
+  expect(trail(second)).not.toContain("b2c3d4e");
+  const revisited = (await second.tick()).join("\n");
+  expect(revisited).toContain("Old body.");
+  expect(revisited).toContain("(500): readme boom");
+  expect(trail(second)).toContain("main @ a1b2c3d");
+});
+
+test("o opens the README, y copies its link, and x asks before untracking from Code", async () => {
+  const cachedReadme = readmeOf("# Read me\n\nBody.", "docs/README.md");
+  const screen = await openCode(NO_COMMITS, {
+    columns: 120,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme },
+  });
+
+  screen.app.press("o");
+  expect(screen.opened).toEqual([cachedReadme.htmlUrl]);
+
+  screen.app.press("y");
+  expect(screen.app.copied()).toEqual([cachedReadme.htmlUrl]);
+  expect(screen.text()).toContain("Copied");
+
+  screen.app.press("x");
+  expect(screen.screen().at(-1)).toContain("Untrack acme/busy? y/n");
+  screen.app.press("n");
+  expect(screen.store.trackedRepositories()).toEqual(["acme/busy"]);
+
+  screen.app.press("x");
+  screen.app.press("y");
+  expect(screen.store.trackedRepositories()).toEqual([]);
+  expect(screen.text()).toContain("No Tracked Repositories yet");
+});
+
+test("a rate-limited read backs off, keeps the README, and starts no read until the limit clears", async () => {
+  const requests: GhRequest[] = [];
+  const errors: RateLimited[] = [];
+  let limited = true;
+  const oldReadme = readmeOf("# Old README\n\nOld body.", "README.md", CODE_SHA);
+  const newReadme = readmeOf("# New README\n\nNew body.", "README.md", NEXT_SHA);
+  const transport = branchTransport({
+    requests,
+    head: { name: "main", sha: NEXT_SHA },
+    readmes: { [NEXT_SHA]: newReadme },
+    onRequest: (request) =>
+      limited && request.path === "graphql"
+        ? jsonAnswer({ message: "API rate limit exceeded" }, 429, { "retry-after": "60" })
+        : undefined,
+  });
+  const screen = await openCode(transport, {
+    columns: 120,
+    rows: 30,
+    cached: { head: BRANCH_HEAD, readme: oldReadme },
+    onBackOff: (error) => errors.push(error),
+  });
+
+  const rateText = (await screen.tick()).join("\n");
+  expect(errors).toHaveLength(1);
+  expect(errors[0]).toBeInstanceOf(RateLimited);
+  expect(errors[0]?.resetAt?.getTime()).toBe(screen.clock() + 60_000);
+  expect(rateText).toContain("Old body.");
+  expect(rateText).toContain("could not refresh the default branch: GitHub rate limit:");
+  expect(rateText).toContain("main @ a1b2c3d · GitHub rate limit: resumes");
+  expect(requests).toHaveLength(1);
+
+  // `R` reloads the repository but starts no Code read while backed off.
+  screen.app.press("R");
+  await screen.tick();
+  expect(requests).toHaveLength(1);
+  expect(screen.refreshed).toEqual(["acme/busy"]);
+
+  limited = false;
+  screen.clock.advance(60_000);
+  screen.app.press("R");
+  const after = (await screen.tick()).join("\n");
+  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+    "POST graphql",
+    "POST graphql",
+    `GET repos/acme/busy/readme?ref=${NEXT_SHA}`,
+  ]);
+  expect(after).toContain("New body.");
+  expect(after).not.toContain("Old body.");
+  expect(after).not.toContain("could not refresh");
+});
+
+test("Code scrolls the README with j/k, d/u, gg/G, marks the border, and keeps its scroll across tabs", async () => {
+  const paragraphs = Array.from({ length: 80 }, (_, index) => `Paragraph ${index + 1}.`).join("\n\n");
+  const cachedReadme = readmeOf(paragraphs, "README.md");
+  const screen = await openCode(NO_COMMITS, {
+    columns: 100,
+    rows: 18,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme },
+  });
+
+  const topBorder = (): string => screen.screen().find((line) => line.startsWith("┏")) ?? "";
+  const bottomBorder = (): string => screen.screen().find((line) => line.startsWith("┗")) ?? "";
+  const linesAbove = (): number => Number(/↑ (\d+)/.exec(topBorder())?.[1] ?? 0);
+
+  expect(screen.text()).toContain("Paragraph 1.");
+  expect(screen.text()).not.toContain("Paragraph 80.");
+  expect(topBorder()).not.toContain("↑");
+  expect(bottomBorder()).toMatch(/↓ \d+ more lines?/);
+
+  screen.app.press("j");
+  expect(topBorder()).toMatch(/↑ 1 more line/);
+  expect(screen.text()).toContain("Paragraph 2.");
+
+  screen.app.press("d");
+  expect(linesAbove()).toBeGreaterThan(1);
+
+  screen.app.press("G");
+  expect(topBorder()).toContain("↑");
+  expect(bottomBorder()).not.toContain("↓");
+  expect(screen.text()).toContain("Paragraph 80.");
+
+  screen.app.press("g");
+  screen.app.press("g");
+  expect(topBorder()).not.toContain("↑");
+  expect(screen.text()).toContain("Paragraph 1.");
+  expect(screen.text()).not.toContain("Paragraph 80.");
+
+  // The bottom is kept when the keys visit another tab and come back.
+  screen.app.press("G");
+  const bottom = screen.text();
+  screen.app.press("2");
+  expect(screen.text()).toContain("Open PRs");
+  screen.app.press("1");
+  expect(screen.text()).toBe(bottom);
+});
+
+test("a half-typed g does not survive a tab switch or a key the screen answers", async () => {
+  const paragraphs = Array.from({ length: 80 }, (_, index) => `Paragraph ${index + 1}.`).join("\n\n");
+  const cachedReadme = readmeOf(paragraphs, "README.md");
+  const transport = branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: cachedReadme } });
+  const setup = async (): Promise<{ screen: Screen; before: string }> => {
+    const screen = await openCode(transport, { columns: 120, rows: 18, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+    screen.app.press("j");
+    screen.app.press("j");
+    return { screen, before: screen.text() };
+  };
+
+  // Every key after the tab switch starts from a fresh screen, so a failure names the key: `p` and
+  // `i` must not reach PRs or Issues, and the lone `g` must not scroll the README back to its top.
+  for (const middle of [[], ["x", "n"]] as const) {
+    for (const key of ["p", "i", "g"]) {
+      const { screen, before } = await setup();
+      for (const pressed of ["g", "2", "1", ...middle, key]) screen.app.press(pressed);
+      expect(screen.text()).toBe(before);
+    }
+  }
+});
+
+test("w toggles the shared wrap setting, and arrows step long code lines only while wrap is off", async () => {
+  const longCode = `${"x".repeat(100)}TAILMARK`;
+  const cachedReadme = readmeOf(`# Wide\n\n\`\`\`ts\nconst line = "${longCode}";\n\`\`\`\n`, "README.md");
+  const screen = await openCode(NO_COMMITS, {
+    columns: 80,
+    rows: 20,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme },
+  });
+
+  expect(screen.text()).toContain("TAILMARK");
+
+  screen.app.press("w");
+  expect(screen.store.setting("tui.overview.wrap")).toBe("off");
+  expect(screen.text()).not.toContain("TAILMARK");
+  expect(screen.text()).toContain("const line =");
+  // Wrapping off, the code is one row cut at the pane edge; `→` steps it sideways.
+  for (let index = 0; index < 30; index += 1) screen.app.press("right");
+  expect(screen.text()).toContain("TAILMARK");
+  for (let index = 0; index < 30; index += 1) screen.app.press("left");
+  expect(screen.text()).not.toContain("TAILMARK");
+
+  screen.app.press("w");
+  expect(screen.store.setting("tui.overview.wrap")).toBe("on");
+  expect(screen.text()).toContain("TAILMARK");
+});
+
+test("Item keys do nothing on Code and its footer and help do not offer them", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const screen = await openCode(NO_COMMITS, { columns: 160, rows: 30, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+
+  expect(screen.screen().at(-1)).toBe(
+    "j/k scroll · d/u page · gg/G ends · w wrap · 1/2/3 gp/gi · x untrack · o y link · R reload · / search · ? help · q back",
+  );
+  const before = screen.text();
+  for (const key of ["c", "L", "t", "p", "enter", "tab"]) {
+    screen.app.press(key);
+    expect(screen.text()).toBe(before);
+  }
+  expect(trail(screen)).toContain("Home › acme/busy");
+
+  screen.app.press("?");
+  const help = screen.text();
+  expect(help).toContain("Keys on the Repository view");
+  expect(help).toContain("scroll the README");
+  for (const item of [
+    "open the Item",
+    "open or closed, this tab only",
+    "open Links or Labels list",
+    "pin or unpin the Issue",
+    "switch to the Preview and back",
+  ]) {
+    expect(help).not.toContain(item);
+  }
+});
+
+test("Code's pane fills the body under the tabs at every width", async () => {
+  for (const [columns, rows] of [
+    [60, 16],
+    [100, 20],
+    [140, 24],
+  ] as const) {
+    const cachedReadme = readmeOf("# Filled\n\nBody line.", "README.md");
+    const screen = await openCode(NO_COMMITS, { columns, rows, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+
+    const lines = screen.screen();
+    const topY = lines.findIndex((line) => line.startsWith("┏"));
+    const bottomY = lines.findIndex((line) => line.startsWith("┗"));
+    expect(topY).toBe(2);
+    expect(bottomY).toBe(rows - 3);
+    expect(lines[topY]).toContain("README.md");
+    expect(screen.app.cell(0, topY).text).toBe("┏");
+    expect(screen.app.cell(columns - 1, topY).text).toBe("┓");
+    expect(screen.app.cell(0, bottomY).text).toBe("┗");
+    expect(screen.app.cell(columns - 1, bottomY).text).toBe("┛");
+    expect(screen.text()).toContain("Body line.");
+  }
+});
+
+test("a Repository view on Code writes its Debug comment without tab or list and records its README pane", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const screen = await openCode(NO_COMMITS, { columns: 120, rows: 24, debug: true, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+
+  const comment = await debugComment(screen, "the README body starts one row too low");
+  expect(comment["stack"]).toEqual([{ s: "home" }, { s: "repo", r: "acme/busy" }]);
+  expect(panesOf(comment)).toEqual(["top", "code", "remark", "foot"]);
+  expect(paneOf(comment, "code")).toMatchObject({ p: "code", bd: "s", t: "README.md" });
+  expect(paneOf(comment, "code")["rows"]).toContain("Cached body.");
+});
+
+test("the Code tab draws the whole screen", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const screen = await openCode(NO_COMMITS, { columns: 120, rows: 24, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+
+  expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
+    "Home › acme/busy                                                                       main @ a1b2c3d · fetched just now
+     1 Code    2 PRs · open · 1    3 Issues · open · 0
+    ┏ README.md ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+    ┃Cached README                                                                                                         ┃
+    ┃                                                                                                                      ┃
+    ┃Cached body.                                                                                                          ┃
+    ┃                                                                                                                      ┃
+    ┃                                                                                                                      ┃
+    ┃                                                                                                                      ┃
+    ┃                                                                                                                      ┃
+    ┃                                                                                                                      ┃
+    ┃                                                                                                                      ┃
+    ┃                                                                                                                      ┃
+    ┃                                                                                                                      ┃
+    ┃                                                                                                                      ┃
+    ┃                                                                                                                      ┃
+    ┃                                                                                                                      ┃
+    ┃                                                                                                                      ┃
+    ┃                                                                                                                      ┃
+    ┃                                                                                                                      ┃
+    ┃                                                                                                                      ┃
+    ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j/k scroll · d/u page · gg/G ends · w wrap · 1/2/3 gp/gi · x untrack · o y link · R reload · / search · ? help · q back"
+  `);
 });

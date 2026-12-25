@@ -12,8 +12,8 @@ import { tuiParts } from "./app.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 
 // The verify skill (.claude/skills/verify-forge-view) tells an agent to wait for a word to reach the
-// screen: `bun run fvv wait "1/2 gp/gi"`. Nothing else fails when that word stops being drawn — the
-// skill kept waiting for `1/2 PRs/Issues` after the Repository view's footer said `1/2 gp/gi`, and
+// screen: `bun run fvv wait "1/2/3 gp/gi"`. Nothing else fails when that word stops being drawn — the
+// skill kept waiting for `1/2 PRs/Issues` after the Repository view's footer said `1/2/3 gp/gi`, and
 // Reviews kept reading the stale wait until one timed out. This file holds every word the skill
 // waits for, drives the test app to the screen that draws it, and asserts the drawn frame carries
 // it: a footer is composed from its parts, so a literal in src/ would prove nothing.
@@ -156,6 +156,7 @@ const build = (options: { columns?: number; rows?: number } = {}): Tui => {
       status: () => ({ repos: [], backedOffUntil: null }),
       refreshRepo: async () => {},
       refreshMissing: () => {},
+      backOff: () => {},
       refreshItem: async () => false,
       start: () => {},
       refreshLocal: async () => {},
@@ -168,6 +169,9 @@ const build = (options: { columns?: number; rows?: number } = {}): Tui => {
     githubTransport: offline,
     // The test drives the redraw: no repeating tick is started.
     setTimer: () => () => {},
+    // `fvv` starts the TUI in Debug mode, whose footer carries `ctrl-o debug comment` beside the
+    // screen's own keys: waits must be checked against that footer, not the normal-mode one.
+    debug: () => {},
   });
   const app = createTestApp({ columns: options.columns ?? 160, rows: options.rows ?? 30, view: parts.view, keys: parts.key });
   const screen = async (): Promise<string[]> => {
@@ -201,8 +205,8 @@ const busy = async (options: { columns?: number; rows?: number } = {}): Promise<
 
 /** `acme/busy`'s Repository view, opened as the keys open it: `k` up from the first Item to its
  * repository's header, then `enter`. */
-const repoView = async (): Promise<Tui> => {
-  const tui = await busy();
+const repoView = async (columns?: number): Promise<Tui> => {
+  const tui = await busy({ columns });
   await tui.press("k");
   await tui.press("enter");
   return tui;
@@ -263,8 +267,9 @@ const CASES: Readonly<Record<string, () => Promise<string[]>>> = {
     await tui.press("k");
     return tui.screen();
   },
-  // The Repository view's footer: which keys pick its two groups.
-  "1/2 gp/gi": async () => (await repoView()).screen(),
+  // The Repository view's Code footer at fvv's default 120 columns: its scroll keys survive the
+  // Debug footer, while `1/2/3 gp/gi` does not.
+  "j/k scroll": async () => (await repoView(120)).screen(),
   // `x` asks one question, and it names what it would forget.
   Untrack: async () => {
     const tui = await repoView();
@@ -325,6 +330,18 @@ test("each wait string the verify skill waits for is on the screen it waits on",
   }
 
   expect(broken).toEqual([]);
+});
+
+test("the stable Repository view wait strings are drawn at 120 and 170 columns in Debug mode", async () => {
+  for (const columns of [120, 170]) {
+    const code = await repoView(columns);
+    expect((await code.screen()).join("\n")).toContain("j/k scroll");
+    expect((await code.screen()).join("\n")).toContain("? help");
+    await code.press("2");
+    const list = (await code.screen()).join("\n");
+    expect(list).toContain("j/k move");
+    expect(list).toContain("? help");
+  }
 });
 
 test("a wait written without quotes is read too", () => {
