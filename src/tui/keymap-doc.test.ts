@@ -13,6 +13,7 @@ import { openStore } from "../store/index.ts";
 import { DIFF_SECTIONS } from "./diff-view.ts";
 import { POINT_HELP } from "./debug.ts";
 import type { ScreenEncoding } from "./encode.ts";
+import { NO_COMMITS } from "./github-testing.ts";
 import { homeScreen } from "./home.ts";
 import { itemScreen } from "./item-view.ts";
 import { docSections, keys } from "./keymap-doc.ts";
@@ -73,12 +74,7 @@ const drawnHelp = async (): Promise<{ screens: Record<ScreenKind, Screen>; boxes
     clock,
     open: () => {},
     redraw: () => {},
-    githubTransport: async (request: { path: string }) => ({
-      status: request.path === "graphql" ? 200 : 404,
-      body: request.path === "graphql" ? JSON.stringify({ data: { repository: { defaultBranchRef: null } } }) : "",
-      stderr: "",
-      headers: {},
-    }),
+    githubTransport: NO_COMMITS,
   };
   const under: Screen = {
     breadcrumb: () => [],

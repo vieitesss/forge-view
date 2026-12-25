@@ -12,6 +12,7 @@ import { settle } from "../settle.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { tuiParts } from "./app.ts";
+import { NO_COMMITS } from "./github-testing.ts";
 
 /** A cached Item the page draws at once: its header is what says the page, not a loading line. */
 const detail = (item: FullItem): ItemDetail => ({
@@ -71,12 +72,7 @@ const build = (): Tui => {
       subscribeLocalChanges: () => () => {},
     },
     clock,
-    githubTransport: async (request) => ({
-      status: request.path === "graphql" ? 200 : 404,
-      body: request.path === "graphql" ? JSON.stringify({ data: { repository: { defaultBranchRef: null } } }) : "",
-      stderr: "",
-      headers: {},
-    }),
+    githubTransport: NO_COMMITS,
     open: () => {},
     setTimer: () => () => {},
   });

@@ -13,6 +13,7 @@ import { screenStack } from "./app.ts";
 import { COPIED_MS } from "./chrome.ts";
 import { tuiSettings } from "./debug.ts";
 import { writeDebugComment } from "./debug-testing.ts";
+import { NO_COMMITS } from "./github-testing.ts";
 import { homeScreen } from "./home.ts";
 import { show as showItem } from "./item-view-testing.ts";
 import { DARK, LIGHT, palette, usePalette } from "./palette.ts";
@@ -132,12 +133,7 @@ const show = (
     store: counted.store,
     poller,
     clock,
-    githubTransport: async (request) => ({
-      status: request.path === "graphql" ? 200 : 404,
-      body: request.path === "graphql" ? JSON.stringify({ data: { repository: { defaultBranchRef: null } } }) : "",
-      stderr: "",
-      headers: {},
-    }),
+    githubTransport: NO_COMMITS,
     open: (url: string) => {
       opened.push(url);
     },

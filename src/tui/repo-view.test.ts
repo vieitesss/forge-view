@@ -10,6 +10,7 @@ import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
 import { tuiSettings } from "./debug.ts";
 import { expectCommentFits, paneOf, panesOf, writeDebugComment as debugComment } from "./debug-testing.ts";
+import { NO_COMMITS } from "./github-testing.ts";
 import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
 import { LIGHT } from "./palette.ts";
@@ -37,11 +38,6 @@ interface Screen {
 
 /** Home on a test app, as src/tui/home.test.ts builds it, for a Repository view pushed over it. One
  * in Debug mode when `debug` is set, so `ctrl-o` writes a Debug comment into `written`. */
-const NO_COMMITS: GhTransport = async (request) =>
-  request.path === "graphql"
-    ? { status: 200, body: JSON.stringify({ data: { repository: { defaultBranchRef: null } } }), stderr: "", headers: {} }
-    : { status: 404, body: "", stderr: "", headers: {} };
-
 const show = (
   options: {
     columns?: number;

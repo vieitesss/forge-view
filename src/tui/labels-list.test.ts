@@ -7,6 +7,7 @@ import type { Label } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
+import { NO_COMMITS } from "./github-testing.ts";
 import { homeScreen } from "./home.ts";
 import { detail, panesOf, show } from "./item-view-testing.ts";
 import { LIGHT, usePalette } from "./palette.ts";
@@ -44,12 +45,7 @@ const homeOn = (store: Store, options: { columns?: number; rows?: number } = {})
     store,
     poller: { status: () => ({ repos: [], backedOffUntil: null }), refreshRepo: async () => {}, refreshMissing: () => {}, backOff: () => {} },
     clock,
-    githubTransport: async (request) => ({
-      status: request.path === "graphql" ? 200 : 404,
-      body: request.path === "graphql" ? JSON.stringify({ data: { repository: { defaultBranchRef: null } } }) : "",
-      stderr: "",
-      headers: {},
-    }),
+    githubTransport: NO_COMMITS,
     open: () => {},
     redraw: () => redraw(),
     item: (repo, number) => {
