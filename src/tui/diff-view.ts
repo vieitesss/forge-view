@@ -22,7 +22,7 @@ import { cutCells, cellsWidth, TAB_MARK, TAB_WIDTH, unitAt, wrapCells, type Cut,
 import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, splitPanes, type Notice, type TabbedTitle, type TabTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
-import { buildTree, drawTreeRows, markOf, treeKey as keyTree, treeRows as rowsOf, type TreeNode, type TreeRow } from "./file-tree.ts";
+import { buildTree, clamp, drawTreeRows, flip, markOf, treeKey as keyTree, treeRows as rowsOf, type TreeNode, type TreeRow } from "./file-tree.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
 import type { DiffScope } from "./diff-scope.ts";
 import type { PaneRow, PaneSink } from "./encode.ts";
@@ -515,8 +515,6 @@ function diffLines(view: DiffView): Line[] {
   drawn = { files: view.files, folded, split: view.showsSplit, boxes: view.boxes, boxFolds, lines };
   return lines;
 }
-
-const clamp = (value: number, last: number): number => Math.max(0, Math.min(Math.max(0, last), value));
 
 /**
  * The line the pane starts at when the cursor's line sits where `anchor` asks: the rows its own line
@@ -1759,9 +1757,8 @@ export function keepPlace(view: DiffView, last: DiffView): void {
     if (was !== undefined && was.comment.resolved === box.comment.resolved) box.folded = was.folded;
   }
 
-  const rowPath = ({ node }: TreeRow<DiffFile>): string => (node.kind === "folder" ? node.path : node.entry.file.path);
   const wasRow = treeRows(last)[last.tree.cursor];
-  const row = wasRow === undefined ? -1 : treeRows(view).findIndex((each) => rowPath(each) === rowPath(wasRow));
+  const row = wasRow === undefined ? -1 : treeRows(view).findIndex((each) => each.node.path === wasRow.node.path);
   view.tree = { ...last.tree, cursor: row < 0 ? last.tree.cursor : row };
   view.tree.top = Math.max(0, last.tree.top + view.tree.cursor - last.tree.cursor);
 
@@ -1876,14 +1873,6 @@ function noteDraft(view: DiffView, head: string, lines: readonly Line[], picked:
     anchor,
     location: { path: entry.file.path, side, firstLine, lastLine, lines: linesOn(files, entry.file.path, side, firstLine, lastLine) },
   };
-}
-
-/** Flips one name's fold in the set that holds it — a folder in `closed`, a file in `folded` — and
- * says what it is now: true folded, false open again. */
-function flip(set: Set<string>, name: string): boolean {
-  const folded = !set.delete(name);
-  if (folded) set.add(name);
-  return folded;
 }
 
 /** What the Diff says when a box key would write something Forge View may not write: GitHub Comments are

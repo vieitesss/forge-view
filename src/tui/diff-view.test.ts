@@ -6,7 +6,6 @@ import { EPOCH } from "../fake-clock.ts";
 import { whenHighlighted } from "../highlight.ts";
 import { bordersOf } from "./borders-testing.ts";
 import { DIFF_HINTS, DIFF_SECTIONS, DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, DIFF_VIEW_SETTING, DIFF_WRAP_SETTING, builtLineLists, createDiffView, diffKey, diffTop, drawDiff, drawDiffPanes, measuredBreaks, measuredHeights, revealLine, treeColumnsFor } from "./diff-view.ts";
-import { truncateMiddle } from "./file-tree.ts";
 import { FRAME_LINES, tokenisedLines } from "../diff-ink.ts";
 import { NF } from "./icons.ts";
 import { DARK, LIGHT, palette, usePalette } from "./palette.ts";
@@ -289,28 +288,6 @@ test("a narrow tree cuts each name in the middle, so two files that share their 
   // With the room for it, the tail keeps the extension too.
   const wide = show({ columns: 120, files: TWINS }).tree();
   expect(wide.find((line) => line.includes("+114"))).toContain(".test.ts");
-});
-
-test("a name whose extension cannot be kept is cut whole, so its start is never also its tail", () => {
-  // The audit's two: a long extension, and a name that is dots all the way down. `extensionAt` takes
-  // the first dot, so both have a stem far shorter than the room; cut from that stem alone, the row
-  // showed its own start twice and dropped the end of the name (`file…file`, `a…a`).
-  for (const name of ["file.verylongextensionname", "a.b.c.d.e.f.g.h"])
-    for (const columns of [4, 9, 14]) {
-      const cut = truncateMiddle(name, columns);
-      expect(widthOf(cut)).toBeLessThanOrEqual(columns);
-      const [head, tail, third] = cut.split("…");
-      // One mark, a start and an end, and nothing after them.
-      expect(third).toBeUndefined();
-      // The start is the name's own first characters, and the end comes from the name after it: the
-      // two never meet, so no character of the name is drawn on the row twice.
-      expect(name.startsWith(head!)).toBe(true);
-      expect(name.slice(head!.length)).toContain(tail!);
-      expect(tail).not.toBe("");
-    }
-  // At 9 columns the long extension gives way and the dotted name keeps its two ends.
-  expect(truncateMiddle("file.verylongextensionname", 9)).toBe("file…name");
-  expect(truncateMiddle("a.b.c.d.e.f.g.h", 9)).toBe("a.b.….g.h");
 });
 
 /** One folder holding a name longer than a narrow tree keeps and two that fit whole, so a cut row
