@@ -15,20 +15,25 @@ export {
 export { fetchRepo, probeRepo, checkRepo, type RepoCheck, type RepoProbe } from "./repo.ts";
 export { fetchItem } from "./item.ts";
 export { fetchCommitFiles } from "./commit.ts";
+export { fetchCommitTree } from "./tree.ts";
+export { fetchBlob } from "./blob.ts";
 export { fetchDefaultBranchHead, fetchReadme } from "./default-branch.ts";
 export { updatePullRequestBranch, type BranchUpdateResult } from "./branch.ts";
 export { CACHE_SCHEMA_VERSION, GHOST_AUTHOR, isDraft, behindBase, groupOfCheck } from "./types.ts";
 export { linkRows, type LinkRow } from "./links.ts";
 export type {
+  BlobContents,
   ChangedFile,
   CheckGroup,
   CommitFiles,
+  CommitTree,
   CheckRun,
   ChecksState,
   Comment,
   Commit,
   CopilotStatus,
   DefaultBranchHead,
+  FileContents,
   CopilotVerdict,
   DiffSide,
   FullItem,
@@ -50,4 +55,6 @@ export type {
   ReviewDecision,
   Review,
   ReviewThread,
+  TreeEntry,
+  TreeEntryKind,
 } from "./types.ts";
