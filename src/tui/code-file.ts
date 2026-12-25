@@ -4,9 +4,10 @@
 import { text, truncate, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import type { Clock } from "../clock.ts";
+import { FRAME_LINES, FRAME_MS, PIECE, readPiece, type Continuation } from "../diff-ink.ts";
 import { fileContents, fileContentsNow } from "../file-contents.ts";
 import { RateLimited, type FileContents, type GhTransport, type TreeEntry } from "../github/index.ts";
-import { highlightChunk, languageOf, whenHighlighted, type Token } from "../highlight.ts";
+import { languageOf, whenHighlighted, type Token } from "../highlight.ts";
 import type { Store } from "../store/index.ts";
 import { cellsWidth, cutCells, nextWrapRow } from "./cells.ts";
 import { drawWord } from "./chrome.ts";
@@ -25,18 +26,10 @@ const NOT_IN_SENT_TREE = "not in the part of the tree GitHub sent";
 const NUMBER_COLUMNS = 4;
 /** How much of a cut line a Debug comment keeps: enough to name it, never a whole huge line. */
 const LOG_LINE_CAP = 1000;
-/** How many lines one frame reads for the open file's colours. */
-const FRAME_LINES = 120;
-/** How many of those a piece holds: the grammar state carries between pieces. */
-const PIECE = 24;
-/** How long a frame's reading may take before the rest waits for the next frame. */
-const FRAME_MS = 20;
 
 /** How many lines this module has read for the open file's colours, for tests to count the work. */
 let linesRead = 0;
 export const codeLinesRead = (): number => linesRead;
-
-type Continuation = Parameters<typeof highlightChunk>[2];
 
 /** The tokens of an open file read so far, and where the reading goes on. */
 interface FileInk {
@@ -222,28 +215,20 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
       if (current.done > 0 && performance.now() - started >= FRAME_MS) break;
       const take = Math.min(left, PIECE, lines.length - current.done);
       const piece = lines.slice(current.done, current.done + take);
-      const text = piece.join("\n");
-      const before = current.state;
-      let chunk = highlightChunk(path, text, before);
-      if (chunk === null) {
+      const step = readPiece(path, piece, current.state);
+      if (step === null) {
         if (!whenHighlighted(() => frame.redraw())) current.stopped = true;
         return current.stopped ? null : current.tokens;
       }
-      if (chunk.tokens.length < piece.length && before !== null) {
-        chunk = highlightChunk(path, text, null) ?? { tokens: [], state: null };
-      }
-      const read = chunk.tokens.length === piece.length;
-      if (read) {
+      if (step.read) {
         for (let at = 0; at < piece.length; at += 1) {
-          current.tokens[current.done + at] = chunk.tokens[at] ?? [];
+          current.tokens[current.done + at] = step.tokens[at] ?? [];
         }
-        current.state = chunk.state;
-      } else {
-        current.state = null;
+        linesRead += take;
       }
+      current.state = step.state;
       current.done += take;
       left -= take;
-      linesRead += take;
     }
     if (current.done < lines.length) frame.redraw();
     return current.tokens;
