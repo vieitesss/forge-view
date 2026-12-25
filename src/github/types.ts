@@ -237,6 +237,12 @@ export interface CommitFiles {
   parent: string | null;
 }
 
+/** A Tracked Repository's default branch: its name as GitHub gives it and its head commit's sha. */
+export interface DefaultBranchHead {
+  name: string;
+  sha: string;
+}
+
 export interface Commit {
   oid: string;
   abbreviatedOid: string;

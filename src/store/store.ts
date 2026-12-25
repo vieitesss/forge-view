@@ -10,7 +10,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { systemClock, type Clock } from "../clock.ts";
-import { CACHE_SCHEMA_VERSION, type CheckRun, type CommitFiles, type Item, type ItemDetail, type ListedPR, type RepoItems } from "../github/index.ts";
+import { CACHE_SCHEMA_VERSION, type CheckRun, type CommitFiles, type DefaultBranchHead, type Item, type ItemDetail, type ListedPR, type RepoItems } from "../github/index.ts";
 import { groupOfRuns } from "../marks.ts";
 import { BASE_ANCHOR, type NewNote, type Note, type NoteAnchor, type NoteAuthor, type NoteLocation, type NoteReply } from "../notes.ts";
 import { foldRepo, repoId, subjectRepo } from "../repo-id.ts";
@@ -81,6 +81,13 @@ export interface Store {
   getCommitFiles(repo: string, sha: string): Cached<CommitFiles> | null;
   /** Stores a commit's changed files and parent; refused (false) for a repository not in the Allowlist. */
   putCommitFiles(repo: string, sha: string, commit: CommitFiles): boolean;
+  /**
+   * The default branch head cached for a Tracked Repository: one row per repository, replaced by
+   * each read. `value` is null for a repository with no commits; null when none is cached.
+   */
+  getDefaultBranchHead(repo: string): Cached<DefaultBranchHead | null> | null;
+  /** Stores the default branch head, replacing the previous row; refused (false) outside the Allowlist. */
+  putDefaultBranchHead(repo: string, head: DefaultBranchHead | null): boolean;
   /** An Item's summary, from whichever of its cached detail and its cached repository listing was fetched last. */
   itemSummary(repo: string, number: number): Item | null;
   /**
@@ -159,6 +166,8 @@ const itemKey = (repo: string, number: number): string => `item:${repo}:${number
 // Versioned so rows cached in the pre-release `ChangedFile[]` shape miss; the `commit:${repo}:`
 // prefix stays so untracking still drops them.
 const commitKey = (repo: string, sha: string): string => `commit:${repo}:${sha}:v2`;
+// The head is one row per repository, in the disposable cache table, so a schema bump drops it.
+const defaultBranchHeadKey = (repo: string): string => `default-branch-head:${repo}`;
 
 const encode = (value: unknown): Uint8Array => Bun.zstdCompressSync(JSON.stringify(value));
 
@@ -486,6 +495,7 @@ export function openStore(
     const commitPrefix = `commit:${id}:`;
     deleteRepo.run(id);
     deleteKey(repoKey(id));
+    deleteKey(defaultBranchHeadKey(id));
     deletePrefix.run(prefix, prefix);
     deletePrefix.run(commitPrefix, commitPrefix);
     deletePinsRepo.run(id);
@@ -752,6 +762,9 @@ export function openStore(
     getCommitFiles: (repo, sha) => read<CommitFiles>(commitKey(repoId(repo), sha)),
     putCommitFiles: (repo, sha, commit) =>
       writeCache(repoId(repo), commitKey(repoId(repo), sha), commit, encode(commit), []),
+    getDefaultBranchHead: (repo) => read<DefaultBranchHead | null>(defaultBranchHeadKey(repoId(repo))),
+    putDefaultBranchHead: (repo, head) =>
+      writeCache(repoId(repo), defaultBranchHeadKey(repoId(repo)), head, encode(head), []),
     itemSummary,
     pullRequestFlags,
     incomingLinks,

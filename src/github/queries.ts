@@ -276,3 +276,11 @@ query PullRequestReviewsPage($owner: String!, $name: String!, $number: Int!, $af
     }
   }
 }`;
+
+/** A repository's default branch: its name and its head commit, null when it has no commits. */
+export const DEFAULT_BRANCH_QUERY = `
+query DefaultBranch($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    defaultBranchRef { name target { oid } }
+  }
+}`;

@@ -62,6 +62,8 @@ const commitFiles: CommitFiles = {
   parent: "parent-sha",
 };
 
+const defaultBranchHead = { name: "main", sha: "abc123" };
+
 const repoItems = (repo: string): RepoItems => ({
   repo,
   url: `https://github.com/${repo}`,
@@ -162,18 +164,48 @@ test("untrack drops that repository's cache rows and no others", async () => {
   await store.putRepo("prefapp/claims", repoItems("prefapp/claims"));
   store.putItem("prefapp/claims", 1, itemDetail("prefapp/claims", 1));
   store.putCommitFiles("prefapp/claims", "abc123", commitFiles);
+  store.putDefaultBranchHead("prefapp/claims", defaultBranchHead);
   await store.putRepo("prefapp/claims-v2", repoItems("prefapp/claims-v2"));
   store.putItem("prefapp/claims-v2", 3, itemDetail("prefapp/claims-v2", 3));
   store.putCommitFiles("prefapp/claims-v2", "abc123", commitFiles);
+  store.putDefaultBranchHead("prefapp/claims-v2", defaultBranchHead);
 
   store.untrack("prefapp/claims");
 
   expect(store.getRepo("prefapp/claims")).toBeNull();
   expect(store.getItem("prefapp/claims", 1)).toBeNull();
   expect(store.getCommitFiles("prefapp/claims", "abc123")).toBeNull();
+  expect(store.getDefaultBranchHead("prefapp/claims")).toBeNull();
   expect(store.getRepo("prefapp/claims-v2")).not.toBeNull();
   expect(store.getItem("prefapp/claims-v2", 3)).not.toBeNull();
   expect(store.getCommitFiles("prefapp/claims-v2", "abc123")).not.toBeNull();
+  expect(store.getDefaultBranchHead("prefapp/claims-v2")?.value).toEqual(defaultBranchHead);
+});
+
+test("a default branch head round trips, is refused outside the Allowlist, and drops on a schema bump", () => {
+  const path = storePath();
+  const first = openStore(path, fakeClock(Date.parse("2026-03-04T05:06:07.000Z")));
+
+  expect(first.putDefaultBranchHead("prefapp/claims", defaultBranchHead)).toBe(false);
+  expect(first.getDefaultBranchHead("prefapp/claims")).toBeNull();
+
+  first.track("prefapp/claims");
+  expect(first.putDefaultBranchHead("Prefapp/Claims", defaultBranchHead)).toBe(true);
+
+  expect(first.getDefaultBranchHead("prefapp/claims")?.value).toEqual(defaultBranchHead);
+  expect(first.getDefaultBranchHead("prefapp/claims")?.fetchedAt.getTime()).toBe(
+    new Date("2026-03-04T05:06:07.000Z").getTime(),
+  );
+  first.close();
+
+  const raw = new Database(path);
+  raw.run("PRAGMA user_version = 999");
+  raw.close();
+
+  const second = openStore(path);
+  expect(second.trackedRepositories()).toEqual(["prefapp/claims"]);
+  expect(second.getDefaultBranchHead("prefapp/claims")).toBeNull();
+  second.close();
 });
 
 test("a commit's changed files are cached under its sha, refused for a repository not tracked, and dropped on a schema bump", () => {
