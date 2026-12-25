@@ -54,8 +54,8 @@ export interface CodeFiles {
   /** Drops the tree when the repository has no commits or is no longer tracked. */
   clear(): void;
   /** Draws the pane: the tree, or the word that stands in its place; `baseWord` overrides the tree
-   * when the page has no commit to show. */
-  draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null): void;
+   * when the page has no commit to show, and `focused` draws its heavy border and cursor band. */
+  draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null, focused?: boolean): void;
 }
 
 export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
@@ -172,11 +172,11 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
     wanted = null;
   }
 
-  function draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null): void {
+  function draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null, focused = false): void {
     const border = paneTitleWords(FILES_TITLE);
     const roomy = box.columns >= 3 && box.rows >= 3;
     log.open("tree", box, roomy ? { bd: "s", t: border } : {});
-    const inner = roomy ? drawPane(frame, box, { title: FILES_TITLE, focused: false }) : box;
+    const inner = roomy ? drawPane(frame, box, { title: FILES_TITLE, focused }) : box;
     if (inner.rows <= 0 || inner.columns <= 0) return;
     if (baseWord !== null) {
       drawWord(frame, inner, baseWord, log);
@@ -200,7 +200,7 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
       .slice(0, inner.rows);
     const rowsHeight = inner.rows - noteLines.length;
     if (rowsHeight > 0) {
-      drawTreeRows(frame, inner, loaded.rows, loaded.closed, loaded.scroll, inner.y, rowsHeight, false, {
+      drawTreeRows(frame, inner, loaded.rows, loaded.closed, loaded.scroll, inner.y, rowsHeight, focused, {
         row: (node, folded) => log.line(node.kind === "folder" ? [`${node.label}/`, folded ? "folded" : "open"] : node.path),
       });
       log.at({ cur: loaded.scroll.cursor });

@@ -460,6 +460,7 @@ export function repoScreen(deps: RepoDeps): Screen {
           name: "Repository view",
           entries: [
             ["1 2 3, gp gi", "Code / PRs / Issues"],
+            ...(code.filesShown() ? [["tab / shift+tab", "switch to the Files pane and back"] as HelpEntry] : []),
             ["w", "wrap the README's code, or cut it"],
             ["← →", "step the README's code sideways"],
             ["x", "untrack this repository"],

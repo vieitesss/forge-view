@@ -42,6 +42,8 @@ export interface CodeTab {
   checked(check: DefaultBranchCheck): void;
   /** The commit whose README is on screen, or null while none is. */
   shownHead(): DefaultBranchHead | null;
+  /** Whether the Files pane is drawn beside the README at this width. */
+  filesShown(): boolean;
 }
 
 /** The one-line states, and the README that replaces them once a commit's README is on screen. */
@@ -78,7 +80,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     store: deps.store,
     hasFiles: () => true,
     diffView: () => null,
-    forgetChord: () => {},
+    forgetChord: () => chord.forget(),
   });
   let view: CodeView = { kind: "loading" };
   let error: string | null = null;
@@ -87,6 +89,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   let refreshScheduled = false;
   let readmeSettled = false;
   let columns = 0;
+  let regime: boolean | null = null;
   let reading = false;
   /** A read that failed retries on the next head check, even when the head has not moved. */
   let retryRead = false;
@@ -163,6 +166,26 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     return view.kind === "no-commits" ? NO_COMMITS : null;
   }
 
+  /** Carries the page across the 150-column line, putting the keys back on the README. */
+  const alignRegime = (wide: boolean): void => {
+    if (regime === wide) return;
+    if (regime !== null) {
+      column.setFocus("diff");
+      chord.forget();
+    }
+    regime = wide;
+  };
+
+  /** The pane with the keys is the Files tree, drawn beside the README. */
+  function filesFocused(): boolean {
+    return isWide(columns) && column.focus === "files" && column.filesShown();
+  }
+
+  /** Whether the Files pane is drawn beside the README. */
+  function filesShown(): boolean {
+    return isWide(columns) && column.filesShown();
+  }
+
   /** Draws the page: the Files pane beside the README on a wide page, or the README alone. */
   function draw(frame: Frame, box: Rect, log: PaneSink): void {
     if (!cacheRead) readCache();
@@ -182,10 +205,15 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       }
     }
     columns = frame.rect.columns;
+    const wide = isWide(columns);
+    alignRegime(wide);
     syncWrap();
     syncFiles();
     let readmeBox = box;
-    if (isWide(columns)) {
+    if (wide) {
+      const before = column.focus;
+      column.settleFocus();
+      if (column.focus !== before) chord.forget();
       const layout = column.columnOf(pageRect(frame, box));
       if (layout.rail !== null) drawRail(frame, layout.rail, ["F"]);
       if (layout.files !== null) {
@@ -193,14 +221,14 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
           drawClosedTab(frame, layout.files, FILES_TITLE);
           log.open("tree", layout.files, { t: paneTitleWords(FILES_TITLE) });
         } else {
-          files.draw(frame, layout.files, log, filesWord());
+          files.draw(frame, layout.files, log, filesWord(), column.focus === "files");
         }
       }
       readmeBox = layout.right;
     }
     const title = titleOf();
     log.open("code", readmeBox, { bd: "s", t: title });
-    const inner = drawPane(frame, readmeBox, { title, focused: true });
+    const inner = drawPane(frame, readmeBox, { title, focused: !filesFocused() });
     const failure =
       error === null || inner.rows <= 0
         ? []
@@ -234,6 +262,10 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
 
   function key(input: Key, frame: Frame, showTab: (tab: "prs" | "issues") => boolean): boolean | Intent {
     const plain = !input.ctrl && !input.alt;
+    columns = frame.rect.columns;
+    const wide = isWide(columns);
+    alignRegime(wide);
+    if (wide) column.settleFocus();
     const answer = chord.feed(input);
     if (answer === "held") return true;
     if (answer === "gg") {
@@ -243,7 +275,24 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     if (answer === "second" && plain) {
       if (input.text === "p") return showTab("prs");
       if (input.text === "i") return showTab("issues");
+      if (wide) {
+        if (input.text === "o" || input.text === "d") {
+          column.setFocus("diff");
+          chord.forget();
+          return true;
+        }
+        if (input.text === "f") return column.focusLeft("files");
+      } else if (input.text === "o" || input.text === "d" || input.text === "f") {
+        return true;
+      }
     }
+    if (wide && plain && input.text === "1") {
+      column.setFocus("diff");
+      chord.forget();
+      return true;
+    }
+    if (wide && input.name === "tab") return column.paneKey(input, frame);
+    if (wide && filesFocused()) return false;
     if (keyScrollBody(scroll, input, rememberWrap)) return true;
     if (plain && input.alone) {
       const url = urlOf();
@@ -346,5 +395,6 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     refresh,
     checked,
     shownHead,
+    filesShown,
   };
 }
