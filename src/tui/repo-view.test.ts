@@ -2175,6 +2175,32 @@ test("a failed tree keeps its failure and sends no read on a head check during a
   expect(after).not.toContain("could not load the files:");
 });
 
+test("a tree read that lands after untracking draws nothing and caches nothing", async () => {
+  const requests: GhRequest[] = [];
+  const held = deferred<GhResponse>();
+  const cachedReadme = readmeOf("# README\n\nBody.");
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    trees: { [CODE_SHA]: rawTree(["README.md", "app.ts"]) },
+    onRequest: (request) => {
+      if (request.path === COMMITS_PATH) return jsonAnswer([{ sha: CODE_SHA }], 200, { etag: 'W/"head"' });
+      return request.path.includes("/git/trees/") ? held.promise : undefined;
+    },
+  });
+  const screen = await liveCode(transport, { columns: 150, rows: 24, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+  expect(requests.filter((request) => request.path.includes("/git/trees/"))).toHaveLength(1);
+  expect(screen.text()).toContain("loading…");
+
+  screen.store.untrack("acme/busy");
+  held.resolve(jsonAnswer(rawTree(["README.md", "app.ts"])));
+  const after = (await screen.flush()).join("\n");
+  expect(after).not.toContain("app.ts");
+  expect(after).toContain("not tracked");
+  expect(screen.store.getCommitTree("acme/busy", CODE_SHA)).toBeNull();
+});
+
 test("Code below 150 columns shows no Files failure and asks for no tree", async () => {
   const requests: GhRequest[] = [];
   const cachedReadme = readmeOf("# README\n\nBody.");
