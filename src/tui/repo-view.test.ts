@@ -5774,6 +5774,49 @@ test("Code closes a commit on esc, gr and a tab switch, and keeps its History ro
   expect(screen.app.cell(2, keptRow).bg).toBe(LIGHT.focusBg);
 });
 
+test("a commit's footer keeps gr readme first and enter diff in History at 126 columns", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const sha = "b".repeat(40);
+  const commits = [
+    { oid: sha, abbreviatedOid: "bbbbbbb", headline: "Second subject", author: "grace", committedDate: "2026-11-30T23:00:00.000Z", url: `https://github.com/acme/busy/commit/${sha}`, message: "Second subject", pullRequest: null },
+  ];
+  store.putCommitHistory("acme/busy", { sha: CODE_SHA, commits, nextCursor: null });
+  store.putCommitFiles("acme/busy", sha, {
+    files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+    parent: null,
+  });
+  const tree = fileTree([{ path: "app.ts", kind: "file", sha: "app-sha", size: 9 }]);
+  const screen = await openCode(branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: cachedReadme }, trees: { [CODE_SHA]: rawTree(["README.md"]) } }), {
+    columns: 126,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("only in commit");
+  const historyParts = (screen.screen().at(-1) ?? "").split(" · ");
+  expect(historyParts[0]).toBe("gr readme");
+  expect(historyParts[1]).toBe("enter diff");
+  expect(historyParts).not.toContain("a all changes");
+
+  // In Files and in the Diff, gr readme stays first.
+  screen.app.press("g");
+  screen.app.press("f");
+  const filesParts = (screen.screen().at(-1) ?? "").split(" · ");
+  expect(filesParts[0]).toBe("gr readme");
+  expect(filesParts).not.toContain("a all changes");
+  screen.app.press("g");
+  screen.app.press("d");
+  const diffParts = (screen.screen().at(-1) ?? "").split(" · ");
+  expect(diffParts[0]).toBe("gr readme");
+  expect(diffParts).not.toContain("a all changes");
+});
+
 test("History takes the keys on gh, uses its commit's links, and closes a file from there", async () => {
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const store = openStore(":memory:", fakeClock());

@@ -620,7 +620,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
 
   /** What the footer says the commit Diff answers: the Diff's read-only keys, without the Note
    * and box keys the commit view has no data for. */
-  const COMMIT_HINTS = "j k scroll · space fold · ] [ file · } { hunk · s split · w wrap · h l scroll · F files";
+  const COMMIT_HINTS = "gr readme · j k scroll · space fold · ] [ file · } { hunk · s split · w wrap · h l scroll · F files";
 
   /** The commit Diff's help tables: the Diff's sections that act on a commit's files. */
   const COMMIT_SECTIONS: readonly HelpSection[] = [
@@ -647,13 +647,13 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     if (historyFocused()) {
       return [
         ...open,
+        "enter diff",
         "j/k move",
         "d/u page",
         "gg/G ends",
         "tab",
         "H history",
         "gh history",
-        "enter diff",
         "F files",
         "gf files",
         "go/gd",
