@@ -1,9 +1,19 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
 import { fakeClock } from "../fake-clock.ts";
 import { issue, listing, pr } from "../fixtures.ts";
-import { RateLimited, type DefaultBranchHead, type GhRequest, type GhResponse, type GhTransport, type Readme, type RepoItems } from "../github/index.ts";
+import {
+  RateLimited,
+  probeDefaultBranchHead,
+  type DefaultBranchHead,
+  type GhRequest,
+  type GhResponse,
+  type GhTransport,
+  type Readme,
+  type RepoItems,
+} from "../github/index.ts";
+import { PROBE_EVERY_MS, createPoller, type Poller } from "../poller/index.ts";
 import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
@@ -15,6 +25,8 @@ import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
 import { LIGHT } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
+import { repoScreen } from "./repo-view.ts";
+import type { ItemOpener, LocalBranchOpener } from "./screen.ts";
 
 interface Screen {
   app: ReturnType<typeof createTestApp>;
@@ -49,6 +61,8 @@ const show = (
     onBackOff?: (error: RateLimited) => void;
     store?: Store;
     clock?: ReturnType<typeof fakeClock>;
+    poller?: Poller;
+    itemAsRepo?: boolean;
   } = {},
 ): Screen => {
   const clock = options.clock ?? fakeClock();
@@ -58,7 +72,7 @@ const show = (
   const opened: string[] = [];
   const written: { fileName: string; text: string }[] = [];
   let backedOffUntil: number | null = options.backedOffUntil ?? null;
-  const poller = {
+  const poller = options.poller ?? {
     status: () => ({
       repos: store.trackedRepositories().map((repo) => ({ repo, lastSuccessAt: null, lastError: options.errors?.[repo] ?? null })),
       backedOffUntil: backedOffUntil !== null && clock() < backedOffUntil ? new Date(backedOffUntil) : null,
@@ -75,18 +89,37 @@ const show = (
       backedOffUntil = reset !== undefined && Number.isFinite(reset) ? reset : clock() + 60_000;
       options.onBackOff?.(error);
     },
+    watchDefaultBranch: () => () => {},
   };
   let redraw = (): void => {};
+  const open = (url: string): void => {
+    opened.push(url);
+  };
+  // The Item page the app builds once, from what only it holds: Home just pushes it, and the
+  // trail is the stub's own ref. It names itself as the real page does, `owner/name#314`.
+  const itemStub: ItemOpener = (repo, number) => ({ breadcrumb: () => [`${repo}#${number}`], draw: () => null, key: () => false, hints: () => "", encode: () => ({ stack: { s: "item" }, panes: [] }), helpTitle: () => "", help: () => [] });
+  const localBranchStub: LocalBranchOpener = (repo, branch) => ({ breadcrumb: () => [repo, branch], draw: () => null, key: () => false, hints: () => "", encode: () => ({ stack: { s: "local" }, panes: [] }), helpTitle: () => "", help: () => [] });
+  let openItem: ItemOpener = itemStub;
+  if (options.itemAsRepo === true) {
+    openItem = (repo) => repoScreen({
+      store,
+      poller,
+      clock,
+      open,
+      redraw: () => redraw(),
+      item: openItem,
+      repo,
+      githubTransport: options.githubTransport ?? NO_COMMITS,
+    });
+  }
   const home = homeScreen({
     store,
     poller,
     clock,
-    open: (url) => opened.push(url),
+    open,
     redraw: () => redraw(),
-    // The Item page the app builds once, from what only it holds: Home just pushes it, and the
-    // trail is the stub's own ref. It names itself as the real page does, `owner/name#314`.
-    item: (repo, number) => ({ breadcrumb: () => [`${repo}#${number}`], draw: () => null, key: () => false, hints: () => "", encode: () => ({ stack: { s: "item" }, panes: [] }), helpTitle: () => "", help: () => [] }),
-    localBranch: (repo, branch) => ({ breadcrumb: () => [repo, branch], draw: () => null, key: () => false, hints: () => "", encode: () => ({ stack: { s: "local" }, panes: [] }), helpTitle: () => "", help: () => [] }),
+    item: openItem,
+    localBranch: localBranchStub,
     githubTransport: options.githubTransport ?? NO_COMMITS,
   });
   const stack = screenStack(home, {
@@ -150,6 +183,7 @@ const repoView = async (
 const CODE_SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
 const NEXT_SHA = "b2c3d4e5f60718293a4b5c6d7e8f90123456789a";
 const BRANCH_HEAD: DefaultBranchHead = { name: "main", sha: CODE_SHA };
+const COMMITS_PATH = "repos/acme/busy/commits?per_page=1";
 
 /** The README GitHub answers for a commit, with a link its repo and path build. */
 const readmeOf = (text: string | null, path = "README.md", sha = CODE_SHA): Readme => ({
@@ -237,6 +271,84 @@ const openCode = async (
 };
 
 const trail = (screen: Screen): string => screen.screen()[0] ?? "";
+
+const livePollers: Poller[] = [];
+
+afterEach(async () => {
+  for (const poller of livePollers.splice(0)) await poller.stop();
+});
+
+const liveTimer = () => {
+  const timers: Array<{ tick: () => void; everyMs: number; cancelled: boolean }> = [];
+  return {
+    setTimer: (tick: () => void, everyMs: number): (() => void) => {
+      const timer = { tick, everyMs, cancelled: false };
+      timers.push(timer);
+      return () => {
+        timer.cancelled = true;
+      };
+    },
+    tickEvery: (everyMs: number): void => {
+      for (const timer of timers) if (!timer.cancelled && timer.everyMs === everyMs) timer.tick();
+    },
+  };
+};
+
+/** A Repository view on Code with a real poller and a hand-ticked Clock. */
+const liveCode = async (
+  transport: GhTransport,
+  options: {
+    cached?: { head: DefaultBranchHead | null; readme?: Readme | null };
+    itemAsRepo?: boolean;
+    backedOffFor?: number;
+  } = {},
+) => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  await store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
+  if (options.cached) {
+    store.putDefaultBranchHead("acme/busy", options.cached.head);
+    if ("readme" in options.cached && options.cached.head !== null) {
+      store.putReadme("acme/busy", options.cached.head.sha, options.cached.readme ?? null);
+    }
+  }
+  const timer = liveTimer();
+  const poller = createPoller({
+    store,
+    clock,
+    setTimer: timer.setTimer,
+    fetchRepo: async (repo) => listing(repo),
+    fetchProbe: async (_repo, etag) => ({ changed: false, etag }),
+    fetchItem: async () => {
+      throw new Error("unexpected Item read");
+    },
+    viewer: async () => "owner",
+    fetchDefaultBranchProbe: (repo, etag) => probeDefaultBranchHead(repo, etag, transport, clock),
+  });
+  livePollers.push(poller);
+  const screen = show({ githubTransport: transport, store, clock, poller, itemAsRepo: options.itemAsRepo });
+  poller.start();
+  if (options.backedOffFor !== undefined) {
+    poller.backOff(new RateLimited(new Date(clock() + options.backedOffFor), "GitHub rate limit: wait"));
+  }
+  screen.text();
+  screen.app.press("r");
+  const flush = async (): Promise<string[]> => {
+    for (let i = 0; i < 4; i += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+    screen.app.frame.redraw();
+    screen.app.settle();
+    return screen.screen();
+  };
+  await flush();
+  const poll = async (): Promise<string[]> => {
+    clock.advance(PROBE_EVERY_MS);
+    timer.tickEvery(PROBE_EVERY_MS);
+    return flush();
+  };
+  const pollText = async (): Promise<string> => (await poll()).join("\n");
+  return { ...screen, poller, timer, flush, poll, pollText };
+};
 
 test("a repository view draws its breadcrumb, its two tabs with their counts, and the open list's Items", async () => {
   const screen = await repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)], closedLast30Days: [issue("acme/busy", 9, { state: "CLOSED" })] });
@@ -1461,6 +1573,152 @@ test("Item keys do nothing on Code and its footer and help do not offer them", a
   ]) {
     expect(help).not.toContain(item);
   }
+});
+
+test("a moved default branch head is drawn after a minute, keeping the old README and its scroll", async () => {
+  const oldReadme = readmeOf(Array.from({ length: 40 }, (_, i) => `Old line ${i + 1}.`).join("\n\n"), "README.md", CODE_SHA);
+  const newReadme = readmeOf(Array.from({ length: 40 }, (_, i) => `New line ${i + 1}.`).join("\n\n"), "README.md", NEXT_SHA);
+  let currentSha = CODE_SHA;
+  let etag: string | null = 'W/"1"';
+  let held: ReturnType<typeof deferred<GhResponse>> | null = null;
+  const server = {
+    requests: [] as GhRequest[],
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: oldReadme } as Record<string, Readme | null>,
+    onRequest: (request: GhRequest): GhResponse | Promise<GhResponse> | undefined => {
+      if (request.path === COMMITS_PATH) {
+        const sent = request.headers?.["If-None-Match"];
+        if (sent !== undefined && sent === etag) return jsonAnswer("", 304, etag === null ? {} : { etag });
+        return jsonAnswer([{ sha: currentSha }], 200, etag === null ? {} : { etag });
+      }
+      if (held !== null && request.path === `repos/acme/busy/readme?ref=${NEXT_SHA}`) return held.promise;
+      return undefined;
+    },
+  };
+  const screen = await liveCode(branchTransport(server), { cached: { head: BRANCH_HEAD, readme: oldReadme } });
+  screen.app.press("G");
+  expect(screen.text()).toContain("Old line 40.");
+  server.requests.length = 0;
+  server.head = { name: "main", sha: NEXT_SHA };
+  server.readmes[NEXT_SHA] = newReadme;
+  currentSha = NEXT_SHA;
+  etag = 'W/"2"';
+  held = deferred<GhResponse>();
+
+  const pending = await screen.pollText();
+  expect(server.requests[0]).toEqual({ method: "GET", path: COMMITS_PATH, headers: undefined });
+  expect(pending).toContain("Old line 40.");
+  expect(pending).not.toContain("New line 1.");
+
+  held.resolve(readmeAnswer(newReadme));
+  held = null;
+  const after = (await screen.flush()).join("\n");
+  expect(after).toContain("New line 40.");
+  expect(after).not.toContain("Old line 40.");
+});
+
+test("a 304 from the commits probe makes no other request", async () => {
+  const oldReadme = readmeOf("# Old README\n\nOld body.", "README.md", CODE_SHA);
+  const etag = 'W/"head-1"';
+  const server = {
+    requests: [] as GhRequest[],
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: oldReadme } as Record<string, Readme | null>,
+    onRequest: (request: GhRequest): GhResponse | undefined => {
+      if (request.path !== COMMITS_PATH) return undefined;
+      return request.headers?.["If-None-Match"] === etag
+        ? jsonAnswer("", 304, { etag })
+        : jsonAnswer([{ sha: CODE_SHA }], 200, { etag });
+    },
+  };
+  const screen = await liveCode(branchTransport(server), { cached: { head: BRANCH_HEAD, readme: oldReadme } });
+  server.requests.length = 0;
+
+  const first = await screen.pollText();
+  expect(first).toContain("Old body.");
+  expect(server.requests.map((request) => request.path)).toEqual([COMMITS_PATH]);
+
+  server.requests.length = 0;
+  const second = await screen.pollText();
+  expect(second).toContain("Old body.");
+  expect(server.requests).toEqual([{ method: "GET", path: COMMITS_PATH, headers: { "If-None-Match": etag } }]);
+});
+
+test("leaving the Repository view stops its default branch head check", async () => {
+  const oldReadme = readmeOf("# Old README\n\nOld body.");
+  const server = { requests: [] as GhRequest[], head: BRANCH_HEAD, readmes: { [CODE_SHA]: oldReadme } as Record<string, Readme | null> };
+  const screen = await liveCode(branchTransport(server), { cached: { head: BRANCH_HEAD, readme: oldReadme } });
+  screen.app.press("escape");
+  server.requests.length = 0;
+
+  await screen.pollText();
+  expect(server.requests).toEqual([]);
+});
+
+test("a Repository view under an Item page still has its default branch head checked", async () => {
+  const oldReadme = readmeOf("# Old README\n\nOld body.", "README.md", CODE_SHA);
+  const newReadme = readmeOf("# New README\n\nNew body.", "README.md", NEXT_SHA);
+  let currentSha = CODE_SHA;
+  const server = {
+    requests: [] as GhRequest[],
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: oldReadme } as Record<string, Readme | null>,
+    onRequest: (request: GhRequest): GhResponse | undefined =>
+      request.path === COMMITS_PATH ? jsonAnswer([{ sha: currentSha }], 200, { etag: 'W/"head"' }) : undefined,
+  };
+  const screen = await liveCode(branchTransport(server), { cached: { head: BRANCH_HEAD, readme: oldReadme } });
+  screen.app.press("2");
+  screen.app.press("enter");
+  await screen.flush();
+  expect(trail(screen)).toContain("Home › acme/busy › #7");
+
+  server.head = { name: "main", sha: NEXT_SHA };
+  server.readmes[NEXT_SHA] = newReadme;
+  currentSha = NEXT_SHA;
+  await screen.pollText();
+  expect(screen.store.getDefaultBranchHead("acme/busy")?.value?.sha).toBe(NEXT_SHA);
+  expect(screen.store.getReadme("acme/busy", NEXT_SHA)?.value?.text).toContain("New body.");
+
+  screen.app.press("escape");
+  screen.app.press("1");
+  expect(screen.text()).toContain("New body.");
+});
+
+test("two Repository views of one repository share a single default branch head check", async () => {
+  const oldReadme = readmeOf("# Old README\n\nOld body.");
+  const etag = 'W/"head"';
+  const server = {
+    requests: [] as GhRequest[],
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: oldReadme } as Record<string, Readme | null>,
+    onRequest: (request: GhRequest): GhResponse | undefined => {
+      if (request.path !== COMMITS_PATH) return undefined;
+      return request.headers?.["If-None-Match"] === etag
+        ? jsonAnswer("", 304, { etag })
+        : jsonAnswer([{ sha: CODE_SHA }], 200, { etag });
+    },
+  };
+  const screen = await liveCode(branchTransport(server), {
+    cached: { head: BRANCH_HEAD, readme: oldReadme },
+    itemAsRepo: true,
+  });
+  screen.app.press("2");
+  screen.app.press("enter");
+  await screen.flush();
+  server.requests.length = 0;
+
+  await screen.pollText();
+  expect(server.requests.map((request) => request.path)).toEqual([COMMITS_PATH]);
+
+  screen.app.press("escape");
+  server.requests.length = 0;
+  await screen.pollText();
+  expect(server.requests).toEqual([{ method: "GET", path: COMMITS_PATH, headers: { "If-None-Match": etag } }]);
+
+  screen.app.press("escape");
+  server.requests.length = 0;
+  await screen.pollText();
+  expect(server.requests).toEqual([]);
 });
 
 test("Code's pane fills the body under the tabs at every width", async () => {

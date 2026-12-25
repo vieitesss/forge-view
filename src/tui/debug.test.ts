@@ -153,6 +153,7 @@ const build = (options: { debug?: boolean; columns?: number; rows?: number } = {
       start: () => {},
       refreshLocal: async () => {},
       watchLocalBranch: () => () => {},
+      watchDefaultBranch: () => () => {},
       localStatus: () => [],
       subscribeLocalChanges: () => () => {},
     },

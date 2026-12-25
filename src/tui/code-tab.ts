@@ -8,6 +8,7 @@ import { text, wrap, type Frame, type Key, type Rect } from "tui";
 import type { Clock } from "../clock.ts";
 import { defaultBranchHead, readme as readReadme } from "../default-branch.ts";
 import { RateLimited, type DefaultBranchHead, type GhTransport, type Readme } from "../github/index.ts";
+import type { DefaultBranchCheck } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import { drawPane, drawPaneMarks } from "./chrome.ts";
 import { gChord } from "./chord.ts";
@@ -35,6 +36,8 @@ export interface CodeTab {
   key(input: Key, frame: Frame, showTab: (tab: "prs" | "issues") => boolean): boolean | Intent;
   /** Reads the default branch head and then its README, unless already reading or backed off. */
   refresh(): Promise<void>;
+  /** Applies the scheduled default branch head check: reads only when the head moved or nothing is shown. */
+  checked(check: DefaultBranchCheck): void;
   /** The commit whose README is on screen, or null while none is. */
   shownHead(): DefaultBranchHead | null;
 }
@@ -201,6 +204,38 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     return false;
   }
 
+  const shownHead = (): DefaultBranchHead | null =>
+    view.kind === "readme" || view.kind === "no-readme" ? view.head : null;
+
+  function needsHeadRefresh(check: DefaultBranchCheck): boolean {
+    if (check.status === "unchanged") return false;
+    if (check.status === "empty") return view.kind !== "no-commits";
+    if (check.status === "failed") return true;
+    const drawn = shownHead();
+    return drawn === null || drawn.sha !== check.sha;
+  }
+
+  function checked(check: DefaultBranchCheck): void {
+    if (!isTracked()) {
+      view = { kind: "untracked" };
+      deps.redraw();
+      return;
+    }
+    if (check.status === "failed") {
+      error = check.error;
+      deps.redraw();
+      return;
+    }
+    if (view.kind === "loading" || view.kind === "untracked" || needsHeadRefresh(check)) {
+      void refresh();
+      return;
+    }
+    if (error !== null) {
+      error = null;
+      deps.redraw();
+    }
+  }
+
   async function refresh(): Promise<void> {
     if (reading) return;
     if (!isTracked()) {
@@ -245,6 +280,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     draw,
     key,
     refresh,
-    shownHead: () => (view.kind === "readme" || view.kind === "no-readme" ? view.head : null),
+    checked,
+    shownHead,
   };
 }

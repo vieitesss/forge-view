@@ -66,6 +66,7 @@ const drawnHelp = async (): Promise<{ screens: Record<ScreenKind, Screen>; boxes
     localStatus: () => [],
     refreshLocal: async (): Promise<void> => {},
     watchLocalBranch: () => () => {},
+    watchDefaultBranch: () => () => {},
     subscribeLocalChanges: (): (() => void) => () => {},
   };
   const deps = {
