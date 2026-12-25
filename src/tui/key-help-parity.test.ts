@@ -240,6 +240,14 @@ const build = async (columns: number): Promise<Tui> => {
     text: `# Acme Busy\n\n${Array.from({ length: 80 }, (_, i) => `Line ${i + 1}.`).join("\n\n")}\n\n\`\`\`\n${"x".repeat(200)}\n\`\`\`\n`,
     htmlUrl: "https://github.com/acme/busy#readme",
   });
+  // A cached tree, so the Code tab's Files pane has a folder and a file for its tree keys.
+  store.putCommitTree("acme/busy", HEAD.oid, {
+    entries: [
+      { path: "src", kind: "folder", sha: null, size: null },
+      { path: "src/app.ts", kind: "file", sha: "app-sha", size: 1 },
+    ],
+    truncated: false,
+  });
   const screen = (): string[] => {
     app.frame.redraw();
     app.settle();
@@ -298,9 +306,19 @@ const PREVIEW_ONLY = ["←", "→"];
 const STATES: readonly State[] = [
   { name: "Home", reach: [], headings: ["Home"], refused: [...NO_ISSUE, ...PREVIEW_ONLY] },
   {
-    name: "the Repository view",
+    name: "the Repository view's Code",
     reach: ["r"],
-    headings: ["Repository view"],
+    headings: ["Repository view", "Code"],
+  },
+  {
+    name: "the Repository view's Code with the Files tree focused",
+    reach: ["r", "g", "f"],
+    headings: ["Repository view", "Code", "Code, Files focused"],
+  },
+  {
+    name: "the Repository view's Code with the Files pane hidden",
+    reach: ["r", "F"],
+    headings: ["Repository view", "Code"],
   },
   {
     name: "the Repository view's PRs tab",
@@ -553,6 +571,7 @@ const offersAt = async (columns: number, state: State): Promise<Offer[]> => {
 const UNSEEN: ReadonlyMap<string, readonly string[]> = new Map([
   ["Home", ["p", "J", "K", "D", "U", "←", "→"]],
   ["Repository view", ["p", "J", "K", "D", "U", "←", "→"]],
+  ["Code, Files focused", ["h"]],
   ["Item page", ["p", "←", "→"]],
   ["Local branch page", ["4", "gf", "F", "a"]],
 ]);

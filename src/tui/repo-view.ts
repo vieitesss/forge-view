@@ -64,11 +64,6 @@ const keysLine = (drawn: boolean, focus: PaneFocus): string => {
   ].join(" · ");
 };
 
-/** What the footer says on the Code tab: the README's own keys, then the app's common tail. `o y
- * link` and `R reload` are the tail's, as on every screen. */
-const codeKeysLine = (): string =>
-  ["j/k scroll", "d/u page", "gg/G ends", "w wrap", "1/2/3 gp/gi", "x untrack"].join(" · ");
-
 /** What a tab's list draws, top to bottom: its Items, then the lines that stand under them. */
 type RepoRow =
   /** An Item, and whether it is a Pinned Issue: this list is the one that draws the pin for it. */
@@ -365,7 +360,11 @@ export function repoScreen(deps: RepoDeps): Screen {
   /** Shows a tab. A list tab starts from its top; Code keeps the README's scroll across visits. */
   function showTab(tab: Tab): true {
     state.tab = tab;
-    if (tab !== "code") pane.reset();
+    if (tab !== "code") {
+      pane.reset();
+      // The divider is not drawn on a list tab, so a drag it held ends when the tab changes.
+      code.endDrag();
+    }
     return true;
   }
 
@@ -441,34 +440,7 @@ export function repoScreen(deps: RepoDeps): Screen {
   /** This screen's keys, grouped as the keymap groups them: the ones every screen answers, then the
    * Repository view's own, as the tab on screen takes them. */
   const help = (): readonly HelpSection[] => {
-    if (state.tab === "code") {
-      return [
-        {
-          name: EVERYWHERE,
-          entries: [
-            ["j k, ↑ ↓", "scroll the README"],
-            ["d u, ctrl-d ctrl-u", "half a page"],
-            ["gg / G", "first line / last line"],
-            ["/", "open Search"],
-            ["R", "reload the default branch and this repository"],
-            ["?", "this help (? or esc closes it)"],
-            ["q h esc", "back"],
-            ["ctrl-c", "quit"],
-          ],
-        },
-        {
-          name: "Repository view",
-          entries: [
-            ["1 2 3, gp gi", "Code / PRs / Issues"],
-            ["w", "wrap the README's code, or cut it"],
-            ["← →", "step the README's code sideways"],
-            ["x", "untrack this repository"],
-            ["o", "open the README on GitHub"],
-            ["y", "copy the README's link"],
-          ],
-        },
-      ];
-    }
+    if (state.tab === "code") return code.help();
     return [
       {
         name: EVERYWHERE,
@@ -510,10 +482,11 @@ export function repoScreen(deps: RepoDeps): Screen {
     breadcrumb: () => [deps.repo],
     draw,
     key,
+    wantsMouse: () => state.tab === "code" && code.wantsMouse(),
     stop: () => unwatch(),
     // While `x` waits for its answer the footer is the question and nothing else: this screen says
     // the whole footer, so the app appends none of its keys to it.
-    hints: () => (state.tab === "code" ? codeKeysLine() : keysLine(pane.previewDrawn(), pane.focus())),
+    hints: () => (state.tab === "code" ? code.hints() : keysLine(pane.previewDrawn(), pane.focus())),
     footer: () => state.confirm ?? labels.footer() ?? links.footer(),
     // What a Debug comment writes of this screen: the repository it is and the fields that differ
     // from the defaults it opens on, then the panes the last draw put on screen — the list and the

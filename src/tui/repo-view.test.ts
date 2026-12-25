@@ -1,4 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createTestApp } from "tui";
 
 import { fakeClock } from "../fake-clock.ts";
@@ -29,6 +32,7 @@ import { NF } from "./icons.ts";
 import { LIGHT } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import { repoScreen } from "./repo-view.ts";
+import { searchScreen } from "./search-screen.ts";
 import type { ItemOpener, LocalBranchOpener } from "./screen.ts";
 
 interface Screen {
@@ -41,6 +45,10 @@ interface Screen {
   missing: string[][];
   /** Every URL `o` opened, in order. */
   opened: string[];
+  /** Every time the app asked the terminal for the mouse, or gave it back: only on a change. */
+  mouse: boolean[];
+  /** Stops the stack, as quitting does. */
+  stop: () => void;
   /** Every Debug comment the sink took, in order: the file's name and the JSON that went into it. */
   written: { fileName: string; text: string }[];
   press: (shortcut: string) => string;
@@ -73,6 +81,7 @@ const show = (
   const refreshed: string[] = [];
   const missing: string[][] = [];
   const opened: string[] = [];
+  const mouse: boolean[] = [];
   const written: { fileName: string; text: string }[] = [];
   let backedOffUntil: number | null = options.backedOffUntil ?? null;
   const poller = options.poller ?? {
@@ -128,6 +137,21 @@ const show = (
   const stack = screenStack(home, {
     quit: () => {},
     clock,
+    mouse: (on) => mouse.push(on),
+    search: (under) =>
+      searchScreen(
+        {
+          store,
+          poller,
+          clock,
+          open,
+          redraw: () => redraw(),
+          item: openItem,
+          localBranch: localBranchStub,
+          githubTransport: options.githubTransport ?? NO_COMMITS,
+        },
+        under,
+      ),
     ...(options.debug === true
       ? { debug: { sink: (fileName: string, text: string) => written.push({ fileName, text }), settings: () => tuiSettings(store) } }
       : {}),
@@ -158,7 +182,7 @@ const show = (
     app.settle();
     return app.screen();
   };
-  return { app, store, clock, refreshed, missing, opened, written, press, type, screen: () => settle(), text: () => settle().join("\n"), tick };
+  return { app, store, clock, refreshed, missing, opened, mouse, stop: () => stack.stop(), written, press, type, screen: () => settle(), text: () => settle().join("\n"), tick };
 };
 
 /**
@@ -381,6 +405,30 @@ const liveCode = async (
   };
   const pollText = async (): Promise<string> => (await poll()).join("\n");
   return { ...screen, poller, timer, flush, poll, pollText };
+};
+
+/** A GitHub whose default branch commits sha is `current.sha`, for advancing a live Code screen. */
+const headServer = (current: { sha: string }) => ({
+  requests: [] as GhRequest[],
+  head: BRANCH_HEAD as DefaultBranchHead | null,
+  onRequest: (request: GhRequest): GhResponse | undefined =>
+    request.path === COMMITS_PATH ? jsonAnswer([{ sha: current.sha }], 200, { etag: 'W/"head"' }) : undefined,
+});
+
+/** Moves a live Code screen to NEXT_SHA with its tree served from the cache, and polls it in. */
+const advanceHead = async (
+  screen: Awaited<ReturnType<typeof liveCode>>,
+  server: { head?: DefaultBranchHead | null },
+  current: { sha: string },
+  paths: readonly string[],
+): Promise<string> => {
+  screen.store.putReadme("acme/busy", NEXT_SHA, readmeOf("# Next\n\nNew body.", "README.md", NEXT_SHA));
+  screen.store.putCommitTree("acme/busy", NEXT_SHA, treeOf(paths));
+  server.head = { name: "main", sha: NEXT_SHA };
+  current.sha = NEXT_SHA;
+  await screen.pollText();
+  await screen.flush();
+  return screen.text();
 };
 
 test("a repository view draws its breadcrumb, its two tabs with their counts, and the open list's Items", async () => {
@@ -1584,10 +1632,10 @@ test("Item keys do nothing on Code and its footer and help do not offer them", a
   const screen = await openCode(NO_COMMITS, { columns: 160, rows: 30, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
 
   expect(screen.screen().at(-1)).toBe(
-    "j/k scroll · d/u page · gg/G ends · w wrap · 1/2/3 gp/gi · x untrack · o y link · R reload · / search · ? help · q back",
+    "j/k scroll · d/u page · gg/G ends · w wrap · tab · F files · gf files · go/gd · < > = · 1/2/3 gp/gi · o y link · R reload · / search · ? help · q back",
   );
   const before = screen.text();
-  for (const key of ["c", "L", "t", "p", "enter", "tab"]) {
+  for (const key of ["c", "L", "t", "p", "enter"]) {
     screen.app.press(key);
     expect(screen.text()).toBe(before);
   }
@@ -2257,6 +2305,221 @@ test("a moved head keeps the old tree until the new head's tree lands", async ()
   expect(screen.store.getCommitTree("acme/busy", NEXT_SHA)).not.toBeNull();
 });
 
+test("a new Code tree keeps opened folders open and its cursor on its path at the same height", async () => {
+  const current = { sha: CODE_SHA };
+  const server = headServer(current);
+  const aFiles = Array.from({ length: 20 }, (_, i) => `a/${String(i + 1).padStart(2, "0")}.ts`);
+  const old = ["a/", ...aFiles, "b/", "b/one.ts", "z.ts"];
+  const readme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const screen = await liveCode(branchTransport(server), {
+    columns: 150,
+    rows: 12,
+    cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: treeOf(old) } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("space");
+  for (let i = 0; i < 15; i += 1) screen.app.press("j");
+  const cursorY = (): number => screen.screen().findIndex((_, y) => screen.app.cell(2, y).bg === LIGHT.focusBg);
+  const beforeY = cursorY();
+  expect(screen.text()).toContain("15.ts");
+  expect(screen.text()).toContain("10 more lines");
+  expect(screen.text()).not.toContain("one.ts");
+
+  // At 149 columns the tree is not drawn; widening to 150 lands the new tree with the old state kept.
+  screen.app.resize(149, 12);
+  expect(screen.text()).not.toContain("F Files");
+  const next = ["a/", "a/00.ts", ...aFiles, "b/", "b/one.ts", "c/", "c/new.ts", "z.ts"];
+  const narrow = await advanceHead(screen, server, current, next);
+  expect(narrow).not.toContain("F Files");
+  screen.app.resize(150, 12);
+  screen.app.press("g");
+  screen.app.press("f");
+  const after = screen.text();
+  expect(after).toContain("15.ts");
+  expect(after).toContain("11 more lines");
+  expect(screen.screen()[cursorY()]).toContain("15.ts");
+  expect(cursorY()).toBe(beforeY);
+  screen.app.press("G");
+  const bottom = screen.text();
+  expect(bottom).toContain("b/");
+  expect(bottom).not.toContain("one.ts");
+  expect(bottom).toContain("c/");
+  expect(bottom).not.toContain("new.ts");
+});
+
+test("a new Code tree whose opened merged row splits keeps what was open under it visible", async () => {
+  const current = { sha: CODE_SHA };
+  const server = headServer(current);
+  const readme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const screen = await liveCode(branchTransport(server), {
+    columns: 150,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: treeOf(["a/b/", "a/b/x.ts", "a/b/y.ts", "z.ts"]) } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  expect(screen.text()).toContain("a/b/");
+  expect(screen.text()).not.toContain("x.ts");
+  screen.app.press("space");
+  expect(screen.text()).toContain("x.ts");
+
+  const after = await advanceHead(screen, server, current, ["a/", "a/b/", "a/b/x.ts", "a/b/y.ts", "a/c/", "a/c/new.ts", "z.ts"]);
+  expect(after).toContain("a/");
+  expect(after).toContain("b/");
+  expect(after).toContain("x.ts");
+  expect(after).toContain("y.ts");
+  expect(after).toContain("c/");
+  expect(after).not.toContain("new.ts");
+  const y = screen.screen().findIndex((_, index) => screen.app.cell(2, index).bg === LIGHT.focusBg);
+  expect(screen.screen()[y]).toContain("b/");
+});
+
+test("a new Code tree keeps a folder the owner closed closed, with an open folder inside it kept open", async () => {
+  const current = { sha: CODE_SHA };
+  const server = headServer(current);
+  const readme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const screen = await liveCode(branchTransport(server), {
+    columns: 150,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: treeOf(["a/b/c.txt", "a/x.txt"]) } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  for (const key of ["l", "j", "l", "k", "h"]) screen.app.press(key);
+  const before = screen.text();
+  expect(before).toContain("a/");
+  expect(before).not.toContain("b/");
+  expect(before).not.toContain("c.txt");
+  expect(before).not.toContain("x.txt");
+
+  const after = await advanceHead(screen, server, current, ["a/b/c.txt", "a/b/d.txt", "a/x.txt"]);
+  expect(after).toContain("a/");
+  expect(after).not.toContain("b/");
+  expect(after).not.toContain("c.txt");
+  expect(after).not.toContain("d.txt");
+  expect(after).not.toContain("x.txt");
+
+  // Opening the outer folder shows its inner folder still open, with the new tree's files under it.
+  screen.app.press("space");
+  const opened = screen.text();
+  expect(opened).toContain("b/");
+  expect(opened).toContain("c.txt");
+  expect(opened).toContain("d.txt");
+  expect(opened).toContain("x.txt");
+});
+
+test("a new Code tree keeps split and merged rows' folds, and starts new folders folded", async () => {
+  const openTree = async (paths: readonly string[]) => {
+    const current = { sha: CODE_SHA };
+    const server = headServer(current);
+    const readme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+    const screen = await liveCode(branchTransport(server), {
+      columns: 150,
+      rows: 24,
+      cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: treeOf(paths) } },
+    });
+    screen.app.press("g");
+    screen.app.press("f");
+    return { screen, server, current };
+  };
+  const merged = ["a/b/x.ts", "a/b/y.ts"] as const;
+  const split = ["a/b/x.ts", "a/b/y.ts", "a/sibling.ts"] as const;
+
+  // An open merged row splits in two open rows.
+  {
+    const { screen, server, current } = await openTree(merged);
+    screen.app.press("space");
+    expect(screen.text()).toContain("x.ts");
+    const after = await advanceHead(screen, server, current, split);
+    expect(after).toContain("a/");
+    expect(after).toContain("b/");
+    expect(after).toContain("x.ts");
+    expect(after).toContain("y.ts");
+    expect(after).toContain("sibling.ts");
+  }
+
+  // A closed merged row splits in two closed rows: opening the outer one leaves the inner folded.
+  {
+    const { screen, server, current } = await openTree(merged);
+    expect(screen.text()).not.toContain("x.ts");
+    const after = await advanceHead(screen, server, current, split);
+    expect(after).toContain("a/");
+    expect(after).not.toContain("b/");
+    expect(after).not.toContain("x.ts");
+    expect(after).not.toContain("sibling.ts");
+    screen.app.press("space");
+    const opened = screen.text();
+    expect(opened).toContain("b/");
+    expect(opened).toContain("sibling.ts");
+    expect(opened).not.toContain("x.ts");
+    expect(opened).not.toContain("y.ts");
+  }
+
+  const twoRows = ["a/x.ts", "a/b/y.ts"] as const;
+  const oneRow = ["a/b/y.ts", "a/b/z.ts"] as const;
+
+  // Two open rows merge into one open row.
+  {
+    const { screen, server, current } = await openTree(twoRows);
+    screen.app.press("space");
+    screen.app.press("j");
+    screen.app.press("space");
+    expect(screen.text()).toContain("y.ts");
+    const after = await advanceHead(screen, server, current, oneRow);
+    expect(after).toContain("a/b/");
+    expect(after).toContain("y.ts");
+    expect(after).toContain("z.ts");
+  }
+
+  // Two closed rows merge into one closed row.
+  {
+    const { screen, server, current } = await openTree(twoRows);
+    const after = await advanceHead(screen, server, current, oneRow);
+    expect(after).toContain("a/b/");
+    expect(after).not.toContain("y.ts");
+    expect(after).not.toContain("z.ts");
+    screen.app.press("space");
+    expect(screen.text()).toContain("y.ts");
+    expect(screen.text()).toContain("z.ts");
+  }
+
+  // A new top-level folder and one under an open folder both start folded.
+  {
+    const { screen, server, current } = await openTree(["a/x.ts"]);
+    screen.app.press("space");
+    expect(screen.text()).toContain("x.ts");
+    const after = await advanceHead(screen, server, current, ["a/x.ts", "a/b/y.ts", "n/f.ts"]);
+    expect(after).toContain("a/");
+    expect(after).toContain("x.ts");
+    expect(after).toContain("b/");
+    expect(after).toContain("n/");
+    expect(after).not.toContain("y.ts");
+    expect(after).not.toContain("f.ts");
+  }
+});
+
+test("a new Code tree moves the cursor to the nearest folder that still holds a gone file", async () => {
+  const current = { sha: CODE_SHA };
+  const server = headServer(current);
+  const readme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const screen = await liveCode(branchTransport(server), {
+    columns: 150,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: treeOf(["a/", "a/gone.ts", "a/stays.ts"]) } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("space");
+  screen.app.press("j");
+  expect(screen.screen().find((line) => line.includes("gone.ts"))).toBeDefined();
+
+  const after = await advanceHead(screen, server, current, ["a/", "a/stays.ts"]);
+  expect(after).not.toContain("gone.ts");
+  const y = screen.screen().findIndex((_, index) => screen.app.cell(2, index).bg === LIGHT.focusBg);
+  expect(screen.screen()[y]).toContain("a/");
+});
+
 test("a tree of 50,000 entries is built once and a redraw builds no new tree", async () => {
   const clock = fakeClock();
   const real = openStore(":memory:", clock);
@@ -2293,10 +2556,17 @@ test("a tree of 50,000 entries is built once and a redraw builds no new tree", a
   expect(screen.text()).toContain("f00000.ts");
   expect(reads).toBe(50_000);
 
+  screen.app.press("g");
+  screen.app.press("f");
   screen.app.press("j");
   screen.text();
   expect(reads).toBe(50_000);
   expect(screen.text()).toContain("f00000.ts");
+
+  screen.app.press("space");
+  screen.app.press("enter");
+  screen.text();
+  expect(reads).toBe(50_000);
 });
 
 test("Code's pane fills the body under the tabs at every width", async () => {
@@ -2410,6 +2680,389 @@ test("Code remembers the Files width and shows the rail when hidden, only at 150
   expect(screen.app.cell(148, 2).text).toBe("┓");
 });
 
+test("F hides and shows Code's Files pane from either pane, and moves the keys off a pane it hides", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["docs/", "docs/guide.md", "src/", "src/app.ts", "README.md"]);
+  const store = openStore(":memory:", fakeClock());
+  store.putSetting(DIFF_TREE_WIDTH_SETTING, "30");
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  const corners = (): string => {
+    screen.screen();
+    return `${screen.app.cell(1, 2).text}${screen.app.cell(32, 2).text}`;
+  };
+
+  // From the README, F hides Files and leaves the keys on the README, over the rail.
+  expect(corners()).toBe("┌┏");
+  screen.app.press("F");
+  expect(screen.text()).not.toContain("F Files");
+  expect(screen.app.cell(1, 2).text).toBe("F");
+  expect(screen.app.cell(3, 2).text).toBe("┏");
+  expect(store.setting(DIFF_TREE_SETTING)).toBe("hidden");
+
+  // F from the README brings Files back, with the width it had, and the keys stay on the README.
+  screen.app.press("F");
+  expect(corners()).toBe("┌┏");
+  expect(screen.app.cell(30, 2).text).toBe("┐");
+  expect(store.setting(DIFF_TREE_SETTING)).toBe("shown");
+
+  // From the Files pane, F hides it and hands the keys to the README.
+  screen.app.press("g");
+  screen.app.press("f");
+  expect(corners()).toBe("┏┌");
+  screen.app.press("F");
+  expect(screen.app.cell(1, 2).text).toBe("F");
+  expect(screen.app.cell(3, 2).text).toBe("┏");
+  expect(store.setting(DIFF_TREE_SETTING)).toBe("hidden");
+  screen.app.press("F");
+  expect(corners()).toBe("┌┏");
+
+  // H and gh are not keys on Code, from either pane; gh must not climb the open tree either.
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("space");
+  expect(screen.text()).toContain("guide.md");
+  const before = screen.text();
+  screen.app.press("H");
+  expect(screen.text()).toBe(before);
+  screen.app.press("g");
+  screen.app.press("h");
+  expect(screen.text()).toBe(before);
+  expect(trail(screen)).toContain("acme/busy");
+  screen.app.press("g");
+  screen.app.press("d");
+  const readme = screen.text();
+  screen.app.press("H");
+  screen.app.press("g");
+  screen.app.press("h");
+  expect(screen.text()).toBe(readme);
+  expect(trail(screen)).toContain("acme/busy");
+
+  // Below 150 columns Files is not drawn, and F writes nothing.
+  screen.app.resize(149, 24);
+  const narrow = screen.text();
+  expect(narrow).not.toContain("F Files");
+  screen.app.press("F");
+  expect(screen.text()).toBe(narrow);
+  expect(store.setting(DIFF_TREE_SETTING)).toBe("shown");
+});
+
+test("Code's width keys move the column from either pane at 150 columns, and do nothing at 149", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["src/", "src/app.ts", "README.md"]);
+  const store = openStore(":memory:", fakeClock());
+  store.putSetting(DIFF_TREE_WIDTH_SETTING, "30");
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  const edge = (): number => {
+    screen.screen();
+    const row = screen.screen()[2] ?? "";
+    for (let at = 2; at < row.length; at += 1) if (row[at] === "┐" || row[at] === "┓") return at;
+    return -1;
+  };
+
+  // From the README, `>` widens, `<` narrows and `=` resets to the share, each remembered.
+  expect(edge()).toBe(30);
+  screen.app.press(">");
+  expect(edge()).toBe(34);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("34");
+  screen.app.press("<");
+  expect(edge()).toBe(30);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("30");
+  screen.app.press("=");
+  expect(edge()).toBe(44);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("");
+
+  // From the Files pane the same keys move the same edge.
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press(">");
+  expect(edge()).toBe(48);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("48");
+  screen.app.press("<");
+  expect(edge()).toBe(44);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("44");
+
+  // At 149 columns there is no divider to size, and the keys write nothing.
+  screen.app.resize(149, 24);
+  const narrow = screen.text();
+  screen.app.press(">");
+  screen.app.press("<");
+  screen.app.press("=");
+  expect(screen.text()).toBe(narrow);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("44");
+});
+
+/** The SGR column of the blank divider column on Code's top border row at 150 columns. */
+const codeDivider = (screen: Screen): number => {
+  const row = screen.screen()[2] ?? "";
+  for (let at = 2; at < row.length; at += 1) if (row[at] === "┐" || row[at] === "┓") return at + 2;
+  return -1;
+};
+
+test("a drag on Code's divider sets the width, and ends when the divider goes away", async () => {
+  const readme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["src/", "src/app.ts", "README.md"]);
+  const store = openStore(":memory:", fakeClock());
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: tree } },
+  });
+  const start = codeDivider(screen);
+  expect(start).toBe(46);
+
+  // Press on the blank divider column, drag four columns right, and let go: the pane widens live
+  // and the release remembers 48.
+  screen.app.input(`\x1b[<0;${start};10M`);
+  screen.app.input(`\x1b[<32;${start + 4};10M`);
+  screen.screen();
+  expect(screen.app.cell(48, 2).text).toBe("┐");
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBeNull();
+  screen.app.input(`\x1b[<0;${start + 4};10m`);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("48");
+
+  // Hiding Files while a drag is held ends the drag with the divider; showing it back keeps 48 and
+  // the lost press starts no drag.
+  const edge = codeDivider(screen);
+  expect(edge).toBe(50);
+  screen.app.input(`\x1b[<0;${edge};10M`);
+  screen.app.press("F");
+  screen.screen();
+  expect(store.setting(DIFF_TREE_SETTING)).toBe("hidden");
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("48");
+  screen.app.press("F");
+  screen.screen();
+  screen.app.input(`\x1b[<32;${edge + 10};10M`);
+  screen.screen();
+  expect(codeDivider(screen)).toBe(edge);
+  screen.app.input(`\x1b[<0;${edge + 10};10m`);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("48");
+
+  // Switching to a list tab and back ends a held drag too.
+  screen.app.input(`\x1b[<0;${edge};10M`);
+  screen.app.press("2");
+  screen.app.press("1");
+  screen.screen();
+  screen.app.input(`\x1b[<32;${edge + 10};10M`);
+  screen.screen();
+  expect(codeDivider(screen)).toBe(edge);
+  screen.app.input(`\x1b[<0;${edge + 10};10m`);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("48");
+
+  // Narrowing below 150 and widening back ends a held drag as well.
+  screen.app.input(`\x1b[<0;${edge};10M`);
+  screen.app.resize(149, 24);
+  screen.screen();
+  screen.app.resize(150, 24);
+  screen.screen();
+  screen.app.input(`\x1b[<32;${edge + 10};10M`);
+  screen.screen();
+  expect(codeDivider(screen)).toBe(edge);
+  screen.app.input(`\x1b[<0;${edge + 10};10m`);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("48");
+});
+
+test("a key that opens Help or Search ends a drag on Code's divider", async () => {
+  const readme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["src/", "src/app.ts", "README.md"]);
+  const store = openStore(":memory:", fakeClock());
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: tree } },
+  });
+  const start = codeDivider(screen);
+  expect(start).toBe(46);
+
+  for (const key of ["?", "/"]) {
+    // A press holds the divider, then a key opens Help or Search over Code and closes it again.
+    screen.app.input(`\x1b[<0;${start};10M`);
+    screen.app.press(key);
+    screen.app.press("escape");
+    screen.screen();
+    // The drag ended with that key: a later drag moves nothing and a release stores no width.
+    screen.app.input(`\x1b[<32;${start + 4};10M`);
+    screen.screen();
+    expect(codeDivider(screen)).toBe(start);
+    screen.app.input(`\x1b[<0;${start + 4};10m`);
+    expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBeNull();
+  }
+});
+
+test("Code asks for the mouse only while its divider shows, at 150 columns on Code", async () => {
+  const readme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["src/", "src/app.ts", "README.md"]);
+  const store = openStore(":memory:", fakeClock());
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: tree } },
+  });
+  expect(screen.mouse).toEqual([true]);
+
+  // PRs and Issues draw no divider and take no mouse.
+  screen.app.press("2");
+  screen.text();
+  expect(screen.mouse).toEqual([true, false]);
+  screen.app.press("3");
+  screen.text();
+  expect(screen.mouse).toEqual([true, false]);
+  screen.app.press("1");
+  screen.text();
+  expect(screen.mouse).toEqual([true, false, true]);
+
+  // The rail has no divider, and neither has a page below 150 columns.
+  screen.app.press("F");
+  screen.text();
+  expect(screen.mouse).toEqual([true, false, true, false]);
+  screen.app.press("F");
+  screen.text();
+  expect(screen.mouse).toEqual([true, false, true, false, true]);
+  screen.app.resize(149, 24);
+  screen.text();
+  expect(screen.mouse).toEqual([true, false, true, false, true, false]);
+  screen.app.resize(150, 24);
+  screen.text();
+  expect(screen.mouse).toEqual([true, false, true, false, true, false, true]);
+
+  // Quitting gives the mouse back once.
+  screen.stop();
+  expect(screen.mouse).toEqual([true, false, true, false, true, false, true, false]);
+});
+
+test("Code below 150 columns takes no mouse and a drag moves nothing", async () => {
+  const readme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["src/", "src/app.ts", "README.md"]);
+  const store = openStore(":memory:", fakeClock());
+  const screen = await openCode(NO_COMMITS, {
+    columns: 149,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: tree } },
+  });
+  expect(screen.mouse).toEqual([]);
+  screen.app.input("\x1b[<0;46;10M");
+  screen.app.input("\x1b[<32;50;10M");
+  screen.app.input("\x1b[<0;50;10m");
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBeNull();
+  expect(screen.text()).not.toContain("F Files");
+});
+
+test("Code's footer and help name the Files keys only where they work, at 150 columns and not 149", async () => {
+  const cachedReadme = readmeOf(`# Cached README\n\n\`\`\`\n${"x".repeat(200)}\n\`\`\`\n`, "README.md");
+  const tree = treeOf(["docs/", "docs/guide.md", "src/", "src/app.ts", "README.md"]);
+  const store = openStore(":memory:", fakeClock());
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  const footer = (): string => screen.screen().at(-1) ?? "";
+  const help = (): string => {
+    screen.app.press("?");
+    const words = screen.text();
+    screen.app.press("escape");
+    return words;
+  };
+
+  // On the README the footer and `?` offer the wide column keys, not the Files tree's own keys.
+  expect(footer()).toContain("tab · F files · gf files · go/gd · < > =");
+  for (const words of ["space fold", "l unfold", "h climb"]) expect(footer()).not.toContain(words);
+  const readmeHelp = help();
+  expect(readmeHelp).toContain("Keys on the Repository view");
+  for (const words of [
+    "show or hide the Files pane",
+    "focus the Files tree",
+    "focus the README",
+    "switch between the Files pane and the README",
+    "narrow, widen or reset the left column",
+  ]) {
+    expect(readmeHelp).toContain(words);
+  }
+  for (const words of ["fold or unfold the folder", "unfold the folder", "close an open folder"]) {
+    expect(readmeHelp).not.toContain(words);
+  }
+
+  // With the keys in the Files tree the footer and `?` switch to its keys and drop the README's wrap.
+  screen.app.press("g");
+  screen.app.press("f");
+  expect(footer()).toContain("j/k move · space fold · l unfold · h climb · tab · F files · gf files · go/gd · < > =");
+  expect(footer()).not.toContain("w wrap");
+  const filesHelp = help();
+  for (const words of ["move in the tree", "fold or unfold the folder", "unfold the folder", "close an open folder"]) {
+    expect(filesHelp).toContain(words);
+  }
+
+  // Hidden to the rail: F, gf and go/gd still work; tab, the width and the tree's keys do not.
+  screen.app.press("F");
+  expect(footer()).toContain("F files · gf files · go/gd");
+  for (const words of ["tab", "< > =", "space fold", "j/k move"]) expect(footer()).not.toContain(words);
+  const railHelp = help();
+  expect(railHelp).toContain("show or hide the Files pane");
+  expect(railHelp).not.toContain("switch between the Files pane and the README");
+  expect(railHelp).not.toContain("fold or unfold the folder");
+
+  // Below 150 columns the README alone is drawn, and neither the footer nor `?` offers the Files keys.
+  screen.app.press("F");
+  screen.app.resize(149, 24);
+  expect(footer()).toContain("j/k scroll · d/u page · gg/G ends · w wrap");
+  for (const words of ["F files", "gf files", "go/gd", " tab", "< > =", "space fold", "l unfold", "h climb"]) {
+    expect(footer()).not.toContain(words);
+  }
+  const narrowHelp = help();
+  expect(narrowHelp).not.toContain("show or hide the Files pane");
+  expect(narrowHelp).not.toContain("focus the Files tree");
+  expect(narrowHelp).not.toContain("fold or unfold the folder");
+});
+
+test("Code remembers hidden Files and the column width in a reopened store", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-view-code-pane-"));
+  const path = join(dir, "forge-view.db");
+  const readme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["src/", "src/app.ts", "README.md"]);
+  const cached = { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: tree } };
+  try {
+    const firstStore = openStore(path, fakeClock());
+    const first = await openCode(NO_COMMITS, { columns: 150, rows: 24, store: firstStore, cached });
+    first.app.press(">");
+    first.app.press("g");
+    first.app.press("f");
+    first.app.press("F");
+    expect(first.store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("48");
+    expect(first.store.setting(DIFF_TREE_SETTING)).toBe("hidden");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    first.store.close();
+
+    const secondStore = openStore(path, fakeClock());
+    const second = await openCode(NO_COMMITS, { columns: 150, rows: 24, store: secondStore, cached });
+    expect(second.text()).not.toContain("F Files");
+    expect(second.app.cell(1, 2).text).toBe("F");
+    expect(second.app.cell(3, 2).text).toBe("┏");
+
+    second.app.press("F");
+    expect(second.text()).toContain("F Files");
+    expect(second.app.cell(48, 2).text).toBe("┐");
+    expect(second.app.cell(50, 2).text).toBe("┏");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    second.store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("the README keeps its keys on Code at 150 columns beside Files", async () => {
   const body = Array.from({ length: 40 }, (_, i) => `Line ${i + 1}.`).join("\n\n");
   const cachedReadme = readmeOf(`# Cached\n\n${body}`, "README.md");
@@ -2428,6 +3081,248 @@ test("the README keeps its keys on Code at 150 columns beside Files", async () =
   expect(screen.text()).toContain("Line 1.");
   screen.app.press("o");
   expect(screen.opened).toEqual([`https://github.com/acme/busy/blob/${CODE_SHA}/README.md`]);
+});
+
+test("Code moves the keys and the heavy border between Files and the README, only at 150 columns", async () => {
+  const body = Array.from({ length: 40 }, (_, i) => `Line ${i + 1}.`).join("\n\n");
+  const cachedReadme = readmeOf(`# Cached\n\n${body}`, "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.putSetting(DIFF_TREE_WIDTH_SETTING, "30");
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: treeOf(["src/", "src/app.ts", "README.md"]) } },
+  });
+  const corners = (): string => {
+    screen.screen();
+    return `${screen.app.cell(1, 2).text}${screen.app.cell(32, 2).text}`;
+  };
+
+  expect(corners()).toBe("┌┏");
+  screen.app.press("g");
+  screen.app.press("f");
+  expect(corners()).toBe("┏┌");
+  screen.app.press("tab");
+  expect(corners()).toBe("┌┏");
+  screen.app.press("shift+tab");
+  expect(corners()).toBe("┏┌");
+  screen.app.press("g");
+  screen.app.press("d");
+  expect(corners()).toBe("┌┏");
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("g");
+  screen.app.press("o");
+  expect(corners()).toBe("┌┏");
+
+  // At 149 columns Files is not drawn, and its keys do nothing; the README keeps its own.
+  screen.app.resize(149, 24);
+  const narrow = screen.text();
+  expect(narrow).not.toContain("F Files");
+  expect(screen.app.cell(0, 2).text).toBe("┏");
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("tab");
+  expect(screen.text()).toBe(narrow);
+  screen.app.press("G");
+  expect(screen.text()).toContain("Line 40.");
+
+  // Widening puts the keys back on the README, not on the Files pane they left.
+  screen.app.resize(150, 24);
+  expect(corners()).toBe("┌┏");
+
+  // Hiding the Files pane by its setting moves the keys off the pane that is not drawn.
+  screen.app.press("g");
+  screen.app.press("f");
+  expect(corners()).toBe("┏┌");
+  store.putSetting(DIFF_TREE_SETTING, "hidden");
+  screen.screen();
+  expect(screen.app.cell(1, 2).text).toBe("F");
+  expect(screen.app.cell(3, 2).text).toBe("┏");
+  screen.app.press("G");
+  expect(screen.text()).toContain("Line 40.");
+});
+
+test("a half-typed g does not outlive a move between panes or tabs on Code", async () => {
+  const body = Array.from({ length: 40 }, (_, i) => `Line ${i + 1}.`).join("\n\n");
+  const cachedReadme = readmeOf(`# Cached\n\n${body}`, "README.md");
+  const setup = async (): Promise<Screen> => {
+    const store = openStore(":memory:", fakeClock());
+    store.putSetting(DIFF_TREE_WIDTH_SETTING, "30");
+    const screen = await openCode(NO_COMMITS, {
+      columns: 150,
+      rows: 24,
+      store,
+      cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: treeOf(["src/", "src/app.ts", "README.md"]) } },
+    });
+    screen.app.press("G");
+    expect(screen.text()).toContain("Line 40.");
+    return screen;
+  };
+
+  for (const move of [
+    (screen: Screen): void => {
+      screen.app.press("g");
+      screen.app.press("tab");
+      screen.app.press("g");
+      screen.app.press("d");
+    },
+    (screen: Screen): void => {
+      screen.app.press("g");
+      screen.app.press("f");
+      screen.app.press("g");
+      screen.app.press("o");
+    },
+    (screen: Screen): void => {
+      screen.app.press("g");
+      screen.app.press("2");
+      screen.app.press("1");
+    },
+  ]) {
+    const screen = await setup();
+    move(screen);
+    screen.app.press("g");
+    expect(screen.text()).toContain("Line 40.");
+  }
+});
+
+test("1 2 3 gp gi R x and esc work on Code from both Files and the README", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["src/", "src/app.ts", "README.md"]);
+  for (const pane of ["files", "readme"] as const) {
+    const store = openStore(":memory:", fakeClock());
+    store.putSetting(DIFF_TREE_WIDTH_SETTING, "30");
+    const screen = await openCode(NO_COMMITS, {
+      columns: 150,
+      rows: 24,
+      store,
+      cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+    });
+    const active = (label: string): boolean => {
+      const lines = screen.screen();
+      const y = lines.findIndex((line) => line.includes("PRs · open"));
+      return screen.app.cell((lines[y] ?? "").indexOf(label), y).inverse;
+    };
+    const focusFiles = (): void => {
+      screen.app.press("g");
+      screen.app.press("f");
+    };
+
+    if (pane === "files") focusFiles();
+    screen.app.press("2");
+    expect(active("PRs · open")).toBe(true);
+    screen.app.press("3");
+    expect(active("Issues · open")).toBe(true);
+    screen.app.press("1");
+    expect(active("Code")).toBe(true);
+    if (pane === "files") focusFiles();
+    screen.app.press("g");
+    screen.app.press("p");
+    expect(active("PRs · open")).toBe(true);
+    screen.app.press("g");
+    screen.app.press("i");
+    expect(active("Issues · open")).toBe(true);
+    screen.app.press("1");
+    expect(active("Code")).toBe(true);
+
+    if (pane === "files") focusFiles();
+    const reloads = screen.refreshed.length;
+    screen.app.press("R");
+    expect(screen.refreshed.length).toBe(reloads + 1);
+
+    if (pane === "files") focusFiles();
+    screen.app.press("x");
+    expect(screen.screen().at(-1)).toContain("Untrack acme/busy? y/n");
+    screen.app.press("escape");
+    expect(screen.store.trackedRepositories()).toEqual(["acme/busy"]);
+    expect(screen.text()).not.toContain("Untrack acme/busy?");
+
+    if (pane === "files") focusFiles();
+    screen.app.press("escape");
+    expect(trail(screen)).not.toContain("acme/busy");
+  }
+});
+
+test("Code's Files tree takes treeKey and gg, keeps its cursor in sight, and marks its border", async () => {
+  const body = Array.from({ length: 40 }, (_, i) => `README line ${i + 1}.`).join("\n\n");
+  const cachedReadme = readmeOf(body, "README.md");
+  const files = Array.from({ length: 30 }, (_, i) => `file${String(i).padStart(2, "0")}.ts`);
+  const tree = treeOf(["docs/", "docs/guide.md", "src/", "src/app.ts", ...files, "README.md"]);
+  const store = openStore(":memory:", fakeClock());
+  store.putSetting(DIFF_TREE_WIDTH_SETTING, "30");
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  const topBorder = (): string => (screen.screen().find((line) => line.includes(" F Files ")) ?? "").slice(0, 31);
+  const bottomBorder = (): string => {
+    const line = screen.screen().find((row) => /[└┗]/.test(row.slice(0, 31))) ?? "";
+    return line.slice(0, 31);
+  };
+  const cursorRow = (): string => {
+    const lines = screen.screen();
+    const y = lines.findIndex((_, index) => index > 2 && index < 21 && screen.app.cell(2, index).bg === LIGHT.focusBg);
+    return lines[y] ?? "";
+  };
+
+  expect(screen.text()).toContain("docs/");
+  expect(screen.text()).not.toContain("guide.md");
+  expect(cursorRow()).toContain("docs/");
+  expect(topBorder()).not.toContain("↑");
+  expect(bottomBorder()).toContain("↓");
+
+  screen.app.press("space");
+  expect(screen.text()).toContain("guide.md");
+  screen.app.press("space");
+  expect(screen.text()).not.toContain("guide.md");
+  screen.app.press("l");
+  expect(screen.text()).toContain("guide.md");
+  screen.app.press("h");
+  expect(screen.text()).not.toContain("guide.md");
+
+  screen.app.press("j");
+  expect(cursorRow()).toContain("src/");
+  screen.app.press("k");
+  expect(cursorRow()).toContain("docs/");
+  screen.app.press("j");
+  screen.app.press("j");
+  expect(cursorRow()).toContain("README.md");
+  const before = screen.text();
+  screen.app.press("enter");
+  expect(screen.text()).toBe(before);
+  screen.app.press("l");
+  expect(screen.text()).toBe(before);
+
+  screen.app.press("d");
+  expect(cursorRow()).not.toContain("README.md");
+  screen.app.press("u");
+  expect(cursorRow()).toContain("README.md");
+  screen.app.press("G");
+  expect(cursorRow()).toContain("file29.ts");
+  expect(topBorder()).toContain("↑");
+  expect(bottomBorder()).not.toContain("↓");
+  expect(screen.text()).toContain("file29.ts");
+  screen.app.press("g");
+  screen.app.press("g");
+  expect(cursorRow()).toContain("docs/");
+  expect(topBorder()).not.toContain("↑");
+  expect(bottomBorder()).toContain("↓");
+
+  // At 149 columns the tree is not drawn: its keys do nothing and the README keeps its own.
+  screen.app.resize(149, 24);
+  const narrow = screen.text();
+  expect(narrow).not.toContain("F Files");
+  screen.app.press("space");
+  screen.app.press("l");
+  screen.app.press("enter");
+  expect(screen.text()).toBe(narrow);
+  screen.app.press("j");
+  expect(screen.text()).not.toBe(narrow);
 });
 
 test("the Code tab draws the whole screen with Files beside the README at 150 columns", async () => {
@@ -2463,7 +3358,7 @@ test("the Code tab draws the whole screen with Files beside the README at 150 co
      │                                          │ ┃                                                                                                     ┃
      └──────────────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
     ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j/k scroll · d/u page · gg/G ends · w wrap · 1/2/3 gp/gi · x untrack · o y link · R reload · / search · ? help · q back"
+    j/k scroll · d/u page · gg/G ends · w wrap · tab · F files · gf files · go/gd · < > = · 1/2/3 gp/gi · o y link · R reload · / search · ? help · q back"
   `);
 });
 

@@ -1,16 +1,17 @@
 // The Repository view's Code tab Files pane: one commit's whole file tree, read from the cache
 // first and from GitHub only on a miss, after the README of the same commit has settled.
 
-import { text, wrap, type Frame, type Rect } from "tui";
+import { text, wrap, type Frame, type Key, type Rect } from "tui";
 
 import type { Clock } from "../clock.ts";
 import { commitTree } from "../commit-tree.ts";
 import type { CommitTree, GhTransport, TreeEntry } from "../github/index.ts";
 import { RateLimited } from "../github/index.ts";
 import type { Store } from "../store/index.ts";
-import { drawPane, drawWord, paneTitleWords, type TabTitle } from "./chrome.ts";
+import { drawPane, drawPaneMarks, drawWord, paneTitleWords, type TabTitle } from "./chrome.ts";
 import type { PaneSink } from "./encode.ts";
-import { buildTree, drawTreeRows, treeRows, type TreeNode, type TreeRow, type TreeScroll } from "./file-tree.ts";
+import { buildTree, clamp, drawTreeRows, markOf, treeKey, treeRows, type TreeNode, type TreeRow, type TreeScroll } from "./file-tree.ts";
+import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
 import type { RefreshPoller } from "./screen.ts";
 
@@ -29,6 +30,27 @@ export interface CodeFilesDeps {
   clock: Clock;
   redraw: () => void;
   githubTransport?: GhTransport;
+}
+
+/** The folder paths a merged row under `parentPath` stands for, from its first segment to its path. */
+function mergedPaths(parentPath: string, path: string): string[] {
+  const parts = path.split("/");
+  const first = parentPath === "" ? 0 : parentPath.split("/").length;
+  const paths: string[] = [];
+  let at = "";
+  for (const [index, part] of parts.entries()) {
+    at = at === "" ? part! : `${at}/${part}`;
+    if (index >= first) paths.push(at);
+  }
+  return paths;
+}
+
+/** The row that marks `oldPath` in `rows`, or the nearest folder that still holds it. */
+function keptCursor(rows: readonly TreeRow<TreeEntry>[], oldPath: string | null, oldCursor: number): number {
+  if (oldPath === null || rows.length === 0) return 0;
+  const own = rows.findIndex((row) => row.node.path === oldPath);
+  if (own >= 0) return own;
+  return markOf(rows, oldPath) ?? clamp(oldCursor, rows.length - 1);
 }
 
 /** One commit's tree as the pane holds it, built once when the tree lands or the cache serves it. */
@@ -54,8 +76,12 @@ export interface CodeFiles {
   /** Drops the tree when the repository has no commits or is no longer tracked. */
   clear(): void;
   /** Draws the pane: the tree, or the word that stands in its place; `baseWord` overrides the tree
-   * when the page has no commit to show. */
-  draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null): void;
+   * when the page has no commit to show, and `focused` draws its heavy border and cursor band. */
+  draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null, focused?: boolean): void;
+  /** Applies the tree's keys; false when the key is not one of them. */
+  key(input: Key): boolean;
+  /** `gg`: the cursor to the first row. */
+  top(): true;
 }
 
 export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
@@ -69,20 +95,42 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
 
   const isTracked = (): boolean => deps.store.trackedRepositories().includes(deps.repo);
 
-  function foldAllFolders(nodes: readonly TreeNode<TreeEntry>[], closed: Set<string>): void {
-    for (const node of nodes) {
-      if (node.kind !== "folder") continue;
-      closed.add(node.path);
-      foldAllFolders(node.children, closed);
-    }
-  }
-
   function adopt(sha: string, tree: CommitTree): void {
-    const closed = new Set<string>();
+    const before = loaded;
+    const oldRow = before === null ? null : before.rows[clamp(before.scroll.cursor, before.rows.length - 1)];
+    const oldPath = oldRow?.node.path ?? null;
+    // Every folder the old tree held, including those under a closed row, mapped to the open state
+    // of the row it stood in. Each folder is visited once, so this grows with the folder count.
+    const oldOpen = new Map<string, boolean>();
+    if (before !== null) {
+      const record = (list: readonly TreeNode<TreeEntry>[], parentPath: string): void => {
+        for (const node of list) {
+          if (node.kind !== "folder") continue;
+          const open = !before.closed.has(node.path);
+          for (const path of mergedPaths(parentPath, node.path)) oldOpen.set(path, open);
+          record(node.children, node.path);
+        }
+      };
+      record(before.tree, "");
+    }
     const leaves = tree.entries.filter((entry) => entry.kind !== "folder").map((entry) => ({ path: entry.path, entry }));
     const nodes = buildTree(leaves);
-    foldAllFolders(nodes, closed);
-    loaded = { sha, tree: nodes, rows: treeRows(nodes, closed), closed, scroll: { cursor: 0, top: 0, page: 1 }, truncated: tree.truncated };
+    const closed = new Set<string>();
+    // A row keeps what its folders had before; a merged row is open only when every folder chain it
+    // came from was open, and a row with a new folder folds.
+    const foldNew = (list: readonly TreeNode<TreeEntry>[], parentPath: string): void => {
+      for (const node of list) {
+        if (node.kind !== "folder") continue;
+        const open = mergedPaths(parentPath, node.path).every((path) => oldOpen.get(path) === true);
+        if (!open) closed.add(node.path);
+        foldNew(node.children, node.path);
+      }
+    };
+    foldNew(nodes, "");
+    const rows = treeRows(nodes, closed);
+    const cursor = keptCursor(rows, oldPath, before?.scroll.cursor ?? 0);
+    const top = before === null ? 0 : Math.max(0, before.scroll.top + cursor - before.scroll.cursor);
+    loaded = { sha, tree: nodes, rows, closed, scroll: { cursor, top, page: before?.scroll.page ?? 1 }, truncated: tree.truncated };
     failedFor = null;
     failedMessage = null;
   }
@@ -172,11 +220,37 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
     wanted = null;
   }
 
-  function draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null): void {
+  function key(input: Key): boolean {
+    if (loaded === null) return false;
+    const folded = loaded.closed.size;
+    const handled = treeKey(loaded.rows, loaded.scroll, loaded.closed, input);
+    if (handled && loaded.closed.size !== folded) loaded.rows = treeRows(loaded.tree, loaded.closed);
+    return handled;
+  }
+
+  function top(): true {
+    if (loaded !== null) {
+      loaded.scroll.cursor = 0;
+      loaded.scroll.top = 0;
+    }
+    return true;
+  }
+
+  /** Keeps the tree's cursor in sight and its page a half-screen of the rows drawn. */
+  function settleTree(loaded: LoadedTree, height: number): void {
+    const last = Math.max(0, loaded.rows.length - 1);
+    loaded.scroll.page = pageOf(height);
+    loaded.scroll.cursor = clamp(loaded.scroll.cursor, last);
+    if (loaded.scroll.cursor < loaded.scroll.top) loaded.scroll.top = loaded.scroll.cursor;
+    if (loaded.scroll.cursor >= loaded.scroll.top + height) loaded.scroll.top = loaded.scroll.cursor - height + 1;
+    loaded.scroll.top = clamp(loaded.scroll.top, Math.max(0, loaded.rows.length - height));
+  }
+
+  function draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null, focused = false): void {
     const border = paneTitleWords(FILES_TITLE);
     const roomy = box.columns >= 3 && box.rows >= 3;
     log.open("tree", box, roomy ? { bd: "s", t: border } : {});
-    const inner = roomy ? drawPane(frame, box, { title: FILES_TITLE, focused: false }) : box;
+    const inner = roomy ? drawPane(frame, box, { title: FILES_TITLE, focused }) : box;
     if (inner.rows <= 0 || inner.columns <= 0) return;
     if (baseWord !== null) {
       drawWord(frame, inner, baseWord, log);
@@ -200,10 +274,18 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
       .slice(0, inner.rows);
     const rowsHeight = inner.rows - noteLines.length;
     if (rowsHeight > 0) {
-      drawTreeRows(frame, inner, loaded.rows, loaded.closed, loaded.scroll, inner.y, rowsHeight, false, {
+      settleTree(loaded, rowsHeight);
+      drawTreeRows(frame, inner, loaded.rows, loaded.closed, loaded.scroll, inner.y, rowsHeight, focused, {
         row: (node, folded) => log.line(node.kind === "folder" ? [`${node.label}/`, folded ? "folded" : "open"] : node.path),
       });
       log.at({ cur: loaded.scroll.cursor });
+      if (roomy) {
+        drawPaneMarks(frame, box, {
+          title: border,
+          above: loaded.scroll.top,
+          below: Math.max(0, loaded.rows.length - loaded.scroll.top - rowsHeight),
+        });
+      }
     }
     noteLines.forEach((note, offset) => {
       const style = frame.styles.style({ fg: palette().tone[note.tone] });
@@ -212,5 +294,5 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
     });
   }
 
-  return { sync, readAfterReadme, retry, clear, draw };
+  return { sync, readAfterReadme, retry, clear, draw, key, top };
 }
