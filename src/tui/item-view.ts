@@ -683,12 +683,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     return done(y);
   }
 
-  /** Draws the Overview's body into `pane`: the body from `state.top`, through the shared scrolling
-   * Markdown body. The pane is a box, so the caller draws its scroll marks with `drawPaneMarks`. */
-  function drawOverview(frame: Frame, pane: Rect, item: Item, log: PaneSink): void {
-    drawMarkdownBody(state, frame, pane, item.body, lay, log);
-  }
-
   /** Draws the page and says how old the Item on it is. */
   function draw(frame: Frame, body: Rect): string | null {
     const { styles, theme } = frame;
@@ -826,7 +820,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       log.open(PANE_NAME[tab], box, roomy ? { bd: "s", t: border } : {});
       const inner = roomy ? drawPane(frame, box, { title, hint: titleOf(tab).number, focused }) : box;
       if (tab === "overview") {
-        drawOverview(frame, inner, item, log);
+        drawMarkdownBody(state, frame, inner, item.body, lay, log);
         if (roomy) drawPaneMarks(frame, box, { title: border, above: state.top, below: state.max - state.top });
         return;
       }
