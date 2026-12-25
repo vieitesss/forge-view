@@ -3054,6 +3054,106 @@ test("o and y on an open submodule use its tree page, and a too-large file still
   expect(screen.app.copied()).toEqual([treeUrl]);
 });
 
+test("a moved head keeps an open file on the same blob with no read and no movement", async () => {
+  const current = { sha: CODE_SHA };
+  const oldReadme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const newReadme = readmeOf("# New\n\nNew body.", "README.md", NEXT_SHA);
+  const body = `${Array.from({ length: 80 }, (_, i) => `row ${String(i + 1).padStart(3, "0")}`).join("\n")}\n`;
+  const entry = { path: "app.ts", kind: "file" as const, sha: "app-sha", size: body.length };
+  const server = headServer(current);
+  const screen = await liveCode(branchTransport(server), {
+    columns: 120,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: oldReadme, trees: { [CODE_SHA]: fileTree([entry]) } },
+  });
+  screen.store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: body });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  screen.app.press("j");
+  screen.app.press("j");
+  const before = screen.text();
+  expect(before).toContain("row 003");
+
+  screen.store.putReadme("acme/busy", NEXT_SHA, newReadme);
+  screen.store.putCommitTree("acme/busy", NEXT_SHA, fileTree([entry]));
+  server.head = { name: "main", sha: NEXT_SHA };
+  current.sha = NEXT_SHA;
+  const after = await screen.pollText();
+  await screen.flush();
+  expect(after).toContain("main @ b2c3d4e");
+  expect(after.split("\n").slice(1)).toEqual(before.split("\n").slice(1));
+  expect(blobRequests(server.requests)).toEqual([]);
+});
+
+test("a moved head replaces a changed blob in the open file, keeping its scroll", async () => {
+  const current = { sha: CODE_SHA };
+  const oldReadme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const newReadme = readmeOf("# New\n\nNew body.", "README.md", NEXT_SHA);
+  const bodyOf = (name: string): string => `${Array.from({ length: 80 }, (_, i) => `${name} ${String(i + 1).padStart(3, "0")}`).join("\n")}\n`;
+  const oldBody = bodyOf("old");
+  const newBody = bodyOf("new");
+  const oldEntry = { path: "app.ts", kind: "file" as const, sha: "old-sha", size: oldBody.length };
+  const newEntry = { path: "app.ts", kind: "file" as const, sha: "new-sha", size: newBody.length };
+  const server = headServer(current);
+  const screen = await liveCode(branchTransport(server), {
+    columns: 120,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: oldReadme, trees: { [CODE_SHA]: fileTree([oldEntry]) } },
+  });
+  screen.store.putBlobContents("acme/busy", "old-sha", { kind: "text", text: oldBody });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  for (let i = 0; i < 4; i += 1) screen.app.press("j");
+  const topBorder = (): string => screen.screen().find((line) => line.includes("app.ts") && line.includes("┏")) ?? "";
+  expect(topBorder()).toMatch(/↑ 4 more lines/);
+  expect(screen.text()).toContain("old 005");
+
+  screen.store.putBlobContents("acme/busy", "new-sha", { kind: "text", text: newBody });
+  screen.store.putReadme("acme/busy", NEXT_SHA, newReadme);
+  screen.store.putCommitTree("acme/busy", NEXT_SHA, fileTree([newEntry]));
+  server.head = { name: "main", sha: NEXT_SHA };
+  current.sha = NEXT_SHA;
+  const after = await screen.pollText();
+  await screen.flush();
+  expect(after).toContain("new 005");
+  expect(after).not.toContain("old 005");
+  expect(topBorder()).toMatch(/↑ 4 more lines/);
+  expect(blobRequests(server.requests)).toEqual([]);
+});
+
+test("a moved head says an open file is not in this commit when its path is gone", async () => {
+  const current = { sha: CODE_SHA };
+  const oldReadme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const newReadme = readmeOf("# New\n\nNew body.", "README.md", NEXT_SHA);
+  const oldEntry = { path: "app.ts", kind: "file" as const, sha: "app-sha", size: 10 };
+  const newEntry = { path: "other.ts", kind: "file" as const, sha: "other-sha", size: 10 };
+  const server = headServer(current);
+  const screen = await liveCode(branchTransport(server), {
+    columns: 120,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: oldReadme, trees: { [CODE_SHA]: fileTree([oldEntry]) } },
+  });
+  screen.store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: "old text\n" });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("old text");
+
+  screen.store.putReadme("acme/busy", NEXT_SHA, newReadme);
+  screen.store.putCommitTree("acme/busy", NEXT_SHA, fileTree([newEntry]));
+  server.head = { name: "main", sha: NEXT_SHA };
+  current.sha = NEXT_SHA;
+  const after = await screen.pollText();
+  await screen.flush();
+  expect(after).toContain("not in this commit");
+  expect(after).toContain("┏ app.ts");
+  expect(after).toContain("main @ b2c3d4e");
+  expect(after).not.toContain("old text");
+  expect(blobRequests(server.requests)).toEqual([]);
+});
+
 test("an open file wraps with blank gutters, shares the README's wrap setting, and steps sideways unwrapped", async () => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);

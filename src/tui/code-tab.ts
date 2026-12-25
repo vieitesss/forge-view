@@ -180,8 +180,19 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
 
   /** Keeps the Files pane's tree in step with the commit on screen. */
   function syncFiles(): void {
-    const head = shownHead();
+    const head = viewHead();
     files.sync(head?.sha ?? null, readmeSettled && !(refreshScheduled || reading));
+  }
+
+  /** Follows an open file's path into the commit the README now shows, once its tree is loaded. */
+  function syncFile(): void {
+    const head = viewHead();
+    if (!file.isOpen() || head === null || file.commit() === head.sha || files.loadedSha() !== head.sha) return;
+    const path = file.path();
+    if (path === null) return;
+    const entry = files.entry(path);
+    if (entry === null) file.missing(path, head.sha);
+    else file.follow(entry, head.sha);
   }
 
   /** What the Files pane says when the repository has no commit's tree to show. */
@@ -235,6 +246,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     if (!column.columnShown()) column.endDrag();
     syncWrap();
     syncFiles();
+    syncFile();
     const before = column.focus;
     column.settleFocus();
     if (column.focus !== before) chord.forget();
@@ -325,7 +337,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     if (filesFocused()) {
       if (
         files.key(input, (entry, path) => {
-          const head = shownHead();
+          const head = viewHead();
           if (head === null) return;
           file.open(entry, path, head.sha);
           focusReadme();
@@ -353,13 +365,21 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     return false;
   }
 
-  const shownHead = (): DefaultBranchHead | null =>
+  const viewHead = (): DefaultBranchHead | null =>
     view.kind === "readme" || view.kind === "no-readme" ? view.head : null;
+
+  /** The commit on the corner: the drawn file's while one is open, else the README's. */
+  const shownHead = (): DefaultBranchHead | null => {
+    const head = viewHead();
+    if (head === null) return null;
+    const commit = file.isOpen() ? file.commit() : null;
+    return commit === null || commit === head.sha ? head : { ...head, sha: commit };
+  };
 
   function needsHeadRefresh(check: Exclude<DefaultBranchCheck, { status: "failed" }>): boolean {
     if (check.status === "unchanged") return false;
     if (check.status === "empty") return view.kind !== "no-commits";
-    const drawn = shownHead();
+    const drawn = viewHead();
     return drawn === null || drawn.sha !== check.sha;
   }
 
@@ -382,7 +402,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       error = null;
       deps.redraw();
     }
-    const head = shownHead();
+    const head = viewHead();
     if (head !== null) files.retry(head.sha);
     file.retry();
   }

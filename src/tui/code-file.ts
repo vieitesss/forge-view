@@ -18,6 +18,7 @@ import { keepWrap, wrapOf } from "./wrap.ts";
 const LOADING = "loading…";
 const EMPTY_FILE = "empty file";
 const SUBMODULE = "submodule · no contents here";
+const NOT_IN_THIS_COMMIT = "not in this commit";
 const NUMBER_COLUMNS = 4;
 /** How much of a cut line a Debug comment keeps: enough to name it, never a whole huge line. */
 const LOG_LINE_CAP = 1000;
@@ -109,6 +110,10 @@ export interface CodeFile {
   isOpen(): boolean;
   /** Closes the open file; a read still on its way draws nothing. */
   close(): void;
+  /** Moves the open file to its entry at `commit`; the same blob keeps its text and scroll. */
+  follow(entry: TreeEntry, commit: string): void;
+  /** Keeps the file's path open at `commit`, saying it is missing from that tree. */
+  missing(path: string, commit: string): void;
   /** The open file's path, or null. */
   path(): string | null;
   /** The commit the open file belongs to, or null. */
@@ -288,19 +293,8 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     widest = null;
   }
 
-  function openFile(entry: TreeEntry, path: string, commit: string): void {
-    if (open !== null && open.path === path && open.commit === commit) {
-      reread();
-      return;
-    }
-    generation += 1;
-    reading = false;
-    open = { path, commit, entry, state: { kind: "loading", waiting: true } };
-    scroll.top = 0;
-    scroll.left = 0;
-    scroll.leftmost = 0;
-    scroll.max = 0;
-    layout = null;
+  /** Starts or applies the open entry's contents, from the cache, the back-off or GitHub. */
+  function loadEntry(entry: TreeEntry): void {
     if (entry.kind === "submodule") {
       setState({ kind: "notice", message: SUBMODULE });
       return;
@@ -316,7 +310,57 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
       apply(now.value);
       return;
     }
-    if (deps.poller.status().backedOffUntil === null) void startFetch(entry);
+    if (deps.poller.status().backedOffUntil !== null) {
+      setState({ kind: "loading", waiting: true });
+      return;
+    }
+    void startFetch(entry);
+  }
+
+  function follow(entry: TreeEntry, commit: string): void {
+    if (open === null) return;
+    const sameBlob =
+      entry.kind === open.entry.kind && entry.sha === open.entry.sha && (entry.sha !== null || entry.kind === "submodule");
+    if (sameBlob) {
+      open.entry = entry;
+      open.commit = commit;
+      return;
+    }
+    generation += 1;
+    reading = false;
+    open.entry = entry;
+    open.commit = commit;
+    loadEntry(entry);
+  }
+
+  function missing(path: string, commit: string): void {
+    if (open === null) return;
+    generation += 1;
+    reading = false;
+    open = {
+      path,
+      commit,
+      entry: { path, kind: "file", sha: null, size: null },
+      state: { kind: "notice", message: NOT_IN_THIS_COMMIT },
+    };
+    layout = null;
+    widest = null;
+  }
+
+  function openFile(entry: TreeEntry, path: string, commit: string): void {
+    if (open !== null && open.path === path && open.commit === commit) {
+      reread();
+      return;
+    }
+    generation += 1;
+    reading = false;
+    open = { path, commit, entry, state: { kind: "loading", waiting: true } };
+    scroll.top = 0;
+    scroll.left = 0;
+    scroll.leftmost = 0;
+    scroll.max = 0;
+    layout = null;
+    loadEntry(entry);
   }
 
   function draw(frame: Frame, rect: Rect, log: PaneSink): { above: number; below: number } {
@@ -386,6 +430,8 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     open: openFile,
     isOpen: () => open !== null,
     close,
+    follow,
+    missing,
     path: () => open?.path ?? null,
     commit: () => open?.commit ?? null,
     isSubmodule: () => open?.entry.kind === "submodule",
