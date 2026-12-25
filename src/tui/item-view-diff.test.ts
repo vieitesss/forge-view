@@ -10,6 +10,7 @@ import type { NewNote, Note } from "../notes.ts";
 import { pullRequestSubject } from "../repo-id.ts";
 import { openStore } from "../store/index.ts";
 import { bordersOf } from "./borders-testing.ts";
+import { createCommitDiffs } from "./commit-diff.ts";
 import { commit, HEAD, said } from "./history-testing.ts";
 import { bandOf, changed, detail, flush, holdsKeys, LONG, manyFiles, scrollable, show, withFiles, type Page } from "./item-view-testing.ts";
 import { LIGHT, palette, usePalette } from "./palette.ts";
@@ -598,6 +599,13 @@ const heldCommitPage = (transport: GhTransport): Page => {
   return page;
 };
 
+/** Moves the History's cursor from the second commit to the head commit and opens it. */
+const openHeadCommit = (page: Page): void => {
+  page.app.press("2");
+  page.app.press("j");
+  page.app.press("enter");
+};
+
 test("beside the Diff, enter on a commit updates the Diff while the History keeps the keys", async () => {
   const { transport, calls } = commitTransport({
     [SECOND]: [{ filename: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
@@ -697,6 +705,57 @@ test("a second enter while a commit read is in flight asks GitHub once", async (
   await flush();
   expect(calls).toEqual([SECOND]);
   expect(page.text()).toContain("only in commit");
+});
+
+test("a commit read that lands after another commit is opened does not redraw", async () => {
+  const { transport, calls, release } = heldCommitTransport({
+    [SECOND]: [{ filename: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+    [HEAD]: [{ filename: "src/head-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+head only" }],
+  });
+  const page = heldCommitPage(transport);
+  openHeadCommit(page);
+  expect(calls).toEqual([SECOND, HEAD]);
+
+  release(HEAD);
+  await flush();
+  expect(page.text()).toContain("head only");
+
+  // Count the page's own redraws from here: the second commit's read lands after another commit
+  // is shown, so it leaves the page alone and draws nothing.
+  const redraw = page.app.frame.redraw;
+  let redraws = 0;
+  page.app.frame.redraw = () => {
+    redraws += 1;
+    redraw();
+  };
+  release(SECOND);
+  await flush();
+  expect(redraws).toBe(0);
+  expect(page.text()).toContain("head only");
+  expect(page.text()).not.toContain("only in commit");
+  expect(page.text()).not.toContain("could not load commit");
+});
+
+test("a commit read that fails after another commit is opened leaves no notice or error", async () => {
+  const { transport, calls, release } = heldCommitTransport({
+    [SECOND]: [{ filename: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+    [HEAD]: [{ filename: "src/head-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+head only" }],
+  });
+  const page = heldCommitPage(transport);
+  openHeadCommit(page);
+  release(HEAD);
+  await flush();
+  expect(page.text()).toContain("head only");
+
+  // The first commit's read fails while the head commit is shown: no popup, and the pane keeps
+  // drawing the head commit's files with no error on the commit now shown.
+  release(SECOND, 500);
+  await flush();
+  const shown = page.text();
+  expect(calls).toEqual([SECOND, HEAD]);
+  expect(shown).toContain("head only");
+  expect(shown).not.toContain("╭  Error  ");
+  expect(shown).not.toContain("could not load commit");
 });
 
 test("enter on All changes brings back the whole pull request, and so does a in the Diff", async () => {
@@ -893,4 +952,32 @@ test("a commit's files that fail to load say so, and enter asks again after clea
   expect(calls).toHaveLength(2);
   expect(page.text()).toContain("only in commit");
   expect(page.text()).not.toContain("could not load commit");
+});
+
+test("a not-tracked read that arrives after another commit is shown leaves the page alone", async () => {
+  // No screen can make the not-tracked answer arrive late: commitFiles returns null before it
+  // awaits anything, so the module is driven directly to open another commit before its microtask.
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  const notices: string[] = [];
+  let redraws = 0;
+  const diffs = createCommitDiffs({
+    store,
+    repo: "acme/busy",
+    clock,
+    redraw: () => {
+      redraws += 1;
+    },
+    emitNotice: (notice) => notices.push(notice.words),
+  });
+  const first = commit(SECOND);
+  const second = commit(HEAD);
+  diffs.show(first);
+  diffs.ask(first);
+  diffs.show(second);
+  await flush();
+  expect(notices).toEqual([]);
+  expect(diffs.errorOf(first)).toBeNull();
+  expect(diffs.errorOf(second)).toBeNull();
+  expect(redraws).toBe(0);
 });
