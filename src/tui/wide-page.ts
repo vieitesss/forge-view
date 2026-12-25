@@ -1,5 +1,5 @@
-// The geometry the Item page and the Local branch page share: when their two columns stand side
-// by side, and where the left column puts its panes.
+// The geometry the Item page and the Local branch page share: their two columns, and where the
+// left column puts its panes.
 
 import type { Frame, Key, Rect } from "tui";
 
@@ -195,7 +195,7 @@ export interface WideColumn {
   widthKey(input: Key, frame: Frame): boolean;
   /** The mouse on the divider's blank column: press, drag and release; true when it answers. */
   mouseKey(input: Key, frame: Frame): boolean;
-  /** Ends a drag the column loses, as when the page narrows or the column becomes the rail. */
+  /** Ends a drag the column loses, as when the column becomes the rail. */
   endDrag(): void;
 }
 

@@ -650,8 +650,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const linkCount = links.count(item);
     const bottom = body.y + body.rows;
     const y = drawHead(frame, rect, item, detail, linkCount, now, rect.y, bottom, log);
-    // One blank row under the header, then the accordion of tabs: an open one is a pane, a closed one
-    // the line its title makes. Two rows are all the page needs before its body.
+    // One blank row under the header, then the page's two columns: the left column's panes and the
+    // right pane beside them. Two rows are all the page needs before its body.
     if (y + 1 >= bottom) return corner;
 
     const content: Rect = { x: rect.x, y: y + 1, columns: rect.columns, rows: Math.max(0, bottom - y - 1) };

@@ -22,8 +22,8 @@ Everywhere outside a text field. The overlay keeps the keys that reach past the 
 | `h`, `esc` | go back by popping the navigation stack (Home does nothing; in History and Diff, `h` acts inside the pane and `esc` goes back) |
 | `J`/`K` | scroll the Preview one line |
 | `D`/`U` | scroll the Preview half a page |
-| `1`/`2`/`3`/`4` | switch tabs or panes: `1`/`2`/`3` on the Repository view (Code, PRs, Issues); on the Item page and Local branch page at every width, `1`/`3` switch the right pane (an Issue has only Overview) and `2`/`4` focus the left column's History and Files (an Issue has only History) |
-| `tab` / `shift+tab` | switch focus between the panes: the list and the Preview, the Files pane and the README on Code, the Item page's drawn panes at every width, the Diff's panes Files, Diff and History, or the Local branch page's History, Files and right pane at every width; `shift+tab` walks a cycle backwards |
+| `1`/`2`/`3`/`4` | switch tabs or panes: `1`/`2`/`3` on the Repository view (Code, PRs, Issues); on the Item page, `1`/`3` switch the right pane between Overview and Diff (an Issue has only Overview) and `2`/`4` focus the left column's History and Files (an Issue has only History); on the Local branch page, `1`/`3` focus the right Diff and `2`/`4` focus the left column's History and Files |
+| `tab` / `shift+tab` | switch focus between the panes: the list and the Preview, the Files pane and the README on Code, the Item page's drawn panes History, Files and the right pane, or the Local branch page's History, Files and right Diff; `shift+tab` walks a cycle backwards |
 | `o` | open the thing under the cursor on GitHub |
 | `y` | copy a link to the thing under the cursor |
 | `p` | pin or unpin the focused issue (Home unpins a Pinned Issue; Repository view, Search results, and Item page pin or unpin) |
@@ -244,9 +244,9 @@ The keys that work whichever pane has the focus.
 | `}`/`{` | next or previous hunk |
 | `n`/`N` | next or previous box of the pull request's Comments — a Note or a GitHub Comment, inline or in an Outdated section — opening the file that holds it |
 | `zz` / `z space` / `z enter` | scroll so the cursor's row sits at the centre, the bottom, or the top of the pane |
-| `F` | show or hide the Files pane or file tree (remembered) |
-| `<` / `>` / `=` | narrow the file tree by 4 columns, widen it by 4 columns, or reset it to 30% (remembered; only while the tree shows); on the Item page it resizes the left column whenever that column shows (see Item page); on the Local branch page it resizes the left column at every width (see Local branch page) |
-| mouse drag on the divider | press the left button on the divider — the blank column between the tree and the patch — and drag to resize the file tree (remembered; only while the tree shows); on the Item page it resizes the left column whenever that column shows; on the Local branch page it resizes the left column at every width (see Local branch page) |
+| `F` | show or hide the Files pane in the left column (remembered) |
+| `<` / `>` / `=` | narrow the left column by 4 columns, widen it by 4 columns, or reset it to its share (remembered; only while the left column shows, not on the rail; see Item page and Local branch page) |
+| mouse drag on the divider | press the left button on the divider — the blank column between the left column and the right pane — and drag to resize the left column (remembered; only while the left column shows; see Item page and Local branch page) |
 | `s` | switch between Split and Stacked (remembered) |
 | `w` | turn line wrapping on or off (remembered) |
 | `V` | start selecting the cursor's line, to write a Note on more than one |

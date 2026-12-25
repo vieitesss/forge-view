@@ -589,8 +589,7 @@ function drawCounts(frame: Frame, inner: Rect, y: number, added: number, removed
 /** Where a page puts the Diff's two panes: the box the Diff spans, and the rects the page chose
  * for the Files tree and the patch. */
 export interface DiffPanes {
-  /** The box the Diff spans: the area its own width keys and divider mouse measure below 150
-   * columns, and the box a Note composer opens over on the wide pages. */
+  /** The box the Diff spans: the box its Note composer opens over. */
   area: Rect;
   /** The tree's rect when its pane draws, or null while it is hidden or folded. */
   tree: Rect | null;
@@ -610,8 +609,8 @@ export function drawDiffPanes(
   log?: PaneSink,
   focused = true,
 ): void {
-  // Below 150 columns the Diff's own keys and mouse measure against the area the page gives it, and
-  // the composer opens over that area on every layout, not over either pane the page chose inside it.
+  // The composer opens over the area the page gives the Diff, not over either pane the page chose
+  // inside it.
   view.area = panes.area;
   followSettings(view);
   // A tree the page does not draw has no edge: the drag that held it ends with the last frame that
