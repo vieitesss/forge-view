@@ -68,6 +68,8 @@ interface LoadedTree {
 export interface CodeFiles {
   /** The commit whose tree is loaded, or null while none is. */
   loadedSha(): string | null;
+  /** Whether `sha`'s tree is on hand or its read failed (including a back-off deferral). */
+  settled(sha: string): boolean;
   /** The entry at `path` in the loaded tree, or null when the tree lacks it or is not loaded. */
   entry(path: string): TreeEntry | null;
   /** Whether GitHub truncated the loaded tree, so a path it lacks may still exist. */
@@ -319,6 +321,7 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
 
   return {
     loadedSha: () => loaded?.sha ?? null,
+    settled: (sha) => loaded?.sha === sha || failedFor === sha,
     entry: (path) => loaded?.entries.get(path) ?? null,
     loadedTruncated: () => loaded?.truncated ?? false,
     sync,

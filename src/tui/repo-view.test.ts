@@ -390,6 +390,7 @@ const liveCode = async (
   transport: GhTransport,
   options: {
     cached?: { head: DefaultBranchHead | null; readme?: Readme | null; trees?: Record<string, CommitTree> };
+    history?: Parameters<Store["putCommitHistory"]>[1];
     itemAsRepo?: boolean;
     backedOffFor?: number;
     debug?: boolean;
@@ -408,6 +409,7 @@ const liveCode = async (
     }
     for (const [sha, tree] of Object.entries(options.cached.trees ?? {})) store.putCommitTree("acme/busy", sha, tree);
   }
+  if (options.history !== undefined) store.putCommitHistory("acme/busy", options.history);
   const timer = liveTimer();
   const poller = createPoller({
     store,
@@ -2159,6 +2161,241 @@ test("Code pages History on demand and retries a failed next page on R", async (
   expect(screen.text()).toContain("Commit 13");
   expect(screen.text()).not.toContain("could not load the history:");
   expect(historyRequests()).toBe(3);
+});
+
+const historyRequestsOf = (requests: readonly GhRequest[]): number =>
+  requests.filter((request) => request.path === "graphql" && (request.body ?? "").includes("query CommitHistory")).length;
+
+test("Code reads History once a cached README and tree settle with the head unchanged, and not again on the next entry", async () => {
+  const requests: GhRequest[] = [];
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.");
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    onRequest: (request) =>
+      request.path === COMMITS_PATH ? jsonAnswer([{ sha: CODE_SHA }], 200, { etag: 'W/"head"' }) : undefined,
+  });
+  const screen = await liveCode(transport, {
+    columns: 150,
+    rows: 24,
+    backedOffFor: 60_000,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+  expect(historyRequestsOf(requests)).toBe(0);
+
+  const loaded = await screen.pollText();
+  expect(historyRequestsOf(requests)).toBe(1);
+  expect(loaded).toContain("A commit");
+
+  screen.app.press("2");
+  screen.app.press("1");
+  await screen.tick();
+  expect(historyRequestsOf(requests)).toBe(1);
+  expect(screen.text()).toContain("A commit");
+});
+
+test("Code replaces an older head's cached History page with the current head's once", async () => {
+  const requests: GhRequest[] = [];
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.");
+  const oldSha = "9".repeat(40);
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    onRequest: (request) =>
+      request.path === COMMITS_PATH ? jsonAnswer([{ sha: CODE_SHA }], 200, { etag: 'W/"head"' }) : undefined,
+  });
+  const screen = await liveCode(transport, {
+    columns: 150,
+    rows: 24,
+    backedOffFor: 60_000,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+    history: {
+      sha: oldSha,
+      nextCursor: null,
+      commits: [
+        {
+          oid: oldSha,
+          abbreviatedOid: oldSha.slice(0, 7),
+          message: "Old head commit",
+          headline: "Old head commit",
+          author: "ada",
+          committedDate: "2026-11-30T22:00:00.000Z",
+          url: `https://github.com/acme/busy/commit/${oldSha}`,
+          pullRequest: null,
+        },
+      ],
+    },
+  });
+  expect(screen.text()).toContain("Old head commit");
+  expect(historyRequestsOf(requests)).toBe(0);
+
+  const loaded = await screen.pollText();
+  expect(historyRequestsOf(requests)).toBe(1);
+  expect(loaded).toContain("A commit");
+  expect(loaded).not.toContain("Old head commit");
+  expect(screen.store.getCommitHistory("acme/busy")?.value.sha).toBe(CODE_SHA);
+
+  await screen.tick();
+  expect(historyRequestsOf(requests)).toBe(1);
+});
+
+test("Code reads History once after a failed tree on a fresh store", async () => {
+  const requests: GhRequest[] = [];
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: readmeOf("# README\n\nBody.") },
+    onRequest: (request) => (request.path.includes("/git/trees/") ? jsonAnswer("tree boom", 500) : undefined),
+  });
+  const screen = await openCode(transport, { columns: 150, rows: 24 });
+  await screen.tick();
+  expect(historyRequestsOf(requests)).toBe(1);
+  expect(screen.text()).toContain("A commit");
+  expect(screen.text()).toContain("could not load the files:");
+  const treeAt = requests.findIndex((request) => request.path.includes("/git/trees/"));
+  const historyAt = requests.findIndex((request) => request.path === "graphql" && (request.body ?? "").includes("query CommitHistory"));
+  expect(treeAt).toBeGreaterThanOrEqual(0);
+  expect(historyAt).toBeGreaterThan(treeAt);
+
+  await screen.tick();
+  expect(historyRequestsOf(requests)).toBe(1);
+});
+
+test("Code reads History once after a failed tree on a warm store", async () => {
+  const requests: GhRequest[] = [];
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.");
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    onRequest: (request) => (request.path.includes("/git/trees/") ? jsonAnswer("tree boom", 500) : undefined),
+  });
+  const screen = await openCode(transport, { columns: 150, rows: 24, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+  await screen.tick();
+  expect(historyRequestsOf(requests)).toBe(1);
+  expect(screen.text()).toContain("A commit");
+  expect(screen.text()).toContain("could not load the files:");
+  const treeAt = requests.findIndex((request) => request.path.includes("/git/trees/"));
+  const historyAt = requests.findIndex((request) => request.path === "graphql" && (request.body ?? "").includes("query CommitHistory"));
+  expect(historyAt).toBeGreaterThan(treeAt);
+});
+
+test("Code waits out a tree rate limit before reading History once on a fresh store", async () => {
+  const requests: GhRequest[] = [];
+  let trees = 0;
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: readmeOf("# README\n\nBody.") },
+    trees: { [CODE_SHA]: rawTree(["README.md"]) },
+    onRequest: (request) => {
+      if (request.path === COMMITS_PATH) return jsonAnswer([{ sha: CODE_SHA }], 200, { etag: 'W/"head"' });
+      if (!request.path.includes("/git/trees/")) return undefined;
+      trees += 1;
+      return trees === 1 ? jsonAnswer({ message: "API rate limit exceeded" }, 429, { "retry-after": "60" }) : undefined;
+    },
+  });
+  const screen = await liveCode(transport, { columns: 150, rows: 24 });
+  expect(historyRequestsOf(requests)).toBe(0);
+
+  const loaded = await screen.pollText();
+  expect(historyRequestsOf(requests)).toBe(1);
+  expect(loaded).toContain("A commit");
+  expect(requests.filter((request) => request.path.includes("/git/trees/"))).toHaveLength(2);
+  const treeAt = requests.map((request) => request.path.includes("/git/trees/")).lastIndexOf(true);
+  const historyAt = requests.findIndex((request) => request.path === "graphql" && (request.body ?? "").includes("query CommitHistory"));
+  expect(historyAt).toBeGreaterThan(treeAt);
+  expect(screen.store.getCommitHistory("acme/busy")?.value.sha).toBe(CODE_SHA);
+});
+
+test("Code waits out a tree rate limit before reading History once on a warm store", async () => {
+  const requests: GhRequest[] = [];
+  let trees = 0;
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.");
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    trees: { [CODE_SHA]: rawTree(["README.md"]) },
+    onRequest: (request) => {
+      if (request.path === COMMITS_PATH) return jsonAnswer([{ sha: CODE_SHA }], 200, { etag: 'W/"head"' });
+      if (!request.path.includes("/git/trees/")) return undefined;
+      trees += 1;
+      return trees === 1 ? jsonAnswer({ message: "API rate limit exceeded" }, 429, { "retry-after": "60" }) : undefined;
+    },
+  });
+  const screen = await liveCode(transport, {
+    columns: 150,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme },
+  });
+  expect(historyRequestsOf(requests)).toBe(0);
+
+  const loaded = await screen.pollText();
+  expect(historyRequestsOf(requests)).toBe(1);
+  expect(loaded).toContain("A commit");
+  expect(requests.filter((request) => request.path.includes("/git/trees/"))).toHaveLength(2);
+  const treeAt = requests.map((request) => request.path.includes("/git/trees/")).lastIndexOf(true);
+  const historyAt = requests.findIndex((request) => request.path === "graphql" && (request.body ?? "").includes("query CommitHistory"));
+  expect(historyAt).toBeGreaterThan(treeAt);
+});
+
+test("R retries a failed first History page on a warm store", async () => {
+  const requests: GhRequest[] = [];
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.");
+  let fail = true;
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    trees: { [CODE_SHA]: rawTree(["README.md"]) },
+    onRequest: (request) =>
+      fail && request.path === "graphql" && (request.body ?? "").includes("query CommitHistory")
+        ? jsonAnswer({ message: "history boom" }, 500)
+        : undefined,
+  });
+  const screen = await openCode(transport, {
+    columns: 150,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+  await screen.tick();
+  expect(historyRequestsOf(requests)).toBe(1);
+  expect(screen.text()).toContain("could not load the history:");
+  expect(screen.text()).toContain("history boom");
+
+  fail = false;
+  screen.app.press("R");
+  await screen.tick();
+  expect(historyRequestsOf(requests)).toBe(2);
+  expect(screen.text()).toContain("A commit");
+  expect(screen.text()).not.toContain("could not load the history:");
+});
+
+test("leaving Code for PRs before History lands keeps its page when Code returns", async () => {
+  const requests: GhRequest[] = [];
+  const gate = deferred<GhResponse>();
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: readmeOf("# README\n\nBody.") },
+    trees: { [CODE_SHA]: rawTree(["README.md"]) },
+    onRequest: (request) =>
+      request.path === "graphql" && (request.body ?? "").includes("query CommitHistory") ? gate.promise : undefined,
+  });
+  const screen = await openCode(transport, { columns: 150, rows: 24 });
+  await screen.tick();
+  expect(historyRequestsOf(requests)).toBe(1);
+
+  screen.app.press("2");
+  gate.resolve(historyAnswer(CODE_SHA));
+  await screen.tick();
+  screen.app.press("1");
+  await screen.tick();
+  expect(historyRequestsOf(requests)).toBe(1);
+  expect(screen.text()).toContain("A commit");
 });
 
 test("Code requests its tree at 40 columns and reads it once from the cache", async () => {

@@ -46,8 +46,9 @@ interface LoadedHistory {
 
 /** The History pane's read state: the page on screen, the read on its way and any failure. */
 interface CodeHistory {
-  /** Reads the cache for the head on screen. */
-  sync(headSha: string | null): void;
+  /** Reads the cache for the head on screen and starts the first page when `ready`: the README
+   * has settled, its tree is on hand or has failed, and no head read is in flight. */
+  sync(headSha: string | null, ready: boolean): void;
   /** Reads the first page of `sha` after its tree, unless the cache already holds it. */
   readAfterTree(sha: string): void;
   /** Retries a failed first page read for `sha`. */
@@ -98,12 +99,14 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
     nextFailed = null;
   }
 
-  function sync(headSha: string | null): void {
+  function sync(headSha: string | null, ready: boolean): void {
     if (headSha === null || !isTracked()) return;
     wanted = headSha;
     if (loaded?.sha === headSha) return;
     const cached = deps.store.getCommitHistory(deps.repo);
     if (cached !== null && loaded?.sha !== cached.value.sha) adopt(cached.value);
+    if (loaded?.sha === headSha || reading === headSha) return;
+    if (ready && failedFor !== headSha) void startRead(headSha);
   }
 
   async function startRead(sha: string): Promise<void> {

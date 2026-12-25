@@ -47,7 +47,7 @@ test("the History pane draws a cached page, moves its cursor with keys and marks
     clock,
     redraw: () => {},
   });
-  history.sync(sha);
+  history.sync(sha, false);
   expect(HISTORY_TITLE.words).toBe("History");
   const app = createTestApp({
     columns: 60,
@@ -163,7 +163,7 @@ test("a cached page from an older head draws at once, and the head's page replac
     return pageAnswer([newHead, middle]);
   };
   const history = createCodeHistory({ store, repo: "acme/busy", poller, clock, redraw: () => {}, githubTransport: transport });
-  history.sync(newSha);
+  history.sync(newSha, false);
   const app = paneApp(history);
   app.settle();
   expect(app.screen().join("\n")).toContain("Old first");
@@ -179,7 +179,7 @@ test("a cached page from an older head draws at once, and the head's page replac
   expect(app.screen().join("\n")).not.toContain("Old first");
   expect(app.cell(1, 2).bg).toBe(palette().focusBg);
   history.readAfterTree(newSha);
-  history.sync(newSha);
+  history.sync(newSha, false);
   expect(requests).toHaveLength(1);
   expect(store.getCommitHistory("acme/busy")?.value.sha).toBe(newSha);
 });
@@ -202,7 +202,7 @@ test("a failed first page says why in the pane, and its next read replaces the m
   };
   const history = createCodeHistory({ store, repo: "acme/busy", poller, clock, redraw: () => {}, githubTransport: transport });
   const app = paneApp(history);
-  history.sync(sha);
+  history.sync(sha, false);
   history.readAfterTree(sha);
   await flush();
   app.resize(60, 5);
@@ -228,9 +228,9 @@ test("a first page for a head no longer shown, or a repository untracked meanwhi
   const transport: GhTransport = async () => new Promise<GhResponse>((resolve) => pending.push(resolve));
   const history = createCodeHistory({ store, repo: "acme/busy", poller, clock, redraw: () => {}, githubTransport: transport });
   const app = paneApp(history);
-  history.sync(oldSha);
+  history.sync(oldSha, false);
   history.readAfterTree(oldSha);
-  history.sync(newSha);
+  history.sync(newSha, false);
   pending.shift()!(pageAnswer([commitOf(oldSha, "Dropped head", "ada", "2026-11-30T22:00:00.000Z")]));
   await flush();
   app.resize(60, 5);
@@ -238,7 +238,7 @@ test("a first page for a head no longer shown, or a repository untracked meanwhi
   expect(app.screen().join("\n")).toContain("loading…");
 
   history.clear();
-  history.sync(oldSha);
+  history.sync(oldSha, false);
   history.readAfterTree(oldSha);
   store.untrack("acme/busy");
   pending.shift()!(pageAnswer([commitOf(oldSha, "Dropped repo", "ada", "2026-11-30T22:00:00.000Z")]));
@@ -262,7 +262,7 @@ test("a rate-limited first page backs off the poller, says why, and retries once
   const { state, poller: backing } = fakePoller();
   const history = createCodeHistory({ store, repo: "acme/busy", poller: backing, clock, redraw: () => {}, githubTransport: transport });
   const app = paneApp(history);
-  history.sync(sha);
+  history.sync(sha, false);
   history.readAfterTree(sha);
   await flush();
   app.resize(60, 5);
@@ -297,7 +297,7 @@ test("a first page sends no request while the poller is backed off", async () =>
   state.backedOffUntil = new Date(clock() + 60_000);
   const history = createCodeHistory({ store, repo: "acme/busy", poller: backing, clock, redraw: () => {}, githubTransport: transport });
   const app = paneApp(history);
-  history.sync(sha);
+  history.sync(sha, false);
   history.readAfterTree(sha);
   await flush();
   app.resize(60, 5);
@@ -325,7 +325,7 @@ test("a next page is read once near the end, shows loading, and stops at the end
     return new Promise<GhResponse>((resolve) => pending.push(resolve));
   };
   const history = createCodeHistory({ store, repo: "acme/busy", poller, clock, redraw: () => {}, githubTransport: transport });
-  history.sync(sha);
+  history.sync(sha, false);
   const app = paneApp(history);
   app.settle();
   expect(app.screen().join("\n")).toContain("Commit 1");
@@ -363,7 +363,7 @@ test("a failed next page says why, and moving onto the end again or R retries it
     return pageAnswer(manyCommits(1, 13));
   };
   const history = createCodeHistory({ store, repo: "acme/busy", poller, clock, redraw: () => {}, githubTransport: transport });
-  history.sync(sha);
+  history.sync(sha, false);
   const app = paneApp(history);
   app.settle();
   app.press("G");
@@ -404,7 +404,7 @@ test("a next page sends no request during a back-off, and a rate limit starts it
   };
   const { state, poller: backing } = fakePoller();
   const history = createCodeHistory({ store, repo: "acme/busy", poller: backing, clock, redraw: () => {}, githubTransport: transport });
-  history.sync(sha);
+  history.sync(sha, false);
   const app = paneApp(history);
   app.settle();
   app.press("G");

@@ -197,9 +197,12 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     files.sync(head?.sha ?? null, readmeSettled && !(refreshScheduled || reading));
   }
 
-  /** Keeps the History pane's cached first page in step with the commit on screen. */
+  /** Keeps the History pane's cached first page in step with the commit on screen and reads the
+   * first page once the README has settled and its tree is on hand or has failed. */
   function syncHistory(): void {
-    history.sync(viewHead()?.sha ?? null);
+    const head = viewHead();
+    const ready = head !== null && readmeSettled && !(refreshScheduled || reading) && files.settled(head.sha);
+    history.sync(head?.sha ?? null, ready);
   }
 
   /** Follows an open file's path into the commit the README now shows, once its tree is loaded. */
@@ -437,6 +440,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     if (head !== null) {
       files.retry(head.sha);
       history.retry(head.sha);
+      if (readmeSettled && !reading && files.settled(head.sha)) history.sync(head.sha, true);
     }
     file.retry();
   }
