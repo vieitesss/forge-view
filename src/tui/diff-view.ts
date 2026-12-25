@@ -1248,7 +1248,7 @@ function leftLimit(lines: readonly Line[], heightOf: (index: number) => number, 
 const tokenInk = (token: Token): Color => (palette().scheme === "dark" ? token.dark : token.light) as Color;
 
 /**
- * `slice` of a code line drawn from `x` on, each tab as a dim `⇥` and three spaces, and each other
+ * `slice` of a code line drawn from `x` on, each tab as a dim `TAB_MARK` and three spaces, and each other
  * character with the colour `tokens` gives the characters it covers, over the `base` style the line
  * would be drawn with otherwise. A cut says how many cells its head skips and how many it shows; a
  * wrapped stretch shows all of its own. Tokens cover the text they were made from: anything

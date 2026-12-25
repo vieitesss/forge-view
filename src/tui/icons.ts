@@ -7,8 +7,9 @@ import { checksMark, copilotMark, itemMark, reviewMark, type Mark, type MarkKey,
 import type { Store } from "../store/index.ts";
 
 /**
- * The octicons' code points, as the Nerd Fonts project assigns them (`nf-oct-*`). Their glyphs
- * live in the private use area, so a terminal without a Nerd Font shows a missing-glyph box.
+ * The octicons' code points, as the Nerd Fonts project assigns them (`nf-oct-*`), and one codicon's,
+ * `tab`. Their glyphs live in the private use area, so a terminal without a Nerd Font shows a
+ * missing-glyph box.
  */
 export const NF = {
   pullRequest: "\uF407",
@@ -29,6 +30,8 @@ export const NF = {
   pin: "\uF435",
   sync: "\uF46A",
   alert: "\uF421",
+  /** A codicon, `nf-cod-chevron_right`: the mark a tab character draws as in the Diff. */
+  tab: "\uEAB6",
 } as const;
 
 /** The two fold markers a list draws before a line that opens or closes, on every screen that folds. */

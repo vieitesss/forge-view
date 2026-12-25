@@ -5,12 +5,13 @@
 // `widthOf` counts.
 
 import { clusterAt, clusterEnd, clusterWidth, widthOf, type Line } from "tui";
+import { NF } from "./icons.ts";
 
 /** How many cells a tab takes in the Diff's code: the mark and the three spaces after it. */
 export const TAB_WIDTH = 4;
 
 /** What a tab's first cell shows. */
-export const TAB_MARK = "⇥";
+export const TAB_MARK = NF.tab;
 
 /** The source characters of one wrapped row, and where they start in their line. */
 export interface Stretch {
