@@ -5,8 +5,8 @@
 #   fvv evidence <slug>                Make .verify/<UTC stamp>-<slug>/ and print its path.
 #   fvv start [--size COLSxROWS] [--fresh | --store-of SESSION] [owner/name ...]
 #                                      Start the TUI (`bun run sandbox`) in this checkout's private tmux,
-#                                      120x30 unless --size says otherwise (the wide Item page needs
-#                                      150 columns or more). --fresh runs on a new store of this
+#                                      120x30 unless --size says otherwise (the Item page draws both
+#                                      columns at every width). --fresh runs on a new store of this
 #                                      session's own (.verify/stores/<session>.db) tracking only the
 #                                      owner/name given: none is an empty Allowlist. --store-of points
 #                                      this session at another session's store
