@@ -44,6 +44,8 @@ export interface CodeTab {
   checked(check: DefaultBranchCheck): void;
   /** The commit whose README is on screen, or null while none is. */
   shownHead(): DefaultBranchHead | null;
+  /** The open file's path and commit, or null while the README is shown. */
+  shownFile(): { path: string; commit: string } | null;
   /** What the footer says on the Code tab: the focused pane's keys, the left column's own keys
    * where they work, then the app's common tail. */
   hints(): string;
@@ -379,6 +381,12 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     return commit === null || commit === head.sha ? head : { ...head, sha: commit };
   };
 
+  const shownFile = (): { path: string; commit: string } | null => {
+    const path = file.path();
+    const commit = file.commit();
+    return path === null || commit === null ? null : { path, commit };
+  };
+
   function needsHeadRefresh(check: Exclude<DefaultBranchCheck, { status: "failed" }>): boolean {
     if (check.status === "unchanged") return false;
     if (check.status === "empty") return view.kind !== "no-commits";
@@ -550,6 +558,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     refresh,
     checked,
     shownHead,
+    shownFile,
     hints,
     pinnedHints,
     help,

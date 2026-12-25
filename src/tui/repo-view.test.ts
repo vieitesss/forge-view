@@ -2705,6 +2705,35 @@ test("an open file logs the text it shows, with the cut line capped", async () =
   expect(cut["1"]).not.toContain("TAIL");
 });
 
+test("an open file records its path and commit in the Debug stack, and no text below the rows on screen", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const body = `${Array.from({ length: 60 }, (_, i) => `row ${String(i + 1).padStart(3, "0")}`).join("\n")}\n`;
+  store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: body });
+  const cachedReadme = readmeOf("# Cached README", "README.md");
+  const tree = fileTree([
+    { path: "app.ts", kind: "file", sha: "app-sha", size: body.length },
+    { path: "README.md", kind: "file", sha: "readme-sha", size: 16 },
+  ]);
+  const screen = await openCode(branchTransport({ requests: [], readmes: { [CODE_SHA]: cachedReadme } }), {
+    columns: 80,
+    rows: 24,
+    debug: true,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+
+  const comment = await debugComment(screen, "the open file's rows are logged");
+  expect(comment["stack"]).toEqual([{ s: "home" }, { s: "repo", r: "acme/busy", path: "app.ts", commit: CODE_SHA }]);
+  expect(screen.written.at(-1)!.text).not.toContain("row 060");
+});
+
 test("an open file scrolls with the README's keys, clamped at both ends, and marks its border", async () => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
