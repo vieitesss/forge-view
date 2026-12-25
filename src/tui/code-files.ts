@@ -8,7 +8,7 @@ import { commitTree } from "../commit-tree.ts";
 import type { CommitTree, GhTransport, TreeEntry } from "../github/index.ts";
 import { RateLimited } from "../github/index.ts";
 import type { Store } from "../store/index.ts";
-import { drawPane, paneTitleWords, type TabTitle } from "./chrome.ts";
+import { drawPane, drawWord, paneTitleWords, type TabTitle } from "./chrome.ts";
 import type { PaneSink } from "./encode.ts";
 import { buildTree, drawTreeRows, treeRows, type TreeNode, type TreeRow, type TreeScroll } from "./file-tree.ts";
 import { palette } from "./palette.ts";
@@ -172,17 +172,6 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
     failedMessage = null;
     reading = null;
     wanted = null;
-  }
-
-  /** One wrapped word in the pane's body, recorded as it is drawn. */
-  function drawWord(frame: Frame, inner: Rect, words: string, log: PaneSink, tone: "muted" | "bad" | "wait" = "muted"): void {
-    if (inner.rows <= 0 || inner.columns <= 0) return;
-    const style = tone === "muted" ? frame.theme.muted : { fg: palette().tone[tone] };
-    const ink = frame.styles.style(style);
-    for (const [offset, line] of wrap(words, inner.columns).slice(0, inner.rows).entries()) {
-      text(frame, inner.x, inner.y + offset, line, ink, inner);
-      log.line(line);
-    }
   }
 
   function draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null): void {

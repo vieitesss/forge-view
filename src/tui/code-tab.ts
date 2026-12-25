@@ -10,7 +10,7 @@ import { defaultBranchHead, readme as readReadme } from "../default-branch.ts";
 import { RateLimited, type DefaultBranchHead, type GhTransport, type Readme } from "../github/index.ts";
 import type { DefaultBranchCheck } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
-import { drawClosedTab, drawPane, drawPaneMarks, drawRail, paneTitleWords } from "./chrome.ts";
+import { drawClosedTab, drawPane, drawPaneMarks, drawRail, drawWord, paneTitleWords } from "./chrome.ts";
 import { gChord } from "./chord.ts";
 import { createCodeFiles, FILES_TITLE } from "./code-files.ts";
 import type { PaneSink } from "./encode.ts";
@@ -141,17 +141,6 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     scroll.left = 0;
   }
 
-  /** One line in the pane's place: loading, no README, no commits, untracked or the README too
-   * large to inline. Wrapped to the pane and recorded as it is drawn. */
-  function drawState(frame: Frame, pane: Rect, message: string, log: PaneSink): void {
-    if (pane.rows <= 0 || pane.columns <= 0) return;
-    const muted = frame.styles.style(frame.theme.muted);
-    for (const [offset, line] of wrap(message, pane.columns).slice(0, pane.rows).entries()) {
-      text(frame, pane.x, pane.y + offset, line, muted, pane);
-      log.line(line);
-    }
-  }
-
   /** The README on screen, as its path for the pane's title: the pane has no README yet to name. */
   function titleOf(): string {
     return view.kind === "readme" ? view.readme.path : "Code";
@@ -232,7 +221,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
               : view.kind === "untracked"
                 ? "not tracked"
                 : LOADING;
-      drawState(frame, body, message, log);
+      drawWord(frame, body, message, log);
     }
     if (failure.length > 0) {
       const bad = frame.styles.style({ fg: palette().tone.bad });
