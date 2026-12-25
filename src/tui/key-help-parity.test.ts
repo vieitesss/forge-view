@@ -8,8 +8,8 @@
 // A key the footer lists must be in the `?` too: the Local branch page's `?` once left out `R`, which
 // its footer offered.
 // The other way round, a key `?` offers must be one the screen takes: the narrow Local branch page
-// once offered `go`, which answers only beside a second column (fixed with the `wide` gate in
-// src/tui/local-view.ts).
+// once offered `go`, which answers only beside a second column (fixed by drawing two columns at
+// every width).
 
 import { expect, test } from "bun:test";
 import { createTestApp } from "tui";
@@ -561,7 +561,8 @@ test("every key the `?` offers is one the screen takes, and a page's own keys ea
   const problems: string[] = [];
   const refusals = new Set<string>();
   const unseen = new Set<string>();
-  // The narrow page and the wide one: each draws its own help.
+  // The 120-column page and the 150-column one draw the same two-column help; both are checked so
+  // neither can drift.
   for (const columns of [PREVIEW_MIN_COLUMNS - 1, WIDE_COLUMNS]) {
     // A page swallows some keys that do nothing, so taking a key is not enough. `2` does nothing on
     // the History, which it opens, so a key has to act in one of its page's states rather than in all.

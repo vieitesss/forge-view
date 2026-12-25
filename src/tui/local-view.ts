@@ -30,7 +30,6 @@ import {
   createDiffView,
   diffAnswer,
   diffTop,
-  drawDiff,
   drawDiffPanes,
   forgetDiff,
   keepPlace,
@@ -51,7 +50,7 @@ import {
 import { markdownLines, type Lay } from "./markdown.ts";
 import { noteActions } from "./note-actions.ts";
 import { EVERYWHERE, everywhere, type HelpEntry, type HelpSection, type Intent, type PaneIntent, type Screen, type ScreenDeps } from "./screen.ts";
-import { createWideColumn, isWide, pageRect } from "./wide-page.ts";
+import { createWideColumn, pageRect, type WidePane } from "./wide-page.ts";
 
 /** What the Local branch page says while the branch's snapshot or its files are being read. */
 const LOADING = "loading…";
@@ -62,11 +61,8 @@ const UNPUSHED_MISSING = "PR head not fetched — run git fetch";
 /** The History's footer on this page: its keys, without the Item page's thread jump. */
 const LOCAL_HISTORY_HINTS = "j k move · d u page · gg G ends · space fold · h l fold/unfold · enter diff";
 
-/** Whether the History pane shows in the left column at `WIDE_COLUMNS` or wider: `shown` or `hidden`. */
+/** Whether the History pane shows in the left column: `shown` or `hidden`. */
 export const LOCAL_HISTORY_SETTING = "tui.local.history";
-
-/** The two tabs the page draws, and the focused pane of its wide two-column layout. */
-type Tab = "history" | "diff";
 
 /** The poller methods the Local branch page reads: the shared ones plus the Local snapshot and the
  * open branch's fast loop. */
@@ -88,9 +84,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
   let known: LocalBranch | null = null;
   let branchStamp = "";
   let scope: DiffScope = ALL_CHANGES;
-  let tab: Tab = "diff";
-  let regime: boolean | null = null;
-  let columns = 0;
   /** Hands a timed notice to the app. */
   const emitNotice = (notice: Notice): void => {
     deps.emitNotice?.(notice);
@@ -120,14 +113,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     return known;
   };
 
-  /** Switches the page's tab, forgetting the chord and the Diff's half-key state. */
-  function showTab(to: Tab): true {
-    tab = to;
-    chord.forget();
-    forgetDiff(diffView);
-    return true;
-  }
-
   /** The left column's owner: width, visibility, focus and the shared pane keys. */
   const column = createWideColumn({
     store,
@@ -135,13 +120,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     hasFiles: () => findBranch() !== null,
     diffView: () => diffView,
     forgetChord: () => chord.forget(),
-    currentDiff: () => {
-      const branch = findBranch();
-      return branch !== null && files !== null ? diffFor(branch, files) : diffView;
-    },
-    openDiffTab: () => {
-      showTab("diff");
-    },
+    mouseAtEveryWidth: true,
   });
 
   const stampOfBranch = (branch: LocalBranch): string =>
@@ -207,11 +186,11 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     return scopes;
   };
 
-  /** The Diff's title for a scope: the Local scopes' own words, a commit's, or for All changes
-   * `Diff` on the wide page, as on the Item page, and `All changes` below that. */
-  const titleWords = (branch: LocalBranch | null, wide: boolean): string => {
+  /** The Diff's title for a scope: the Local scopes' own words, a commit's, or `Diff` for All
+   * changes, as on the Item page. */
+  const titleWords = (branch: LocalBranch | null): string => {
     const unpushed = branch?.lastPushedFallback === true ? `vs origin/${branch.branch} (PR head not fetched)` : "Unpushed";
-    return scopeWords(scope, wide ? "Diff" : "All changes", { unpushed, uncommitted: "Uncommitted" });
+    return scopeWords(scope, "Diff", { unpushed, uncommitted: "Uncommitted" });
   };
 
   /** The changed files of one scope, read through the local git module. */
@@ -383,32 +362,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     return diffView;
   }
 
-  /** Carries the narrow page's tab into the two-column layout when it widens. */
-  const syncFromNarrow = (): void => {
-    column.setFocus(tab === "history" ? "history" : "diff");
-  };
-
-  /** Carries the two-column layout's focused pane back to the one-tab page when it narrows. */
-  const syncToNarrow = (): void => {
-    tab = column.focus === "history" ? "history" : "diff";
-    if (diffView !== null) {
-      if (column.focus === "files") diffView.focus = "tree";
-      else if (column.focus === "diff") diffView.focus = "diff";
-    }
-    chord.forget();
-  };
-
-  /** Carries the page's state across the 150-column line when a frame or a key arrives on the other
-   * side of it. */
-  const alignRegime = (wide: boolean): void => {
-    if (regime === wide) return;
-    if (regime !== null) {
-      if (wide) syncFromNarrow();
-      else syncToNarrow();
-    }
-    regime = wide;
-  };
-
   /** Puts the keys on the right Diff pane without changing the left column. */
   const focusRight = (): true => {
     column.setFocus("diff");
@@ -416,8 +369,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     return true;
   };
 
-  /** Takes a scope from History or `a`, opening the Diff on a narrow terminal where only one tab
-   * shows, and keeping the History's keys while the wide page draws both panes. */
+  /** Takes a scope from History or `a`, keeping the History's keys where they are. */
   function chooseScope(next: DiffScope): true {
     if (scopeKey(next) !== scopeKey(scope)) {
       scope = next;
@@ -429,7 +381,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       if (diffView !== null) diffView.selection = null;
     }
     historyTab.activeKey = scopeKey(next);
-    if (tab === "history" && !isWide(columns)) tab = "diff";
     chord.forget();
     forgetDiff(diffView);
     return true;
@@ -450,45 +401,43 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
   const answerDiff = (view: DiffView, input: Key, frame: Frame): boolean | Intent =>
     diffAnswer(view, input, frame, { clock: deps.clock, notice: emitNotice, answer: paneAnswer });
 
-  const titleOf = (which: Tab | "files", branch: LocalBranch | null, wide = false): TabTitle => {
+  const titleOf = (which: WidePane, branch: LocalBranch | null): TabTitle => {
     if (which === "files") return { number: "4", words: "Files" };
     return {
       number: which === "history" ? "2" : "3",
       words:
         which === "history"
           ? `History · ${scopesOf(branch).length + commits.length}`
-          : titleWords(branch, wide),
+          : titleWords(branch),
     };
   };
 
-  const pageKeys = (wide: boolean, column = false): HelpSection => {
+  const pageKeys = (column = false): HelpSection => {
     const entries: HelpEntry[] = [
-      [wide ? "1 2 3 4" : "2 3 4", wide ? "right pane 1/3, left pane 2/4" : "History / Diff / Files"],
-      [wide ? "go gh gd gf" : "gh gd gf", wide ? "the same panes" : "the same tabs"],
+      ["1 2 3 4", "right pane 1/3, left pane 2/4"],
+      ["go gh gd gf", "the same panes"],
       ["a", "show All changes in the Diff"],
     ];
-    if (wide) {
-      entries.splice(
-        2,
-        0,
-        ["tab / shift+tab", "walk the History, Files and right pane"],
-        ["H", "show or hide the History pane (remembered)"],
-        ["F", "show or hide the Files pane (remembered)"],
-      );
-      if (column) entries.splice(5, 0, ["< > =", "resize the left column / reset its share (remembered)"]);
-    }
+    entries.splice(
+      2,
+      0,
+      ["tab / shift+tab", "walk the History, Files and right pane"],
+      ["H", "show or hide the History pane (remembered)"],
+      ["F", "show or hide the Files pane (remembered)"],
+    );
+    if (column) entries.splice(5, 0, ["< > =", "resize the left column / reset its share (remembered)"]);
     return { name: "Local branch page", entries };
   };
 
-  const diffHelp = (wide: boolean, column = false): readonly HelpSection[] => [
+  const diffHelp = (column = false): readonly HelpSection[] => [
     { name: EVERYWHERE, entries: everywhere("move in the tree, scroll the diff", "first / last row or line", { back: "q esc", reload: "reload the branch's clone" }) },
-    pageKeys(wide, column),
+    pageKeys(column),
     ...DIFF_SECTIONS,
   ];
 
-  const historyHelp = (wide: boolean, column = false): readonly HelpSection[] => [
+  const historyHelp = (column = false): readonly HelpSection[] => [
     { name: EVERYWHERE, entries: everywhere("move between entries", "first / last entry", { back: "q esc", reload: "reload the branch's clone" }) },
-    pageKeys(wide, column),
+    pageKeys(column),
     {
       name: "History",
       entries: [
@@ -505,9 +454,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     const { styles, theme } = frame;
     const now = deps.clock();
     log.clear();
-    columns = body.columns;
-    const wide = isWide(body.columns);
-    alignRegime(wide);
     const branch = findBranch();
     ensureLoaded(branch);
     if (branch !== null) {
@@ -516,9 +462,8 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     }
     const muted = styles.style(theme.muted);
     const rect = pageRect(frame, body);
-    if (!wide || !column.columnShown()) column.endDrag();
-    if (diffView !== null && wide) diffView.dragging = false;
-    const bottom = body.y + body.rows;
+    if (!column.columnShown()) column.endDrag();
+    if (diffView !== null) diffView.dragging = false;
 
     const loading = (pane: Rect): void => {
       if (pane.rows <= 0) return;
@@ -526,7 +471,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       log.line(LOADING);
     };
 
-    /** Draws a pane titled with a tab's title, holding the one word it says while its data is not
+    /** Draws a pane titled with a pane's title, holding the one word it says while its data is not
      * there. */
     const wordPane = (name: string, box: Rect, title: TabTitle, word: string, focused: boolean, hint: string): void => {
       const border = paneTitleWords(title);
@@ -539,16 +484,16 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       }
     };
 
-    const folded = (line: Rect, which: Tab | "files", wideLayout: boolean): void => {
+    const folded = (line: Rect, which: WidePane): void => {
       if (line.rows <= 0) return;
-      const title = titleOf(which, branch, wideLayout);
+      const title = titleOf(which, branch);
       drawClosedTab(frame, line, title);
       const name = which === "history" ? "hist" : which === "files" ? "tree" : "diff";
       log.open(name, line, { t: paneTitleWords(title) });
     };
 
     const openHistory = (box: Rect, focused: boolean): void => {
-      const title = titleOf("history", branch, wide);
+      const title = titleOf("history", branch);
       const border = paneTitleWords(title);
       const roomy = box.columns >= 3 && box.rows >= 3;
       log.open("hist", box, roomy ? { bd: "s", t: border } : {});
@@ -561,92 +506,63 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       if (roomy) drawPaneMarks(frame, box, { title: border, ...marks });
     };
 
-    const openDiffTab = (box: Rect, focused: boolean, wideLayout: boolean, treeBox: Rect | null): void => {
-      const title = titleOf("diff", branch, wideLayout);
+    const openDiffTab = (box: Rect, focused: boolean, treeBox: Rect | null): void => {
+      const title = titleOf("diff", branch);
       if (branch === null || files === null) {
-        wordPane("diff", box, title, LOADING, wideLayout ? column.focus === "diff" : focused, title.number);
+        wordPane("diff", box, title, LOADING, column.focus === "diff", title.number);
         return;
       }
       if (box.rows <= 0) return;
       const view = diffFor(branch, files);
-      if (wideLayout) {
-        if (column.focus === "files") view.focus = "tree";
-        else if (column.focus === "diff") view.focus = "diff";
-      }
+      if (column.focus === "files") view.focus = "tree";
+      else if (column.focus === "diff") view.focus = "diff";
       // The composer stands over the Diff pane and takes every key: the panes under it give up the
       // border that says the keys are theirs. A pane too small for the box closes it here, before the
       // footer offers keys that could not be typed in.
       const writing = view.composer === null ? null : composerBox(box);
       if (view.composer !== null && writing === null) view.composer = null;
       if (writing) coverPanes(frame);
-      if (wideLayout) drawDiffPanes(frame, { area: box, tree: treeBox, patch: box }, view, theme, now, title, log, focused);
-      else drawDiff(frame, box, view, theme, now, title, log, focused);
+      drawDiffPanes(frame, { area: box, tree: treeBox, patch: box }, view, theme, now, title, log, focused);
       if (writing !== null && view.composer !== null) drawComposer(frame, writing, view.composer, "", log);
     };
 
-    if (wide) {
-      column.settleFocus();
-      const hasFiles = branch !== null;
-      const layout = column.columnOf(rect);
-      const { historyFolded, filesFolded } = layout;
-      // The composer covers every pane on the left too, so mark them covered before any is drawn.
-      if (branch !== null && files !== null) {
-        const view = diffFor(branch, files);
-        const writing = view.composer === null ? null : composerBox(layout.right);
-        if (view.composer !== null && writing === null) view.composer = null;
-        if (writing) coverPanes(frame);
-      }
-      if (layout.rail !== null) drawRail(frame, layout.rail, hasFiles ? ["H", "F"] : ["H"]);
-      if (layout.history !== null) {
-        if (historyFolded) folded(layout.history, "history", true);
-        else openHistory(layout.history, column.focus === "history");
-      }
-      let treeRect: Rect | null = null;
-      if (layout.files !== null) {
-        if (filesFolded) folded(layout.files, "files", true);
-        else if (files === null) wordPane("tree", layout.files, titleOf("files", branch, true), LOADING, column.focus === "files", "4");
-        else treeRect = layout.files;
-      }
-      openDiffTab(layout.right, column.focus === "diff" || column.focus === "files", true, treeRect);
-      return null;
+    column.settleFocus();
+    const hasFiles = branch !== null;
+    const layout = column.columnOf(rect);
+    const { historyFolded, filesFolded } = layout;
+    // The composer covers every pane on the left too, so mark them covered before any is drawn.
+    if (branch !== null && files !== null) {
+      const view = diffFor(branch, files);
+      const writing = view.composer === null ? null : composerBox(layout.right);
+      if (view.composer !== null && writing === null) view.composer = null;
+      if (writing) coverPanes(frame);
     }
-
-    // Below 150 columns one tab shows at a time, as it always has.
-    const tabs: readonly Tab[] = ["history", "diff"];
-    const spot: Rect = {
-      ...rect,
-      y: rect.y + tabs.indexOf(tab),
-      rows: Math.max(0, rect.rows - (tabs.length - 1)),
-    };
-    let line = rect.y;
-    for (const which of tabs) {
-      if (which === tab) {
-        line = spot.y + spot.rows;
-        continue;
-      }
-      if (line < bottom) folded({ x: rect.x, y: line, columns: rect.columns, rows: 1 }, which, false);
-      line += 1;
+    if (layout.rail !== null) drawRail(frame, layout.rail, hasFiles ? ["H", "F"] : ["H"]);
+    if (layout.history !== null) {
+      if (historyFolded) folded(layout.history, "history");
+      else openHistory(layout.history, column.focus === "history");
     }
-    if (tab === "diff") openDiffTab(spot, true, false, null);
-    else openHistory(spot, true);
+    let treeRect: Rect | null = null;
+    if (layout.files !== null) {
+      if (filesFolded) folded(layout.files, "files");
+      else if (files === null) wordPane("tree", layout.files, titleOf("files", branch), LOADING, column.focus === "files", "4");
+      else treeRect = layout.files;
+    }
+    openDiffTab(layout.right, column.focus === "diff" || column.focus === "files", treeRect);
     return null;
   }
 
   /** Whether the Note composer over the Diff holds the page. */
-  const composing = (): boolean =>
-    diffView !== null && diffView.composer !== null && (isWide(columns) || tab === "diff");
+  const composing = (): boolean => diffView !== null && diffView.composer !== null;
 
-  /** The page's keys: the Diff's on its tab, the History's on its, the page's two tabs and `a`, and
-   * the `g` chords both panes share. */
+  /** The page's keys: the focused pane's keys, the page's panes and `a`, and the `g` chords both
+   * panes share. */
   function key(input: Key, frame: Frame): boolean | Intent {
     const plain = !input.ctrl && !input.alt;
     const alone = input.alone;
     const branch = findBranch();
     ensureLoaded(branch);
-    columns = frame.rect.columns;
-    const wide = isWide(columns);
-    alignRegime(wide);
-    if (wide) column.settleFocus();
+    column.settleFocus();
 
     // The composer stands over the whole pane and takes every key, the page's numbers, `a`, `R`
     // and `g` chords included, so nothing typed into a Note's body moves the page under it.
@@ -656,15 +572,11 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
 
     // A pending Note delete holds the patch: the page's keys and chords cancel the question through
     // the Diff instead of leaving it behind.
-    if ((wide || tab === "diff") && diffView !== null && diffView.deleting !== null) {
+    if (diffView !== null && diffView.deleting !== null) {
       return answerDiff(branch !== null && files !== null ? diffFor(branch, files) : diffView, input, frame);
     }
 
-    if (input.name === "mouse") {
-      if (wide) return column.mouseKey(input, frame);
-      if (diffView === null) return false;
-      return tab === "diff" && diffView.treeShown ? answerDiff(diffView, input, frame) : false;
-    }
+    if (input.name === "mouse") return column.mouseKey(input, frame);
 
     const answer = chord.feed(input);
     if (answer === "held") {
@@ -672,44 +584,25 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       return true;
     }
     if (answer === "gg") {
-      if (wide) {
-        if (column.focus === "history") {
-          historyToTop(historyTab);
-          return true;
-        }
-        if (branch !== null && files !== null) return diffTop(diffFor(branch, files));
+      if (column.focus === "history") {
+        historyToTop(historyTab);
         return true;
       }
-      if (tab === "diff" && diffView !== null) return diffTop(diffView);
-      historyToTop(historyTab);
+      if (branch !== null && files !== null) return diffTop(diffFor(branch, files));
       return true;
     }
     if (answer === "second") {
-      if (wide) {
-        if (plain && input.text === "h") return column.focusLeft("history");
-        if (plain && input.text === "d") return focusRight();
-        if (plain && input.text === "f") return column.focusLeft("files");
-        if (plain && input.text === "o") return focusRight();
-      } else {
-        if (plain && input.text === "h") return showTab("history");
-        if (plain && input.text === "d") return column.openDiffPane("patch");
-        if (plain && input.text === "f") return column.openDiffPane("files");
-        if (plain && input.text === "o") return true;
-      }
+      if (plain && input.text === "h") return column.focusLeft("history");
+      if (plain && input.text === "d") return focusRight();
+      if (plain && input.text === "f") return column.focusLeft("files");
+      if (plain && input.text === "o") return focusRight();
     }
 
-    if (wide) {
-      if (plain && input.text === "1") return focusRight();
-      if (plain && input.text === "2") return column.focusLeft("history");
-      if (plain && input.text === "3") return focusRight();
-      if (plain && input.text === "4") return column.focusLeft("files");
-      if (column.paneKey(input, frame)) return true;
-    } else {
-      if (plain && input.text === "1") return true;
-      if (plain && input.text === "2") return showTab("history");
-      if (plain && input.text === "3") return column.openDiffPane("patch");
-      if (plain && input.text === "4") return column.openDiffPane("files");
-    }
+    if (plain && input.text === "1") return focusRight();
+    if (plain && input.text === "2") return column.focusLeft("history");
+    if (plain && input.text === "3") return focusRight();
+    if (plain && input.text === "4") return column.focusLeft("files");
+    if (column.paneKey(input, frame)) return true;
     if (plain && alone && input.text === "R") {
       invalidate();
       void deps.poller.refreshLocal();
@@ -724,50 +617,32 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       forgetDiff(diffView);
       return chooseScope(ALL_CHANGES);
     }
-    if (wide) {
-      if (column.focus === "history") {
-        const answered = keyHistory(historyTab, input, null);
-        if (answered !== false) return paneAnswer(answered, frame);
-      } else if (column.focus === "files") {
-        if (branch !== null && files !== null) {
-          const view = diffFor(branch, files);
-          view.focus = "tree";
-          const answered = answerDiff(view, input, frame);
-          // `enter`/`l` on a file moves the Diff's focus to its patch: the right pane shows the Diff
-          // at that file and the keys are there; moving in the tree never leaves Files.
-          if (column.focus === "files" && (view.focus as string) === "diff") {
-            column.setFocus("diff");
-            chord.forget();
-          }
-          if (answered !== false) return answered;
-        }
-        if (diffOwns(input)) return true;
-      } else if (column.focus === "diff") {
-        if (branch !== null && files !== null) {
-          const view = diffFor(branch, files);
-          view.focus = "diff";
-          const answered = answerDiff(view, input, frame);
-          if (answered !== false) return answered;
-        }
-        if (diffOwns(input)) return true;
-      }
-      return false;
-    }
-
-    if (tab === "diff") {
+    if (column.focus === "history") {
+      const answered = keyHistory(historyTab, input, null);
+      if (answered !== false) return paneAnswer(answered, frame);
+    } else if (column.focus === "files") {
       if (branch !== null && files !== null) {
-        const answered = answerDiff(diffFor(branch, files), input, frame);
+        const view = diffFor(branch, files);
+        view.focus = "tree";
+        const answered = answerDiff(view, input, frame);
+        // `enter`/`l` on a file moves the Diff's focus to its patch: the right pane shows the Diff
+        // at that file and the keys are there; moving in the tree never leaves Files.
+        if (column.focus === "files" && (view.focus as string) === "diff") {
+          column.setFocus("diff");
+          chord.forget();
+        }
+        if (answered !== false) return answered;
+      }
+      if (diffOwns(input)) return true;
+    } else if (column.focus === "diff") {
+      if (branch !== null && files !== null) {
+        const view = diffFor(branch, files);
+        view.focus = "diff";
+        const answered = answerDiff(view, input, frame);
         if (answered !== false) return answered;
       }
       if (diffOwns(input)) return true;
     }
-
-    if (tab === "history") {
-      const answered = keyHistory(historyTab, input, null);
-      if (answered !== false) return paneAnswer(answered, frame);
-    }
-
-    if (input.name === "tab") return true;
     return false;
   }
 
@@ -776,41 +651,26 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     draw,
     key,
     hints: () =>
-      isWide(columns)
-        ? column.focus === "history"
-          ? LOCAL_HISTORY_HINTS
-          : DIFF_HINTS
-        : tab === "diff"
-          ? DIFF_HINTS
-          : LOCAL_HISTORY_HINTS,
+      column.focus === "history" ? LOCAL_HISTORY_HINTS : DIFF_HINTS,
     encode: () => {
-      const wide = isWide(columns);
-      const narrowHistory = !wide && tab === "history";
-      const focused = wide && (column.focus === "history" || column.focus === "files") ? column.focus : null;
+      const focused = column.focus === "history" || column.focus === "files" ? column.focus : null;
       return {
         stack: {
           s: "local",
           r: repo,
           b: branchName,
-          ...(narrowHistory ? { tab: "history" } : {}),
           ...(focused === null ? {} : { f: focused }),
           ...(scopeKey(scope) === ALL_CHANGES_KEY ? {} : { scope: scopeKey(scope) }),
         },
         panes: log.panes(),
       };
     },
-    helpTitle: () => {
-      if (isWide(columns)) return `Keys on the ${column.focus === "history" ? "History" : column.focus === "files" ? "Files" : "Diff"}`;
-      return `Keys on the ${tab === "diff" ? "Diff" : "History"}`;
-    },
+    helpTitle: () => `Keys on the ${column.focus === "history" ? "History" : column.focus === "files" ? "Files" : "Diff"}`,
     help: () => {
-      const wide = isWide(columns);
       const columnKeys = column.columnShown();
-      if (wide) return column.focus === "history" ? historyHelp(true, columnKeys) : diffHelp(true, columnKeys);
-      return tab === "diff" ? diffHelp(false) : historyHelp(false);
+      return column.focus === "history" ? historyHelp(columnKeys) : diffHelp(columnKeys);
     },
-    wantsMouse: () =>
-      isWide(columns) ? column.columnShown() : tab === "diff" && diffView !== null && diffView.treeShown,
+    wantsMouse: () => column.columnShown(),
     stop: () => {
       if (stopped) return;
       stopped = true;
