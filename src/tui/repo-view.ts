@@ -365,7 +365,6 @@ export function repoScreen(deps: RepoDeps): Screen {
       pane.reset();
       // The divider is not drawn on a list tab, so a drag it held ends when the tab changes.
       code.endDrag();
-      code.leave();
     }
     return true;
   }

@@ -60,8 +60,6 @@ export interface CodeTab {
   help(): readonly HelpSection[];
   /** Ends a divider drag when the Code tab stops drawing the divider. */
   endDrag(): void;
-  /** Closes the open commit when the Repository view leaves the Code tab. */
-  leave(): void;
   /** Whether the Code tab wants the terminal's mouse reports: only while the divider shows. */
   wantsMouse(): boolean;
 }
@@ -818,10 +816,6 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     pinnedHints,
     help,
     endDrag: () => column.endDrag(),
-    leave: () => {
-      commit.close();
-      chord.forget();
-    },
     wantsMouse: () => column.columnShown(),
   };
 }

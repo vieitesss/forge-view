@@ -153,8 +153,8 @@ open file and keeping the keys in History; its cached files draw at once, otherw
 `loading…`, and a failed read says why in the pane (a rate limit backs off). `R` retries a failed
 commit and a second `enter` on the same commit reads nothing more. The pane's title names the open
 commit, the top-right corner keeps naming the branch's commit, and the History keeps a marked row
-while the head of the keys is elsewhere. `esc`,
-`gr`, `a` and leaving the tab close the commit; the Files and Diff keys are the Diff's below, and
+while the head of the keys is elsewhere. `esc` and `gr` close the commit; leaving the tab keeps it,
+as it keeps an open file. The Files and Diff keys are the Diff's below, and
 without Notes or Comments their Note and box keys do nothing. The tree's width is the one the Item
 page and the Diff remember.
 

@@ -5751,15 +5751,18 @@ test("Code closes a commit on esc, gr and a tab switch, and keeps its History ro
   screen.app.press("r");
   expect(screen.text()).toContain("Cached body.");
 
-  // Leaving the Code tab closes the commit; returning shows the README.
+  // Going to PRs or Issues and back keeps the open commit and its place in History.
   screen.app.press("g");
   screen.app.press("h");
   screen.app.press("enter");
   expect(screen.text()).toContain("only in commit");
   screen.app.press("2");
   screen.app.press("1");
-  expect(screen.text()).toContain("Cached body.");
-  expect(screen.text()).not.toContain("only in commit");
+  expect(screen.text()).toContain("only in commit");
+  expect(screen.text()).not.toContain("Cached body.");
+  const keptLines = screen.screen();
+  const keptRow = keptLines.findIndex((line) => line.includes("bbbbbbb  Second subject"));
+  expect(screen.app.cell(2, keptRow).bg).toBe(LIGHT.focusBg);
 });
 
 test("History takes the keys on gh, uses its commit's links, and closes a file from there", async () => {
