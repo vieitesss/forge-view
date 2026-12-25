@@ -22,7 +22,7 @@ import { cutCells, cellsWidth, TAB_MARK, TAB_WIDTH, unitAt, wrapCells, type Cut,
 import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, splitPanes, type Notice, type TabbedTitle, type TabTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
-import { holdingRow, markOf, shortenChain, treeRows, truncateMiddle, type TreeNode, type TreeRow } from "./file-tree.ts";
+import { buildTree, holdingRow, markOf, shortenChain, treeRows as rowsOf, truncateMiddle, type TreeNode, type TreeRow } from "./file-tree.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
 import type { DiffScope } from "./diff-scope.ts";
 import type { PaneRow, PaneSink } from "./encode.ts";
@@ -644,9 +644,15 @@ export function drawDiff(
   drawDiffPanes(frame, { area: rect, tree: panes?.first ?? null, patch: panes?.second ?? rect }, view, theme, now, title, log, focused);
 }
 
+/** The tree's rows as the Diff asks for them: its changed files built into a tree and folded folders
+ * left out. */
+function treeRows(view: DiffView): TreeRow<DiffFile>[] {
+  return rowsOf(buildTree(view.files.map((entry) => ({ path: entry.file.path, entry }))), view.closed);
+}
+
 /** One tree row as the file writes it: a folder by its chain and whether it is folded, a file by its
  * whole path and the counts beside it, and how many of its Notes are still open. */
-const treeRowOf = (node: TreeNode, notes: number, folded: boolean): PaneRow =>
+const treeRowOf = (node: TreeNode<DiffFile>, notes: number, folded: boolean): PaneRow =>
   node.kind === "folder"
     ? [`${node.label}/`, folded ? "folded" : "open"]
     : [node.entry.file.path, `+${node.entry.file.additions} −${node.entry.file.deletions}`, ...(notes > 0 ? [`notes ${notes}`] : [])];
@@ -1629,7 +1635,7 @@ function foldedFile(lines: readonly Line[], view: DiffView, step: 1 | -1): strin
 function followPatch(view: DiffView, rows = treeRows(view)): void {
   const entry = fileAt(diffLines(view), view.diff.cursor);
   if (!entry) return;
-  const at = markOf(rows, entry);
+  const at = markOf(rows, entry.file.path);
   if (at !== null) view.tree.cursor = at;
 }
 
@@ -1785,7 +1791,7 @@ export function keepPlace(view: DiffView, last: DiffView): void {
     if (was !== undefined && was.comment.resolved === box.comment.resolved) box.folded = was.folded;
   }
 
-  const rowPath = ({ node }: TreeRow): string => (node.kind === "folder" ? node.path : node.entry.file.path);
+  const rowPath = ({ node }: TreeRow<DiffFile>): string => (node.kind === "folder" ? node.path : node.entry.file.path);
   const wasRow = treeRows(last)[last.tree.cursor];
   const row = wasRow === undefined ? -1 : treeRows(view).findIndex((each) => rowPath(each) === rowPath(wasRow));
   view.tree = { ...last.tree, cursor: row < 0 ? last.tree.cursor : row };
@@ -2065,7 +2071,7 @@ function treeKey(view: DiffView, key: Key, plain: boolean): boolean {
       view.closed.add(node.path);
       return true;
     }
-    const above = holdingRow(rows, node.kind === "folder" ? node.path : node.entry.file.path);
+    const above = holdingRow(rows, node.path);
     if (above !== null) view.tree.cursor = above;
     return true;
   }

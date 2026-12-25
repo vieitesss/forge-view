@@ -5,7 +5,6 @@
 import { truncate, widthOf } from "tui";
 
 import { cutText, tailOf } from "./cells.ts";
-import type { DiffFile, DiffView } from "./diff-view.ts";
 
 /** Where a name's extension starts: the first dot of its last segment, so `.test.ts` is one
  * extension and a dot in a folder above the name is not this name's business. `-1` when it has
@@ -58,51 +57,59 @@ export function shortenChain(label: string, columns: number): string {
   return parts.length > 2 && widthOf(elided) <= columns ? elided : truncateMiddle(label, columns);
 }
 
+/** A leaf the tree nests: its whole path and whatever the caller keeps for it. */
+export interface TreeLeaf<T> {
+  path: string;
+  entry: T;
+}
+
 /** A folder in the tree, with the folders that hold nothing but another folder folded into it. */
-interface Folder {
+interface Folder<T> {
   kind: "folder";
   /** What the row says: `github/app`, under the `src` that holds it. */
   label: string;
   /** The folders folded into this row, as one path: `src/github/app`. This is what a fold names. */
   path: string;
-  children: TreeNode[];
+  children: TreeNode<T>[];
 }
 
-interface FileNode {
+interface FileNode<T> {
   kind: "file";
   /** The file's name alone: the folders above it are rows of their own. */
   name: string;
-  entry: DiffFile;
+  /** The file's whole path, what a row's identity and a fold name. */
+  path: string;
+  entry: T;
 }
 
-export type TreeNode = Folder | FileNode;
+export type TreeNode<T> = Folder<T> | FileNode<T>;
 
 /** A tree row as drawn: a node and how far in it sits. */
-export interface TreeRow {
-  node: TreeNode;
+export interface TreeRow<T> {
+  node: TreeNode<T>;
   depth: number;
 }
 
-const nameOf = (node: TreeNode): string => (node.kind === "folder" ? node.label : node.name);
+const nameOf = <T>(node: TreeNode<T>): string => (node.kind === "folder" ? node.label : node.name);
 
-const byName = (a: TreeNode, b: TreeNode): number => (nameOf(a) < nameOf(b) ? -1 : nameOf(a) > nameOf(b) ? 1 : 0);
+const byName = <T>(a: TreeNode<T>, b: TreeNode<T>): number => (nameOf(a) < nameOf(b) ? -1 : nameOf(a) > nameOf(b) ? 1 : 0);
 
 /**
  * Folders before files, each by name, and every folder that holds one folder alone folded to one
  * row: the sketch's `.github/workflows/`, `src/` then `github/app/`.
  */
-function nest(nodes: TreeNode[]): TreeNode[] {
-  const folders = nodes.filter((node): node is Folder => node.kind === "folder").sort(byName).map(merge);
-  const files = nodes.filter((node): node is FileNode => node.kind === "file").sort(byName);
+function nest<T>(nodes: TreeNode<T>[]): TreeNode<T>[] {
+  const folders = nodes.filter((node): node is Folder<T> => node.kind === "folder").sort(byName).map(merge);
+  const files = nodes.filter((node): node is FileNode<T> => node.kind === "file").sort(byName);
   return [...folders, ...files];
 }
 
-function merge(folder: Folder): Folder {
+function merge<T>(folder: Folder<T>): Folder<T> {
   let label = folder.label;
   let path = folder.path;
   let children = folder.children;
   while (children.length === 1 && children[0]!.kind === "folder") {
-    const only = children[0] as Folder;
+    const only = children[0] as Folder<T>;
     label = `${label}/${only.label}`;
     path = only.path;
     children = only.children;
@@ -110,52 +117,61 @@ function merge(folder: Folder): Folder {
   return { kind: "folder", label, path, children: nest(children) };
 }
 
-/** The changed files as a tree, built once per draw from the paths GitHub sent. */
-function treeOf(files: DiffFile[]): TreeNode[] {
-  const root: TreeNode[] = [];
-  for (const entry of files) {
-    const parts = entry.file.path.split("/");
-    let level = root;
-    let path = "";
+/**
+ * The leaves as a tree, built once from the paths they carry. Each leaf's path is read once, and a
+ * folder is found by its whole path in one map, so a folder with many siblings is never scanned per
+ * leaf. The caller keeps the tree and asks it for rows again and again.
+ */
+export function buildTree<T>(leaves: readonly TreeLeaf<T>[]): TreeNode<T>[] {
+  const root: TreeNode<T>[] = [];
+  const folders = new Map<string, Folder<T>>();
+  for (const leaf of leaves) {
+    const path = leaf.path;
+    const parts = path.split("/");
+    let children = root;
+    let at = "";
     for (const part of parts.slice(0, -1)) {
-      path = path ? `${path}/${part}` : part;
-      let folder = level.find((node): node is Folder => node.kind === "folder" && node.path === path);
-      if (!folder) {
-        folder = { kind: "folder", label: part, path, children: [] };
-        level.push(folder);
+      at = at ? `${at}/${part}` : part;
+      let folder = folders.get(at);
+      if (folder === undefined) {
+        folder = { kind: "folder", label: part, path: at, children: [] };
+        folders.set(at, folder);
+        children.push(folder);
+        children = folder.children;
+      } else {
+        children = folder.children;
       }
-      level = folder.children;
     }
-    level.push({ kind: "file", name: parts[parts.length - 1]!, entry });
+    children.push({ kind: "file", name: parts[parts.length - 1]!, path, entry: leaf.entry });
   }
   return nest(root);
 }
 
 /** The tree's rows, top to bottom, with folded folders left out. */
-export function treeRows(view: DiffView): TreeRow[] {
-  const rows: TreeRow[] = [];
-  const walk = (nodes: TreeNode[], depth: number): void => {
+export function treeRows<T>(tree: readonly TreeNode<T>[], closed: ReadonlySet<string>): TreeRow<T>[] {
+  const rows: TreeRow<T>[] = [];
+  const walk = (nodes: readonly TreeNode<T>[], depth: number): void => {
     for (const node of nodes) {
       rows.push({ node, depth });
-      if (node.kind === "folder" && !view.closed.has(node.path)) walk(node.children, depth + 1);
+      if (node.kind === "folder" && !closed.has(node.path)) walk(node.children, depth + 1);
     }
   };
-  walk(treeOf(view.files), 0);
+  walk(tree, 0);
   return rows;
 }
 
-/** The row that marks `entry` in the drawn `rows`: its own, or — a file inside a closed folder has no
- * row of its own — the row of the closed folder that holds it. Null when no row of the tree holds
- * the file at all. */
-export function markOf(rows: TreeRow[], entry: DiffFile): number | null {
-  const own = rows.findIndex((row) => row.node.kind === "file" && row.node.entry === entry);
-  return own >= 0 ? own : holdingRow(rows, entry.file.path);
+/** The row that marks `path` in the drawn `rows`: its own file row, or — a file inside a closed
+ * folder has no row of its own — the row of the closed folder that holds it. Null when no row of the
+ * tree holds the file at all. */
+export function markOf<T>(rows: readonly TreeRow<T>[], path: string): number | null {
+  const own = rows.findIndex((row) => row.node.kind === "file" && row.node.path === path);
+  return own >= 0 ? own : holdingRow(rows, path);
 }
 
 /** The drawn folder row that holds `path`: the deepest one whose own path is a prefix of it on a
  * segment boundary, so `a/b` never holds `a/bc/x.ts`. A file inside a closed folder has no row of
  * its own, so this is its row; null when no drawn folder holds it. */
-export function holdingRow(rows: TreeRow[], path: string): number | null {
+export function holdingRow<T>(rows: readonly TreeRow<T>[], path: string): number | null {
   let held: number | null = null;
   rows.forEach((row, at) => {
     if (row.node.kind === "folder" && path.startsWith(`${row.node.path}/`)) held = at;
