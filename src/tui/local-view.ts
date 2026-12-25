@@ -416,15 +416,11 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     const entries: HelpEntry[] = [
       ["1 2 3 4", "right pane 1/3, left pane 2/4"],
       ["go gh gd gf", "the same panes"],
-      ["a", "show All changes in the Diff"],
-    ];
-    entries.splice(
-      2,
-      0,
       ["tab / shift+tab", "walk the History, Files and right pane"],
       ["H", "show or hide the History pane (remembered)"],
       ["F", "show or hide the Files pane (remembered)"],
-    );
+      ["a", "show All changes in the Diff"],
+    ];
     if (column) entries.splice(5, 0, ["< > =", "resize the left column / reset its share (remembered)"]);
     return { name: "Local branch page", entries };
   };
@@ -611,8 +607,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       return true;
     }
 
-    const deleting = diffView !== null && diffView.deleting !== null;
-    if (plain && alone && input.text === "a" && !deleting) {
+    if (plain && alone && input.text === "a") {
       if (diffView !== null) diffView.selection = null;
       chord.forget();
       forgetDiff(diffView);

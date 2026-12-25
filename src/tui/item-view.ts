@@ -300,8 +300,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
      * how far it can go, as the last draw found it. A wrapped body has nothing off to the side. */
     left: 0,
     leftmost: 0,
-    /** The body's columns as the last frame drew it: what says the page has its two columns. */
-    columns: 0,
   };
   /** Hands a timed notice to the app, dropping the held footer line it replaces. */
   const emitNotice = (notice: Notice): void => {
@@ -700,17 +698,23 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
      * Diff's two, which the Diff titles itself. The pane goes into the Debug comment as it is drawn —
      * the page says its box and its title, the tab's own module the rows that land in it. */
     const openTab = (
-      tab: Tab,
       box: Rect,
-      opts: { focused?: boolean; title?: TabTitle | TabbedTitle; diff?: { area: Rect; tree: Rect | null; title: TabTitle | TabbedTitle } } = {},
+      opts:
+        | {
+            tab: "diff";
+            focused: boolean;
+            title: TabTitle | TabbedTitle;
+            diff: { area: Rect; tree: Rect | null; title: TabTitle | TabbedTitle };
+          }
+        | { tab: Exclude<Tab, "diff">; focused: boolean; title: TabTitle | TabbedTitle },
     ): void => {
-      const focused = opts.focused ?? true;
+      const { tab, focused, title } = opts;
       if (tab === "diff") {
         // A page with no detail yet has no Diff to draw: the box it takes says the page is waiting. The
         // Diff draws its own panes otherwise — the file list and the patch, or the Note being written
         // over them — and writes them to the comment itself.
-        const diffTitle = opts.diff?.title ?? opts.title ?? titleOf("diff");
-        const diff = opts.diff ?? { area: box, tree: null, title: diffTitle };
+        const { diff } = opts;
+        const diffTitle = diff.title;
         if (detail === null) {
           openWordPane("diff", box, diffTitle, LOADING, focused, titleOf("diff").number);
         } else if (box.rows > 0) {
@@ -738,7 +742,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       // heavy border, and the box says how far it is scrolled in its own borders — the lines above it
       // in the top one, the ones below it in the bottom one. A box narrower or shorter than two cells
       // of its own has no room for a body: there the body takes the rows with no border to eat them.
-      const title = opts.title ?? titleOf(tab);
       const border = paneTitleWords(title);
       const roomy = box.columns >= 3 && box.rows >= 3;
       log.open(PANE_NAME[tab], box, roomy ? { bd: "s", t: border } : {});
@@ -812,20 +815,21 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     if (layout.rail !== null) drawRail(frame, layout.rail, item.kind === "pr" ? ["H", "F"] : ["H"]);
     if (layout.history !== null) {
       if (historyFolded) folded(layout.history, "history");
-      else openTab("history", layout.history, { focused: column.focus === "history", title: titleOf("history") });
+      else openTab(layout.history, { tab: "history", focused: column.focus === "history", title: titleOf("history") });
     }
     if (layout.files !== null) {
       if (filesFolded) folded(layout.files, "files");
       else if (state.right !== "diff") openFiles(layout.files, titleOf("files"), column.focus === "files");
     }
     if (state.right === "diff" && item.kind === "pr") {
-      openTab("diff", layout.right, {
+      openTab(layout.right, {
+        tab: "diff",
         focused: column.focus === "diff" || column.focus === "files",
         title: rightTitle,
         diff: { area: layout.right, tree: filesFolded ? null : layout.files, title: rightTitle },
       });
     } else {
-      openTab("overview", layout.right, { focused: column.focus === "diff", title: rightTitle });
+      openTab(layout.right, { tab: "overview", focused: column.focus === "diff", title: rightTitle });
     }
 
     links.draw(frame, boxed, log);
