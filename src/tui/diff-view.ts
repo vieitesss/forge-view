@@ -22,7 +22,7 @@ import { cutCells, cellsWidth, TAB_MARK, TAB_WIDTH, unitAt, wrapCells, type Cut,
 import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, splitPanes, type Notice, type TabbedTitle, type TabTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
-import { buildTree, markOf, shortenChain, treeKey as keyTree, treeRows as rowsOf, truncateMiddle, type TreeNode, type TreeRow } from "./file-tree.ts";
+import { buildTree, drawTreeRows, markOf, treeKey as keyTree, treeRows as rowsOf, type TreeNode, type TreeRow } from "./file-tree.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
 import type { DiffScope } from "./diff-scope.ts";
 import type { PaneRow, PaneSink } from "./encode.ts";
@@ -668,9 +668,6 @@ export function drawDiffTree(frame: Frame, rect: Rect, view: DiffView, log?: Pan
   // a Debug comment reads are the tree's own, so the counts row is the box's, not a row of its own.
   log?.open("tree", rect, { bd: "s", t: title });
   if (inner.columns <= 0 || inner.rows <= 0) return;
-  const { focusBg, markBg, tone: tones } = palette();
-  const band = styles.style({ bg: focusBg });
-  const faint = styles.style({ bg: markBg });
 
   // The tree's name sits on the box's top border; the whole Diff's counts keep the row under it.
   const added = view.files.reduce((sum, entry) => sum + entry.file.additions, 0);
@@ -691,43 +688,14 @@ export function drawDiffTree(frame: Frame, rect: Rect, view: DiffView, log?: Pan
   if (!focused) followPatch(view, rows);
   const height = Math.max(0, inner.rows - 1);
   settle(view.tree, () => 1, rows.length, height);
-
-  rows.slice(view.tree.top, view.tree.top + height).forEach((row, index) => {
-    const y = inner.y + 1 + index;
-    const here = view.tree.top + index === view.tree.cursor;
-    const on = focused && here;
-    // The tree's cursor is a band while the keys are in it, and the same row in a fainter tone while
-    // they are in the patch: "you are here" either way, without the band the keys are on.
-    const marked = !focused && here;
-    if (on) paint(frame, { x: inner.x, y, columns: inner.columns, rows: 1 }, band);
-    else if (marked) paint(frame, { x: inner.x, y, columns: inner.columns, rows: 1 }, faint);
-    // Every style carries the band, so the cursor runs unbroken under the counts it holds.
-    const under = (input: StyleInput): StyleInput => (marked ? { ...input, bg: markBg } : input);
-    const tone = (input: StyleInput): number => styles.style(on ? { ...input, bg: focusBg } : under(input));
-    const x = inner.x + row.depth * 2;
-    const node = row.node;
-    const noted = node.kind === "file" ? (open.get(node.entry.file.path) ?? 0) : 0;
-    log?.line(treeRowOf(node, noted, node.kind === "folder" && view.closed.has(node.path)));
-    // A folder leads with its fold marker; a file keeps that column blank, so both indent alike.
-    if (node.kind === "folder") {
-      const mark = view.closed.has(node.path) ? FOLD.closed : FOLD.open;
-      // The mark, the folder's chain and its slash: a chain longer than its row keeps its start and
-      // its deepest folder, which is the one that names the rows under it.
-      const room = Math.max(0, inner.x + inner.columns - x - widthOf(mark) - 2);
-      text(frame, x, y, `${mark} ${shortenChain(node.label, room)}/`, tone({ bold: on }), inner);
-      return;
-    }
-    const countsX = drawCounts(frame, inner, y, node.entry.file.additions, node.entry.file.deletions, tone);
-    // The columns between a file's indent and its counts, and the name cut to them. The two cells that
-    // set the name past the fold marker's column stay even when the name does not fit, so a cut name
-    // and its whole siblings start in one column; those two cells come out of the name instead.
-    const room = Math.max(0, countsX - 1 - x);
-    const pad = Math.min(2, room);
-    // A file's open Notes follow its name, in what the counts on the right leave of the row.
-    const mark = noted > 0 ? " · " + noted : "";
-    const name = truncateMiddle(node.name, Math.max(0, room - pad - widthOf(mark)));
-    text(frame, x, y, " ".repeat(pad) + name, tone({ bold: on }), inner);
-    if (mark !== "") text(frame, x + pad + widthOf(name), y, mark, tone({ fg: tones.muted }), inner);
+  const notesOn = (node: TreeNode<DiffFile>): number => (node.kind === "file" ? (open.get(node.entry.file.path) ?? 0) : 0);
+  drawTreeRows(frame, inner, rows, view.closed, view.tree, inner.y + 1, height, focused, {
+    counts: (frame, inner, y, node, tone) => drawCounts(frame, inner, y, node.entry.file.additions, node.entry.file.deletions, tone),
+    note: (node) => {
+      const noted = notesOn(node);
+      return noted > 0 ? ` · ${noted}` : "";
+    },
+    row: (node, folded) => log?.line(treeRowOf(node, notesOn(node), folded)),
   });
   // The cursor and the scroll the tree's keys stand on, as the file writes them.
   log?.at({ cur: view.tree.cursor, sc: view.tree.top });

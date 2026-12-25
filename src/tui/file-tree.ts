@@ -2,10 +2,12 @@
 // that carry a path, the rows their folds leave, what a key does to the cursor and folds, and the
 // rows drawn as they are. The caller supplies the leaf's own payload and what stands beside a name.
 
-import { truncate, widthOf, type Key } from "tui";
+import { paint, text, truncate, widthOf, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import { cutText, tailOf } from "./cells.ts";
+import { FOLD } from "./icons.ts";
 import { movedTo } from "./page.ts";
+import { palette } from "./palette.ts";
 
 /** Where a name's extension starts: the first dot of its last segment, so `.test.ts` is one
  * extension and a dot in a folder above the name is not this name's business. `-1` when it has
@@ -260,4 +262,77 @@ export function holdingRow<T>(rows: readonly TreeRow<T>[], path: string): number
     if (row.node.kind === "folder" && path.startsWith(`${row.node.path}/`)) held = at;
   });
   return held;
+}
+
+/** What the caller draws beside a file's name in the tree: its counts on the right, and the text that
+ * follows the name. `row` hears every row drawn, in drawn order. */
+export interface TreeSide<T> {
+  /** Draws the right-hand side of the file's row and returns the column it starts at; without it the
+   * name runs to the pane's right edge. */
+  counts?: (frame: Frame, inner: Rect, y: number, node: FileNode<T>, tone: (input: StyleInput) => number) => number;
+  /** The text that follows the file's name, counted against the room beside it (e.g. ` · 3`). */
+  note?: (node: FileNode<T>) => string;
+  /** Called for each row drawn, before it is painted. */
+  row?: (node: TreeNode<T>, folded: boolean) => void;
+}
+
+/**
+ * Draws the tree's visible rows in `inner`, from `y` down for `height` rows: the cursor's band while
+ * the keys are in the tree and its faint tone while they are elsewhere, the fold marker, indent and
+ * chain of folders, and files' names cut to the room their caller's sides leave. `scroll.top` picks
+ * the first row and `scroll.cursor` the row marked.
+ */
+export function drawTreeRows<T>(
+  frame: Frame,
+  inner: Rect,
+  rows: readonly TreeRow<T>[],
+  closed: ReadonlySet<string>,
+  scroll: Pick<TreeScroll, "cursor" | "top">,
+  y: number,
+  height: number,
+  focused: boolean,
+  side: TreeSide<T> = {},
+): void {
+  const { styles } = frame;
+  const { focusBg, markBg, tone: tones } = palette();
+  const band = styles.style({ bg: focusBg });
+  const faint = styles.style({ bg: markBg });
+
+  rows.slice(scroll.top, scroll.top + height).forEach((row, index) => {
+    const at = y + index;
+    const here = scroll.top + index === scroll.cursor;
+    const on = focused && here;
+    // The tree's cursor is a band while the keys are in it, and the same row in a fainter tone while
+    // they are in another pane: "you are here" either way, without the band the keys are on.
+    const marked = !focused && here;
+    if (on) paint(frame, { x: inner.x, y: at, columns: inner.columns, rows: 1 }, band);
+    else if (marked) paint(frame, { x: inner.x, y: at, columns: inner.columns, rows: 1 }, faint);
+    // Every style carries the band, so the cursor runs unbroken under the counts it holds.
+    const under = (input: StyleInput): StyleInput => (marked ? { ...input, bg: markBg } : input);
+    const tone = (input: StyleInput): number => styles.style(on ? { ...input, bg: focusBg } : under(input));
+    const x = inner.x + row.depth * 2;
+    const node = row.node;
+    const folded = node.kind === "folder" && closed.has(node.path);
+    side.row?.(node, folded);
+    // A folder leads with its fold marker; a file keeps that column blank, so both indent alike.
+    if (node.kind === "folder") {
+      const mark = folded ? FOLD.closed : FOLD.open;
+      // The mark, the folder's chain and its slash: a chain longer than its row keeps its start and
+      // its deepest folder, which is the one that names the rows under it.
+      const room = Math.max(0, inner.x + inner.columns - x - widthOf(mark) - 2);
+      text(frame, x, at, `${mark} ${shortenChain(node.label, room)}/`, tone({ bold: on }), inner);
+      return;
+    }
+    const countsX = side.counts?.(frame, inner, at, node, tone) ?? inner.x + inner.columns;
+    // The columns between a file's indent and its counts, and the name cut to them. The two cells that
+    // set the name past the fold marker's column stay even when the name does not fit, so a cut name
+    // and its whole siblings start in one column; those two cells come out of the name instead.
+    const room = Math.max(0, countsX - 1 - x);
+    const pad = Math.min(2, room);
+    // A file's open Notes follow its name, in what the counts on the right leave of the row.
+    const mark = side.note?.(node) ?? "";
+    const name = truncateMiddle(node.name, Math.max(0, room - pad - widthOf(mark)));
+    text(frame, x, at, " ".repeat(pad) + name, tone({ bold: on }), inner);
+    if (mark !== "") text(frame, x + pad + widthOf(name), at, mark, tone({ fg: tones.muted }), inner);
+  });
 }
