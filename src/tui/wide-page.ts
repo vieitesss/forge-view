@@ -6,12 +6,6 @@ import type { Frame, Key, Rect } from "tui";
 import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, treeColumnsFor, treeShownIn, treeWidthIn, type DiffView } from "./diff-view.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerEdge } from "./divider.ts";
 
-/** The terminal columns from which a page sets its panes side by side. */
-export const WIDE_COLUMNS = 150;
-
-/** Whether a page draws its panes side by side: at `WIDE_COLUMNS` or more. */
-export const isWide = (columns: number): boolean => columns >= WIDE_COLUMNS;
-
 /** The panes Tab walks, in the order it visits them forward. */
 export type WidePane = "files" | "diff" | "history";
 
@@ -164,9 +158,6 @@ export interface WideColumnOptions {
   diffView: () => DiffView | null;
   /** Forgets a pending `g` chord before a key moves the keys between panes. */
   forgetChord: () => void;
-  /** Whether the page draws its left column at every width, so its divider takes the mouse below
-   * `WIDE_COLUMNS` too; off for pages that draw the column only at that width. */
-  mouseAtEveryWidth?: boolean;
 }
 
 /** The wide pages' one owner of the left column's width: the stored setting, a live drag, and
@@ -220,8 +211,8 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
   /** Whether the page has a History pane at all. */
   const hasHistory = (): boolean => options.historySetting !== undefined;
 
-  /** Whether the left History pane shows at `WIDE_COLUMNS` or wider: the store's choice, read each
-   * time, since a page pushed over this one can change it. */
+  /** Whether the left History pane shows: the store's choice, read each time, since a page pushed
+   * over this one can change it. */
   const historyShown = (): boolean =>
     options.historySetting !== undefined && options.store.setting(options.historySetting) !== "hidden";
 
@@ -314,7 +305,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
   };
 
   /** What the store keeps of the left column's width: one column count or its own share (`""`),
-   * which the Diff's own tree reads below 150 columns. */
+   * which the pages' Diff trees read. */
   const rememberWidth = (width: number | null): void => {
     draggedWidth = width;
     options.store.putSetting(DIFF_TREE_WIDTH_SETTING, width === null ? "" : String(width));
@@ -336,7 +327,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
   };
 
   const mouseKey = (input: Key, frame: Frame): boolean => {
-    if ((!isWide(frame.rect.columns) && options.mouseAtEveryWidth !== true) || !columnShown()) return false;
+    if (!columnShown()) return false;
     const held: Divider = { width: widthNow(), dragging };
     const answer = dividerMouse(held, input, columnRoom(frame), rememberWidth);
     if (answer === null) return false;

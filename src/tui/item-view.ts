@@ -360,7 +360,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     hasFiles: () => hasDiff(),
     diffView: () => diffView,
     forgetChord: () => state.chord.forget(),
-    mouseAtEveryWidth: true,
   });
 
   const diffNotes = noteActions(deps.store, pullRequestSubject(repo, number), isTracked);

@@ -120,7 +120,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     hasFiles: () => findBranch() !== null,
     diffView: () => diffView,
     forgetChord: () => chord.forget(),
-    mouseAtEveryWidth: true,
   });
 
   const stampOfBranch = (branch: LocalBranch): string =>

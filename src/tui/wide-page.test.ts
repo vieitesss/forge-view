@@ -194,7 +194,7 @@ test("the wide column's width keys and mouse step and remember one configurable 
   expect(store.values.get(DIFF_TREE_WIDTH_SETTING)).toBe("44");
 });
 
-test("the wide column's mouse and width keys do nothing on a rail or below 150 columns", () => {
+test("the wide column's mouse and width keys do nothing on a rail", () => {
   const store = settingsOf({ [DIFF_TREE_WIDTH_SETTING]: "40", "tui.test.history": "hidden" });
   const frame = frameOf(150);
   const column = createWideColumn({
@@ -208,14 +208,16 @@ test("the wide column's mouse and width keys do nothing on a rail or below 150 c
   expect(column.mouseKey(mouse("press", 41), frame)).toBe(false);
   column.setHistoryShown(true);
   const narrow = frameOf(149);
-  expect(column.mouseKey(mouse("press", 41), narrow)).toBe(false);
+  // No width gate: the divider takes the mouse at every width the column shows.
+  expect(column.mouseKey(mouse("press", 41), narrow)).toBe(true);
+  column.endDrag();
   // A drag the column loses ends, so a later drag with no press moves nothing.
   expect(column.mouseKey(mouse("press", 41), frame)).toBe(true);
   column.endDrag();
   expect(column.mouseKey(mouse("drag", 50), frame)).toBe(false);
 });
 
-test("a page that draws its divider at every width takes the mouse below 150 columns", () => {
+test("the divider takes the mouse at every width", () => {
   const store = settingsOf({ [DIFF_TREE_WIDTH_SETTING]: "30" });
   const column = createWideColumn({
     store,
@@ -223,7 +225,6 @@ test("a page that draws its divider at every width takes the mouse below 150 col
     hasFiles: () => true,
     diffView: () => null,
     forgetChord: () => {},
-    mouseAtEveryWidth: true,
   });
   const narrow = frameOf(120);
   // At 120 columns the page has 118; the tree's 30 columns put its edge at column 31.
