@@ -890,6 +890,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
 
   /** Applies the page's own keys: the ones every screen answers are the app's. */
   function key(input: Key, frame: Frame): boolean | Intent {
+    // Any key that is not the mouse ends a divider drag, so a key like `?` or `/` opening its box
+    // over the page and closing again cannot leave the drag waiting for a release.
+    if (input.name !== "mouse") column.endDrag();
     const plain = !input.ctrl && !input.alt;
     const alone = input.alone;
     const detail = detailNow();
