@@ -141,8 +141,9 @@ const show = (
   } = {},
 ): Screen => {
   const links: PaneIntent[] = [];
+  const settings = settingsOf(settingsFrom(options.remembered ?? {}), options.remember);
   const view = createDiffView({ kind: "all" }, options.files ?? FILES, {
-    settings: settingsOf(settingsFrom(options.remembered ?? {}), options.remember),
+    settings,
     repo: options.repo,
     commit: options.commit,
   });
@@ -151,9 +152,7 @@ const show = (
     rows: options.rows ?? 40,
     view: (frame) => {
       const rect = options.area === undefined ? frame.rect : { ...frame.rect, columns: options.area };
-      const panes = view.treeShown
-        ? splitPanes(rect, [treeColumnsFor(rect.columns, view.treeWidth === null ? null : String(view.treeWidth)), -100])
-        : null;
+      const panes = view.treeShown ? splitPanes(rect, [treeColumnsFor(rect.columns, settings.setting(DIFF_TREE_WIDTH_SETTING)), -100]) : null;
       drawDiffPanes(
         frame,
         { area: rect, tree: panes?.first ?? null, patch: panes?.second ?? rect },
@@ -230,9 +229,6 @@ const boxEdgeOf = (lines: string[]): number => {
   const corner = [...row].findIndex((cell) => cell === "┓" || cell === "┐");
   return corner < 0 ? 0 : corner + 1;
 };
-
-/** The tree's columns as the last draw made them, read off the box's own top border. */
-const widthOfTree = (screen: Screen): number => boxEdgeOf(screen.draw());
 
 test("the tree puts every file under its folders, folds a lone folder chain into one row, and sorts folders first", () => {
   const tree = show().tree();
@@ -1721,140 +1717,6 @@ test("revealLine falls back to the file's header when the patch no longer has th
   revealLine(page.view, "src/gone.ts", 7);
   expect(page.view.diff.cursor).toBe(0);
   expect(page.view.diff.top).toBe(0);
-});
-
-test("< and > move the tree four columns at a time, and = puts back its share of the Diff", () => {
-  const written: string[] = [];
-  const screen = show({ remember: (key, value) => written.push(`${key}=${value}`) });
-  // The Diff at 120 columns: the tree takes its 30% share, 35 of the 119 left past the column
-  // between the panes.
-  expect(widthOfTree(screen)).toBe(35);
-
-  screen.press(">");
-  expect(widthOfTree(screen)).toBe(39);
-  screen.press(">");
-  expect(widthOfTree(screen)).toBe(43);
-  screen.press("<");
-  expect(widthOfTree(screen)).toBe(39);
-  expect(written).toEqual(["tui.diff.treeWidth=39", "tui.diff.treeWidth=43", "tui.diff.treeWidth=39"]);
-
-  // `=` puts the share back, and the store says no width is chosen any more.
-  screen.press("=");
-  expect(widthOfTree(screen)).toBe(35);
-  expect(written.at(-1)).toBe("tui.diff.treeWidth=");
-});
-
-test("the tree keeps 20 columns and the patch 40, by the keys and by a remembered width", () => {
-  const screen = show();
-  screen.press(...Array<string>(20).fill("<"));
-  expect(widthOfTree(screen)).toBe(20);
-
-  screen.press(...Array<string>(40).fill(">"));
-  // 120 columns less the one between the panes and the patch's own 40.
-  expect(widthOfTree(screen)).toBe(79);
-
-  // A width the Diff remembers, which this pane cannot hold, is drawn within it.
-  expect(widthOfTree(show({ remembered: { width: "5" } }))).toBe(20);
-  expect(widthOfTree(show({ remembered: { width: "200" } }))).toBe(79);
-});
-
-test("< and > step from the width the Diff draws, not from the value the store holds", () => {
-  const written: string[] = [];
-  // A width wider than the pane can hold is drawn at 79 of 120 columns: `<` comes down from there.
-  const wide = show({ remembered: { width: "200" }, remember: (key, value) => written.push(`${key}=${value}`) });
-  wide.press("<");
-  expect(widthOfTree(wide)).toBe(75);
-  expect(written).toEqual(["tui.diff.treeWidth=75"]);
-
-  // The same at the tree's least: `>` goes up from the 20 the pane draws.
-  const narrow = show({ remembered: { width: "5" }, remember: (key, value) => written.push(`${key}=${value}`) });
-  narrow.press(">");
-  expect(widthOfTree(narrow)).toBe(24);
-  expect(written.at(-1)).toBe("tui.diff.treeWidth=24");
-});
-
-test("the remembered width is what the Diff opens with, and a value that is no number is the share", () => {
-  const screen = show({ remembered: { width: "50" } });
-  expect(widthOfTree(screen)).toBe(50);
-  // With the tree hidden the width is drawn by the next Diff that shows it, and kept.
-  expect(screen.view.treeWidth).toBe(50);
-
-  expect(widthOfTree(show({ remembered: { width: "wide" } }))).toBe(35);
-  expect(widthOfTree(show({ remembered: { width: "" } }))).toBe(35);
-});
-
-test("a press on the tree's edge takes its width, a drag moves it, and letting go remembers it", () => {
-  const written: string[] = [];
-  const screen = show({ remember: (key, value) => written.push(`${key}=${value}`) });
-  expect(widthOfTree(screen)).toBe(35);
-
-  // The left button goes down on the blank column between the tree and the patch, 35, where the
-  // divider stands: the wheel and a drag it did not start move nothing.
-  screen.app.input("\x1b[<0;36;10M");
-  screen.app.input("\x1b[<64;60;10M");
-  screen.app.input("\x1b[<32;56;10M");
-  expect(widthOfTree(screen)).toBe(55);
-
-  // Letting go ends the drag, and remembers where the edge went.
-  screen.app.input("\x1b[<0;56;10m");
-  expect(written).toEqual(["tui.diff.treeWidth=55"]);
-
-  // A press off the edge, and a drag no button holds, move nothing.
-  screen.app.input("\x1b[<0;10;10M");
-  screen.app.input("\x1b[<32;70;10M");
-  screen.app.input("\x1b[<0;10;10m");
-  expect(widthOfTree(screen)).toBe(55);
-  expect(written).toEqual(["tui.diff.treeWidth=55"]);
-});
-
-test("a page draws the tree and patch in rects it chooses, while width keys and divider mouse measure its area", () => {
-  const written: string[] = [];
-  const settings = settingsOf({}, (key, value) => written.push(`${key}=${value}`));
-  const view = createDiffView({ kind: "all" }, FILES, { settings });
-  const area = { x: 2, y: 1, columns: 120, rows: 18 };
-  const initial = treeColumnsFor(area.columns, "");
-  const app = createTestApp({
-    columns: 130,
-    rows: 20,
-    view: (frame) => {
-      const width = treeColumnsFor(area.columns, settings.setting(DIFF_TREE_WIDTH_SETTING));
-      const tree = { x: area.x, y: 6, columns: width, rows: 8 };
-      const patch = { x: area.x + width + 1, y: area.y, columns: area.columns - width - 1, rows: area.rows };
-      drawDiffPanes(frame, { area, tree, patch }, view, frame.theme, EPOCH, { number: "3", words: "Diff" });
-    },
-    keys: (key) => diffKey(view, key) !== false,
-  });
-  app.settle();
-  const lines = app.screen();
-  expect(lines[6]!.slice(2)).toStartWith("┏ 4 Files ");
-  expect(lines[1]!.slice(initial + 3)).toStartWith("┌ 3 Diff ");
-
-  app.press(">");
-  expect(written).toEqual(["tui.diff.treeWidth=39"]);
-  expect(view.treeWidth).toBe(39);
-  expect(app.screen()[1]!.slice(2 + 39 + 1)).toStartWith("┌ 3 Diff ");
-
-  // The divider's press is on the area's edge (2 + 39), not on the page's left margin or the
-  // tree's own half-height rect; letting go remembers the width it dragged to.
-  app.input("\x1b[<0;42;5M");
-  app.input("\x1b[<32;62;5M");
-  expect(view.treeWidth).toBe(59);
-  app.input("\x1b[<0;62;5m");
-  expect(written).toEqual(["tui.diff.treeWidth=39", "tui.diff.treeWidth=59"]);
-});
-
-test("a drag with no fresh press on the edge moves nothing", () => {
-  const written: string[] = [];
-  const screen = show({ remember: (key, value) => written.push(`${key}=${value}`) });
-  screen.app.input("\x1b[<0;36;10M");
-  // Hiding the tree takes the drag with it: the second `F` brings back a tree no button holds.
-  screen.press("F", "F");
-  const kept = written.length;
-
-  screen.app.input("\x1b[<32;60;10M");
-  expect(widthOfTree(screen)).toBe(35);
-  screen.app.input("\x1b[<0;60;10m");
-  expect(written.length).toBe(kept);
 });
 
 /**

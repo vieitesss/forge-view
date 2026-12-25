@@ -459,7 +459,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     const muted = styles.style(theme.muted);
     const rect = pageRect(frame, body);
     if (!column.columnShown()) column.endDrag();
-    if (diffView !== null) diffView.dragging = false;
 
     const loading = (pane: Rect): void => {
       if (pane.rows <= 0) return;
