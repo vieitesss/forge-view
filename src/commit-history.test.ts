@@ -130,6 +130,21 @@ test("a repository untracked while its page is read answers null and writes noth
   expect(store.getCommitHistory("acme/widgets")).toBeNull();
 });
 
+test("a repository untracked while a later page is read answers null", async () => {
+  const store = openStore(":memory:");
+  store.track("acme/widgets");
+  let count = 0;
+  const transport: GhTransport = async (request) => {
+    count += 1;
+    store.untrack("acme/widgets");
+    return page(variablesOf(request).sha, null);
+  };
+
+  expect(await commitHistory(store, "acme/widgets", SHA, "cursor-2", transport)).toBeNull();
+  expect(count).toBe(1);
+  expect(store.getCommitHistory("acme/widgets")).toBeNull();
+});
+
 test("a failed or unknown-commit read caches nothing, and leaves the old page as it was", async () => {
   const store = openStore(":memory:");
   store.track("acme/widgets");
