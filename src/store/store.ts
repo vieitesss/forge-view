@@ -10,7 +10,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { systemClock, type Clock } from "../clock.ts";
-import { CACHE_SCHEMA_VERSION, type BlobContents, type CheckRun, type CommitFiles, type CommitTree, type DefaultBranchHead, type Item, type ItemDetail, type ListedPR, type Readme, type RepoItems } from "../github/index.ts";
+import { CACHE_SCHEMA_VERSION, type BlobContents, type CheckRun, type CommitFiles, type CommitHistoryPage, type CommitTree, type DefaultBranchHead, type Item, type ItemDetail, type ListedPR, type Readme, type RepoItems } from "../github/index.ts";
 import { groupOfRuns } from "../marks.ts";
 import { BASE_ANCHOR, type NewNote, type Note, type NoteAnchor, type NoteAuthor, type NoteLocation, type NoteReply } from "../notes.ts";
 import { foldRepo, repoId, subjectRepo } from "../repo-id.ts";
@@ -102,6 +102,13 @@ export interface Store {
   getDefaultBranchHead(repo: string): Cached<DefaultBranchHead | null> | null;
   /** Stores the default branch head, replacing the previous row; refused (false) outside the Allowlist. */
   putDefaultBranchHead(repo: string, head: DefaultBranchHead | null): boolean;
+  /**
+   * The first page of a Tracked Repository's commit history: one row per repository, replaced by
+   * the next read. Its `sha` says which commit it was read from; null when none is cached.
+   */
+  getCommitHistory(repo: string): Cached<CommitHistoryPage> | null;
+  /** Stores the first page of a repository's commit history, replacing the row; refused (false) outside the Allowlist. */
+  putCommitHistory(repo: string, page: CommitHistoryPage): boolean;
   /**
    * A commit's README, by repository and sha. `value` is null when GitHub answered that the commit
    * has no README; null when no answer is cached yet. A README's `text` is null when GitHub does
@@ -196,6 +203,7 @@ const blobKey = (repo: string, sha: string): string => `blob:${repo}:${sha}`;
 // The head is one row per repository; a README is keyed by the commit sha it was read at. Both live
 // in the disposable cache table, so a schema bump drops them and finding them needs no bump.
 const defaultBranchHeadKey = (repo: string): string => `default-branch-head:${repo}`;
+const commitHistoryKey = (repo: string): string => `commit-history:${repo}`;
 const readmeKey = (repo: string, sha: string): string => `readme:${repo}:${sha}`;
 
 const encode = (value: unknown): Uint8Array => Bun.zstdCompressSync(JSON.stringify(value));
@@ -528,6 +536,7 @@ export function openStore(
     deleteRepo.run(id);
     deleteKey(repoKey(id));
     deleteKey(defaultBranchHeadKey(id));
+    deleteKey(commitHistoryKey(id));
     deletePrefix.run(prefix, prefix);
     deletePrefix.run(commitPrefix, commitPrefix);
     deletePrefix.run(treePrefix, treePrefix);
@@ -806,6 +815,9 @@ export function openStore(
     getDefaultBranchHead: (repo) => read<DefaultBranchHead | null>(defaultBranchHeadKey(repoId(repo))),
     putDefaultBranchHead: (repo, head) =>
       writeCache(repoId(repo), defaultBranchHeadKey(repoId(repo)), head, encode(head), []),
+    getCommitHistory: (repo) => read<CommitHistoryPage>(commitHistoryKey(repoId(repo))),
+    putCommitHistory: (repo, page) =>
+      writeCache(repoId(repo), commitHistoryKey(repoId(repo)), page, encode(page), []),
     getReadme: (repo, sha) => read<Readme | null>(readmeKey(repoId(repo), sha)),
     putReadme: (repo, sha, readme) =>
       writeCache(repoId(repo), readmeKey(repoId(repo), sha), readme, encode(readme), []),
