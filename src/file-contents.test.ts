@@ -112,6 +112,26 @@ test("a file over 1 MB is too large from the tree's size, with no request and no
   expect(store.getBlobContents("acme/widgets", BLOB)).toBeNull();
 });
 
+test("a file at exactly 1 MB is read, whether the tree or the blob gives its size", async () => {
+  const store = openStore(":memory:");
+  store.track("acme/widgets");
+  let calls = 0;
+  const transport: GhTransport = async () => {
+    calls += 1;
+    return answer({ size: 1_000_000, content: Buffer.from(TEXT).toString("base64"), encoding: "base64" });
+  };
+
+  expect(
+    await fileContents(store, "acme/widgets", { ...FILE, sha: "tree-sized", size: 1_000_000 }, transport),
+  ).toEqual({ kind: "text", text: TEXT });
+  expect(calls).toBe(1);
+  expect(await fileContents(store, "acme/widgets", { ...FILE, sha: "blob-sized", size: null }, transport)).toEqual({
+    kind: "text",
+    text: TEXT,
+  });
+  expect(calls).toBe(2);
+});
+
 test("a submodule or folder has no contents to read: an error and no request", async () => {
   const store = openStore(":memory:");
   store.track("acme/widgets");
