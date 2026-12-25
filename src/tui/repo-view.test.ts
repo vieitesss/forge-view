@@ -2668,12 +2668,219 @@ test("enter and l on a file open it from the cache in the right pane, with line 
   expect(screen.text()).toContain("Cached body.");
 });
 
+test("an open Markdown file renders as the README does, with no line numbers", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const markdown = "# Guide\n\nSome **bold** and a [link](https://example.com/x).\n\n![Alt](https://example.com/i.png)\n";
+  store.putBlobContents("acme/busy", "guide-sha", { kind: "text", text: markdown });
+  const cachedReadme = readmeOf("# Cached README", "README.md");
+  const tree = fileTree([
+    { path: "guide.md", kind: "file", sha: "guide-sha", size: markdown.length },
+    { path: "README.md", kind: "file", sha: "readme-sha", size: 16 },
+  ]);
+  const screen = await openCode(branchTransport({ requests: [], readmes: { [CODE_SHA]: cachedReadme } }), {
+    columns: 100,
+    rows: 24,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+
+  const text = screen.text();
+  expect(text).toContain("┏ guide.md ━");
+  expect(text).toContain("Guide");
+  expect(text).toContain("Some bold and a link.");
+  expect(text).toContain("Alt");
+  expect(text).not.toContain("# Guide");
+  expect(text).not.toContain("**bold**");
+  expect(text).not.toContain("](https");
+
+  const rows = screen.screen();
+  const top = rows.findIndex((line) => line.includes("┏ guide.md"));
+  expect(rows[top + 1]).toContain("Guide");
+  expect(rows[top + 1]).not.toMatch(/┃\s+1\s+Guide/);
+  const y = rows.findIndex((line) => line.includes("bold"));
+  expect(screen.app.cell(rows[y]!.indexOf("link"), y).link).toBe("https://example.com/x");
+
+  screen.app.press("o");
+  expect(screen.opened).toEqual(["https://github.com/acme/busy/blob/" + CODE_SHA + "/guide.md"]);
+  expect(screen.text()).toContain("Some bold and a link.");
+});
+
+test("a Markdown file ends in .md or .markdown in any case, and other files stay plain text", async () => {
+  const open = async (path: string, body: string): Promise<Screen> => {
+    const clock = fakeClock();
+    const store = openStore(":memory:", clock);
+    store.track("acme/busy");
+    store.putBlobContents("acme/busy", "file-sha", { kind: "text", text: body });
+    const cachedReadme = readmeOf("# Cached README", "README.md");
+    const tree = fileTree([{ path, kind: "file", sha: "file-sha", size: body.length }]);
+    const screen = await openCode(branchTransport({ requests: [], readmes: { [CODE_SHA]: cachedReadme } }), {
+      columns: 100,
+      rows: 20,
+      store,
+      clock,
+      cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+    });
+    screen.app.press("g");
+    screen.app.press("f");
+    screen.app.press("enter");
+    return screen;
+  };
+
+  for (const path of ["UPPER.MD", "Notes.MarkDown"]) {
+    const screen = await open(path, "# Rendered heading\n\nRendered body.\n");
+    expect(screen.text()).toContain(`┏ ${path} ━`);
+    expect(screen.text()).toContain("Rendered heading");
+    expect(screen.text()).toContain("Rendered body.");
+    expect(screen.text()).not.toContain("# Rendered heading");
+  }
+
+  const plain = await open("notes.mdx", "# Source heading\n\nSource body.\n");
+  expect(plain.text()).toContain("┏ notes.mdx ━");
+  expect(plain.text()).toContain("# Source heading");
+  expect(plain.screen().join("\n")).toMatch(/1\s+# Source heading/);
+});
+
+test("an open Markdown file scrolls with the README's keys, marks its border, and wraps and steps its code", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const longCode = "x".repeat(100) + "TAILMARK";
+  const paragraphs = Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n");
+  const markdown = `# Title\n\n\`\`\`ts\nconst line = "${longCode}";\n\`\`\`\n\n${paragraphs}\n`;
+  store.putBlobContents("acme/busy", "guide-sha", { kind: "text", text: markdown });
+  const cachedReadme = readmeOf("# Cached README", "README.md");
+  const tree = fileTree([
+    { path: "README.md", kind: "file", sha: "readme-sha", size: 16 },
+    { path: "guide.md", kind: "file", sha: "guide-sha", size: markdown.length },
+  ]);
+  const screen = await openCode(branchTransport({ requests: [], readmes: { [CODE_SHA]: cachedReadme } }), {
+    columns: 100,
+    rows: 18,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  const topBorder = () => screen.screen().find((line) => line.includes("┏ guide.md")) ?? "";
+  const bottomBorder = () => screen.screen().find((line) => line.includes("┗")) ?? "";
+  expect(screen.text()).toContain("const line =");
+  expect(topBorder()).not.toContain("↑");
+  expect(bottomBorder()).toMatch(/↓ \d+ more lines?/);
+
+  screen.app.press("j");
+  expect(topBorder()).toMatch(/↑ 1 more line/);
+  screen.app.press("d");
+  expect(Number(/↑ (\d+)/.exec(topBorder())?.[1] ?? 0)).toBeGreaterThan(1);
+  screen.app.press("G");
+  expect(bottomBorder()).not.toContain("↓");
+  expect(screen.text()).toContain("Paragraph 80.");
+  screen.app.press("g");
+  screen.app.press("g");
+  expect(topBorder()).not.toContain("↑");
+  expect(screen.text()).toContain("const line =");
+
+  screen.app.press("w");
+  expect(screen.store.setting("tui.overview.wrap")).toBe("off");
+  expect(screen.text()).not.toContain("TAILMARK");
+  for (let i = 0; i < 30; i += 1) screen.app.press("right");
+  expect(screen.text()).toContain("TAILMARK");
+  for (let i = 0; i < 30; i += 1) screen.app.press("left");
+  expect(screen.text()).not.toContain("TAILMARK");
+  screen.app.press("w");
+  expect(screen.store.setting("tui.overview.wrap")).toBe("on");
+  expect(screen.text()).toContain("TAILMARK");
+});
+
+test("a Markdown symlink, binary, too-large or failed file keeps its one line, and an empty one says empty file", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  store.putBlobContents("acme/busy", "empty-sha", { kind: "text", text: "" });
+  store.putBlobContents("acme/busy", "link-sha", { kind: "text", text: "real.md" });
+  const cachedReadme = readmeOf("# Cached README", "README.md");
+  const tree = fileTree([
+    { path: "README.md", kind: "file", sha: "readme-sha", size: 16 },
+    { path: "a-empty.md", kind: "file", sha: "empty-sha", size: 0 },
+    { path: "b-link.md", kind: "symlink", sha: "link-sha", size: 7 },
+    { path: "c-bin.md", kind: "file", sha: "bin-sha", size: null },
+    { path: "d-big.md", kind: "file", sha: "big-sha", size: 1_500_000 },
+    { path: "e-fail.md", kind: "file", sha: "fail-sha", size: 10 },
+  ]);
+  const bytes = Buffer.alloc(64, 65);
+  bytes[0] = 0;
+  const requests: GhRequest[] = [];
+  const transport = branchTransport({
+    requests,
+    readmes: { [CODE_SHA]: cachedReadme },
+    onRequest: (request) => {
+      if (request.path === "repos/acme/busy/git/blobs/bin-sha") {
+        return jsonAnswer({ size: bytes.length, content: bytes.toString("base64"), encoding: "base64" });
+      }
+      if (request.path === "repos/acme/busy/git/blobs/fail-sha") return jsonAnswer("blob boom", 500);
+      return undefined;
+    },
+  });
+  const screen = await openCode(transport, {
+    columns: 160,
+    rows: 24,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  const openRow = (index: number): void => {
+    screen.app.press("g");
+    screen.app.press("f");
+    screen.app.press("g");
+    screen.app.press("g");
+    for (let i = 0; i < index; i += 1) screen.app.press("j");
+    screen.app.press("enter");
+  };
+  const onlyLine = (title: string): string[] => {
+    const lines = screen.screen();
+    const top = lines.findIndex((line) => line.includes(`┏ ${title}`));
+    const x = lines[top]!.indexOf("┏");
+    const rows: string[] = [];
+    for (let y = top + 1; y < lines.length; y += 1) {
+      const row = lines[y]!;
+      if (row[x] === "┗") break;
+      rows.push(row.slice(x + 1, -1).trim());
+    }
+    return rows.filter((text) => text !== "");
+  };
+  openRow(1);
+  expect(onlyLine("a-empty.md")).toEqual(["empty file"]);
+  openRow(2);
+  expect(onlyLine("b-link.md")).toEqual(["symlink to real.md"]);
+  openRow(3);
+  await screen.tick();
+  expect(onlyLine("c-bin.md")).toEqual(["binary file · 64 B"]);
+  openRow(4);
+  expect(onlyLine("d-big.md")).toEqual(["file too large to show · 1.5 MB · o opens it on GitHub"]);
+  openRow(5);
+  await screen.tick();
+  expect(onlyLine("e-fail.md")).toEqual(["could not load the file: GET repos/acme/busy/git/blobs/fail-sha failed (500): blob boom"]);
+  expect(blobRequests(requests)).toEqual([
+    "repos/acme/busy/git/blobs/bin-sha",
+    "repos/acme/busy/git/blobs/fail-sha",
+  ]);
+});
+
 test("an open file logs the text it shows, with the cut line capped", async () => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   store.track("acme/busy");
   store.putSetting("tui.overview.wrap", "off");
-  const long = `${"a".repeat(5000)}TAIL`;
+  const long = "a".repeat(5000) + "TAIL";
   store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: `short line\n${long}\n` });
   store.putBlobContents("acme/busy", "readme-sha", { kind: "text", text: "# Cached README\n" });
   const cachedReadme = readmeOf("# Cached README", "README.md");

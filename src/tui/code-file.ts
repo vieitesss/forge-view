@@ -12,8 +12,9 @@ import { cellsWidth, cutCells, nextWrapRow } from "./cells.ts";
 import { drawWord } from "./chrome.ts";
 import { drawInked } from "./draw-ink.ts";
 import type { PaneSink } from "./encode.ts";
+import type { Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
-import { keyScrollBody, type ScrollBody } from "./scroll-body.ts";
+import { drawMarkdownBody, keyScrollBody, type ScrollBody } from "./scroll-body.ts";
 import type { RefreshPoller } from "./screen.ts";
 import { keepWrap, wrapOf } from "./wrap.ts";
 
@@ -106,7 +107,11 @@ export interface CodeFileDeps {
   clock: Clock;
   redraw: () => void;
   githubTransport?: GhTransport;
+  markdown: Lay;
 }
+
+/** Whether `path` names a file drawn as Markdown, whatever the case of its extension. */
+const isMarkdown = (path: string): boolean => /\.(?:md|markdown)$/iu.test(path);
 
 /** A size as the app says one: bytes under a thousand, then kB, MB and GB in thousands. */
 function formatSize(bytes: number): string {
@@ -420,6 +425,10 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     if (state.kind === "notice") {
       drawWord(frame, rect, state.message, log);
       return { above: 0, below: 0 };
+    }
+    if (isMarkdown(path)) {
+      drawMarkdownBody(scroll, frame, rect, state.lines.join("\n"), deps.markdown, log);
+      return { above: scroll.top, below: scroll.max - scroll.top };
     }
     const numberColumns = Math.max(NUMBER_COLUMNS, String(state.lines.length).length);
     const codeX = rect.x + numberColumns + 1;
