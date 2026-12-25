@@ -1721,6 +1721,196 @@ test("two Repository views of one repository share a single default branch head 
   expect(server.requests).toEqual([]);
 });
 
+test("a default branch check that meets a rate limit backs off, then recovers once it clears", async () => {
+  const oldReadme = readmeOf("# Old README\n\nOld body.", "README.md", CODE_SHA);
+  const newReadme = readmeOf("# New README\n\nNew body.", "README.md", NEXT_SHA);
+  let limited = true;
+  let currentSha = CODE_SHA;
+  const server = {
+    requests: [] as GhRequest[],
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: oldReadme } as Record<string, Readme | null>,
+    onRequest: (request: GhRequest): GhResponse | undefined => {
+      if (request.path !== COMMITS_PATH) return undefined;
+      if (limited) return jsonAnswer({ message: "API rate limit exceeded" }, 429, { "retry-after": "120" });
+      return jsonAnswer([{ sha: currentSha }], 200, { etag: 'W/"2"' });
+    },
+  };
+  const screen = await liveCode(branchTransport(server), { cached: { head: BRANCH_HEAD, readme: oldReadme } });
+  server.requests.length = 0;
+  const failed = await screen.pollText();
+  expect(failed).toContain("Old body.");
+  expect(failed).toContain("could not refresh the default branch: GitHub rate limit:");
+  expect(screen.poller.status().backedOffUntil).toEqual(new Date(screen.clock() + 120_000));
+  expect(server.requests.map((request) => request.path)).toEqual([COMMITS_PATH]);
+
+  limited = false;
+  server.head = { name: "main", sha: NEXT_SHA };
+  server.readmes[NEXT_SHA] = newReadme;
+  currentSha = NEXT_SHA;
+  const quiet = await screen.pollText();
+  expect(quiet).toContain("Old body.");
+  expect(quiet).toContain("could not refresh the default branch");
+  expect(server.requests.map((request) => request.path)).toEqual([COMMITS_PATH]);
+
+  const recovered = await screen.pollText();
+  expect(recovered).toContain("New body.");
+  expect(recovered).not.toContain("could not refresh");
+  expect(screen.poller.status().backedOffUntil).toBeNull();
+});
+
+test("a Repository view entered during back-off draws loading, then reads its default branch when it clears", async () => {
+  const loadedReadme = readmeOf("# Loaded README\n\nLoaded body.", "README.md", CODE_SHA);
+  const server = {
+    requests: [] as GhRequest[],
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: loadedReadme } as Record<string, Readme | null>,
+    onRequest: (request: GhRequest): GhResponse | undefined =>
+      request.path === COMMITS_PATH ? jsonAnswer([{ sha: CODE_SHA }], 200, { etag: 'W/"head"' }) : undefined,
+  };
+  const screen = await liveCode(branchTransport(server), { backedOffFor: 60_000 });
+  expect(screen.text()).toContain("loading…");
+  expect(server.requests).toEqual([]);
+
+  const loaded = await screen.pollText();
+  expect(loaded).toContain("Loaded body.");
+  expect(loaded).not.toContain("loading…");
+});
+
+test("untracking stops the default branch head check at once and makes no request", async () => {
+  const oldReadme = readmeOf("# Old README\n\nOld body.");
+  const server = { requests: [] as GhRequest[], head: BRANCH_HEAD, readmes: { [CODE_SHA]: oldReadme } as Record<string, Readme | null> };
+  const screen = await liveCode(branchTransport(server), { cached: { head: BRANCH_HEAD, readme: oldReadme } });
+  screen.store.untrack("acme/busy");
+  server.requests.length = 0;
+
+  const text = await screen.pollText();
+  expect(server.requests).toEqual([]);
+  expect(text).toContain("not tracked");
+});
+
+test("an empty repository's 409 commits probe is no commits, not a failure, and is checked each minute", async () => {
+  const newReadme = readmeOf("# Appeared README\n\nAppeared body.", "README.md", NEXT_SHA);
+  let currentSha: string | null = null;
+  const server: { requests: GhRequest[]; head: DefaultBranchHead | null; readmes: Record<string, Readme | null>; onRequest: (request: GhRequest) => GhResponse | undefined } = {
+    requests: [],
+    head: null,
+    readmes: { [NEXT_SHA]: newReadme },
+    onRequest: (request) => {
+      if (request.path !== COMMITS_PATH) return undefined;
+      return currentSha === null
+        ? jsonAnswer({ message: "Git Repository is empty." }, 409)
+        : jsonAnswer([{ sha: currentSha }], 200, { etag: 'W/"2"' });
+    },
+  };
+  const screen = await liveCode(branchTransport(server), { cached: { head: null } });
+  server.requests.length = 0;
+  const empty = await screen.pollText();
+  expect(empty).toContain("This repository has no commits.");
+  expect(empty).not.toContain("could not refresh");
+  expect(server.requests.map((request) => request.path)).toEqual([COMMITS_PATH]);
+
+  server.head = { name: "main", sha: NEXT_SHA };
+  currentSha = NEXT_SHA;
+  server.requests.length = 0;
+  const appeared = await screen.pollText();
+  expect(server.requests.map((request) => request.path)).toContain(COMMITS_PATH);
+  expect(appeared).toContain("Appeared body.");
+});
+
+test("a failed README read retries on the next check and clears its failure line when it lands", async () => {
+  const oldReadme = readmeOf("# Old README\n\nOld body.", "README.md", CODE_SHA);
+  const newReadme = readmeOf("# New README\n\nNew body.", "README.md", NEXT_SHA);
+  let currentSha = CODE_SHA;
+  let readmeFails = true;
+  const server = {
+    requests: [] as GhRequest[],
+    head: BRANCH_HEAD as DefaultBranchHead,
+    readmes: { [CODE_SHA]: oldReadme } as Record<string, Readme | null>,
+    onRequest: (request: GhRequest): GhResponse | undefined => {
+      if (request.path === COMMITS_PATH) return jsonAnswer([{ sha: currentSha }], 200, { etag: 'W/"head"' });
+      if (readmeFails && request.path === `repos/acme/busy/readme?ref=${NEXT_SHA}`) {
+        return jsonAnswer({ message: "readme boom" }, 500);
+      }
+      return undefined;
+    },
+  };
+  const screen = await liveCode(branchTransport(server), { cached: { head: BRANCH_HEAD, readme: oldReadme } });
+  server.head = { name: "main", sha: NEXT_SHA };
+  server.readmes[NEXT_SHA] = newReadme;
+  currentSha = NEXT_SHA;
+  server.requests.length = 0;
+
+  const failed = await screen.pollText();
+  expect(failed).toContain("Old body.");
+  expect(failed).not.toContain("New body.");
+  expect(failed).toContain("could not refresh the default branch");
+  expect(failed).toContain("readme boom");
+  expect(screen.store.getDefaultBranchHead("acme/busy")?.value?.sha).toBe(CODE_SHA);
+
+  readmeFails = false;
+  const retried = await screen.pollText();
+  expect(retried).toContain("New body.");
+  expect(retried).not.toContain("Old body.");
+  expect(retried).not.toContain("could not refresh");
+  expect(screen.store.getDefaultBranchHead("acme/busy")?.value?.sha).toBe(NEXT_SHA);
+});
+
+test("a failed scheduled check over the drawn README says the same line, and the next check clears it", async () => {
+  const oldReadme = readmeOf("# Old README\n\nOld body.", "README.md", CODE_SHA);
+  let checkFails = true;
+  const server = {
+    requests: [] as GhRequest[],
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: oldReadme } as Record<string, Readme | null>,
+    onRequest: (request: GhRequest): GhResponse | undefined => {
+      if (request.path !== COMMITS_PATH) return undefined;
+      return checkFails
+        ? jsonAnswer({ message: "check boom" }, 500)
+        : jsonAnswer([{ sha: CODE_SHA }], 200, { etag: 'W/"head"' });
+    },
+  };
+  const screen = await liveCode(branchTransport(server), { cached: { head: BRANCH_HEAD, readme: oldReadme } });
+  server.requests.length = 0;
+
+  const failed = await screen.pollText();
+  expect(failed).toContain("Old body.");
+  expect(failed).toContain("could not refresh the default branch");
+  expect(failed).toContain("check boom");
+  expect(server.requests.map((request) => request.path)).toEqual([COMMITS_PATH]);
+
+  checkFails = false;
+  server.requests.length = 0;
+  const cleared = await screen.pollText();
+  expect(cleared).toContain("Old body.");
+  expect(cleared).not.toContain("could not refresh");
+  expect(server.requests.map((request) => request.path)).toEqual([COMMITS_PATH]);
+});
+
+test("a failed head read retries on the next check even when the head has not moved", async () => {
+  const oldReadme = readmeOf("# Old README\n\nOld body.", "README.md", CODE_SHA);
+  let headFails = true;
+  const server = {
+    requests: [] as GhRequest[],
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: oldReadme } as Record<string, Readme | null>,
+    onRequest: (request: GhRequest): GhResponse | undefined => {
+      if (request.path === "graphql" && headFails) return jsonAnswer({ message: "head boom" }, 500);
+      if (request.path === COMMITS_PATH) return jsonAnswer([{ sha: CODE_SHA }], 200, { etag: 'W/"head"' });
+      return undefined;
+    },
+  };
+  const screen = await liveCode(branchTransport(server), { cached: { head: BRANCH_HEAD, readme: oldReadme } });
+  expect(screen.text()).toContain("could not refresh the default branch");
+  headFails = false;
+  server.requests.length = 0;
+
+  const retried = await screen.pollText();
+  expect(server.requests.map((request) => request.path)).toEqual([COMMITS_PATH, "graphql"]);
+  expect(retried).toContain("Old body.");
+  expect(retried).not.toContain("could not refresh");
+});
+
 test("Code's pane fills the body under the tabs at every width", async () => {
   for (const [columns, rows] of [
     [60, 16],
