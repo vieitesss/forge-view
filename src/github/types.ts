@@ -294,6 +294,29 @@ export interface Commit {
   url: string;
 }
 
+/** The pull request a commit of a repository's history came from: its number and title. */
+export interface CommitPullRequest {
+  number: number;
+  title: string;
+}
+
+/** A commit of a repository's history: the commit, its whole message, and the pull request it came from. */
+export interface HistoryCommit extends Commit {
+  /** The whole commit message, not only its headline. */
+  message: string;
+  /** The merged pull request of this repository that the commit came from; null when none. */
+  pullRequest: CommitPullRequest | null;
+}
+
+/** One page of a repository's default branch commits, read from one commit sha. */
+export interface CommitHistoryPage {
+  commits: HistoryCommit[];
+  /** The cursor of the next page; null at the end. */
+  nextCursor: string | null;
+  /** The commit sha the page was read from. */
+  sha: string;
+}
+
 /**
  * An Item as its own page renders it: the whole body, and GitHub's HTML for it. A listing
  * carries the Markdown only, so only the page's own read asks for the HTML.
