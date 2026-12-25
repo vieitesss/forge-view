@@ -72,6 +72,7 @@ const TOO_LARGE = "README is too large to show — press o to open it on GitHub.
 
 export function createCodeTab(deps: CodeDeps): CodeTab {
   const lines = markdownLines();
+  const fileLines = markdownLines();
   const scroll: ScrollBody = {
     top: 0,
     max: 0,
@@ -96,6 +97,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     clock: deps.clock,
     redraw: deps.redraw,
     githubTransport: deps.githubTransport,
+    markdown: fileLines,
   });
   const column = createWideColumn({
     store: deps.store,

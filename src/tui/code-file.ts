@@ -1,17 +1,21 @@
 // The Repository view's open file: one file at the shown commit, read through fileContents and drawn
-// as plain text with line numbers in the right pane.
+// with line numbers and the Diff's syntax colours in the right pane.
 
 import { text, truncate, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import type { Clock } from "../clock.ts";
+import { FRAME_LINES, FRAME_MS, PIECE, readPiece, type Continuation } from "../diff-ink.ts";
 import { fileContents, fileContentsNow } from "../file-contents.ts";
 import { RateLimited, type FileContents, type GhTransport, type TreeEntry } from "../github/index.ts";
+import { languageOf, whenHighlighted, type Token } from "../highlight.ts";
 import type { Store } from "../store/index.ts";
-import { TAB_MARK, TAB_WIDTH, cellsWidth, cutCells, nextWrapRow, unitAt, type Cut } from "./cells.ts";
+import { cellsWidth, cutCells, nextWrapRow } from "./cells.ts";
 import { drawWord } from "./chrome.ts";
+import { drawInked } from "./draw-ink.ts";
 import type { PaneSink } from "./encode.ts";
+import type { Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
-import { keyScrollBody, type ScrollBody } from "./scroll-body.ts";
+import { drawMarkdownBody, keyScrollBody, type ScrollBody } from "./scroll-body.ts";
 import type { RefreshPoller } from "./screen.ts";
 import { keepWrap, wrapOf } from "./wrap.ts";
 
@@ -23,6 +27,21 @@ const NOT_IN_SENT_TREE = "not in the part of the tree GitHub sent";
 const NUMBER_COLUMNS = 4;
 /** How much of a cut line a Debug comment keeps: enough to name it, never a whole huge line. */
 const LOG_LINE_CAP = 1000;
+
+/** How many lines this module has read for the open file's colours, for tests to count the work. */
+let linesRead = 0;
+export const codeLinesRead = (): number => linesRead;
+
+/** The tokens of an open file read so far, and where the reading goes on. */
+interface FileInk {
+  readonly path: string;
+  readonly lines: readonly string[];
+  readonly tokens: (readonly Token[] | null)[];
+  done: number;
+  state: Continuation;
+  /** True when the language would not load: the file stays plain and asks for no frame. */
+  stopped: boolean;
+}
 
 interface TextLayout {
   lines: readonly string[];
@@ -81,7 +100,11 @@ export interface CodeFileDeps {
   clock: Clock;
   redraw: () => void;
   githubTransport?: GhTransport;
+  markdown: Lay;
 }
+
+/** Whether `path` names a file drawn as Markdown, whatever the case of its extension. */
+const isMarkdown = (path: string): boolean => /\.(?:md|markdown)$/iu.test(path);
 
 /** A size as the app says one: bytes under a thousand, then kB, MB and GB in thousands. */
 function formatSize(bytes: number): string {
@@ -136,58 +159,13 @@ export interface CodeFile {
   draw(frame: Frame, rect: Rect, log: PaneSink): { above: number; below: number };
 }
 
-/** A tab and the characters after it, as the Diff draws them: the tab mark and three spaces, cut
- * inside the tab as the pane's edge asks. */
-function drawPlainCode(
-  frame: Frame,
-  x: number,
-  y: number,
-  slice: Cut,
-  muted: StyleInput,
-  clip: Rect,
-): void {
-  const { text: value } = slice;
-  const width = slice.width;
-  if (value === "" || width <= 0) return;
-  const base = frame.styles.style({});
-  const arrow = frame.styles.style(muted);
-  let offset = 0;
-  let remaining = width;
-  let first = true;
-  while (offset < value.length && remaining > 0) {
-    const unit = unitAt(value, offset);
-    if (unit.tab) {
-      const head = first ? slice.skip : 0;
-      let show = Math.min(TAB_WIDTH - head, remaining);
-      if (show <= 0) break;
-      if (head === 0) {
-        text(frame, x, y, TAB_MARK, arrow, clip);
-        x += 1;
-        show -= 1;
-        remaining -= 1;
-      }
-      if (show > 0) {
-        text(frame, x, y, " ".repeat(show), base, clip);
-        x += show;
-        remaining -= show;
-      }
-    } else {
-      if (unit.width > remaining) break;
-      text(frame, x, y, value.slice(offset, unit.end), base, clip);
-      x += unit.width;
-      remaining -= unit.width;
-    }
-    offset = unit.end;
-    first = false;
-  }
-}
-
 export function createCodeFile(deps: CodeFileDeps): CodeFile {
   let open: OpenFile | null = null;
   let generation = 0;
   let reading = false;
   let layout: TextLayout | null = null;
   let widest: Widest | null = null;
+  let ink: FileInk | null = null;
   const scroll: ScrollBody = { top: 0, max: 0, page: 1, wrap: wrapOf(deps.store), left: 0, leftmost: 0 };
   const rememberWrap = (wrap: boolean): void => keepWrap(deps.store, wrap);
 
@@ -223,6 +201,44 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     scroll.left = 0;
   };
 
+  /** The open file's tokens read so far, reading a bounded piece of the next lines when there are
+   * lines left, and asking for another frame only while there are. Null when the path or language
+   * stays plain. */
+  const inkedOf = (frame: Frame, path: string, lines: readonly string[]): (readonly Token[] | null)[] | null => {
+    if (languageOf(path) === null) {
+      ink = null;
+      return null;
+    }
+    if (ink === null || ink.path !== path || ink.lines !== lines) {
+      ink = { path, lines, tokens: lines.map(() => null), done: 0, state: null, stopped: false };
+    }
+    const current = ink;
+    if (current.stopped) return null;
+    let left = FRAME_LINES;
+    const started = performance.now();
+    while (current.done < lines.length && left > 0) {
+      if (current.done > 0 && performance.now() - started >= FRAME_MS) break;
+      const take = Math.min(left, PIECE, lines.length - current.done);
+      const piece = lines.slice(current.done, current.done + take);
+      const step = readPiece(path, piece, current.state);
+      if (step === null) {
+        if (!whenHighlighted(() => frame.redraw())) current.stopped = true;
+        return current.stopped ? null : current.tokens;
+      }
+      if (step.read) {
+        for (let at = 0; at < piece.length; at += 1) {
+          current.tokens[current.done + at] = step.tokens[at] ?? [];
+        }
+        linesRead += take;
+      }
+      current.state = step.state;
+      current.done += take;
+      left -= take;
+    }
+    if (current.done < lines.length) frame.redraw();
+    return current.tokens;
+  };
+
   const setState = (state: FileState): void => {
     if (open === null) return;
     open.state = state;
@@ -232,6 +248,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
   const apply = (contents: FileContents | null): void => {
     if (open === null) return;
     if (contents === null) return;
+    ink = null;
     if (contents.kind === "text") {
       if (open.entry.kind === "symlink") {
         setState({ kind: "notice", message: `symlink to ${contents.text.replace(/[\r\n]+$/u, "")}` });
@@ -297,6 +314,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     open = null;
     layout = null;
     widest = null;
+    ink = null;
   }
 
   /** Starts or applies the open entry's contents, from the cache, the back-off or GitHub. */
@@ -355,6 +373,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     };
     layout = null;
     widest = null;
+    ink = null;
   }
 
   function openFile(entry: TreeEntry, path: string, commit: string): void {
@@ -364,6 +383,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     }
     generation += 1;
     reading = false;
+    ink = null;
     open = { path, commit, target: commit, entry, state: { kind: "loading", waiting: true } };
     scroll.top = 0;
     scroll.left = 0;
@@ -377,6 +397,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     if (open === null || rect.rows <= 0 || rect.columns <= 0) return { above: 0, below: 0 };
     syncWrap();
     const state = open.state;
+    const path = open.path;
     if (state.kind === "loading") {
       drawWord(frame, rect, LOADING, log);
       return { above: 0, below: 0 };
@@ -389,12 +410,19 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
       drawWord(frame, rect, state.message, log);
       return { above: 0, below: 0 };
     }
+    if (isMarkdown(path)) {
+      drawMarkdownBody(scroll, frame, rect, state.lines.join("\n"), deps.markdown, log);
+      return { above: scroll.top, below: scroll.max - scroll.top };
+    }
     const numberColumns = Math.max(NUMBER_COLUMNS, String(state.lines.length).length);
     const codeX = rect.x + numberColumns + 1;
     const columns = Math.max(0, rect.columns - numberColumns - 1);
     const muted = frame.theme.muted;
+    const base: StyleInput = {};
+    const tone = (input: StyleInput): number => frame.styles.style(input);
     const gutter = frame.styles.style(muted);
     const lines = state.lines;
+    const inked = inkedOf(frame, path, lines);
     const laid = layoutOf(lines, columns);
     scroll.leftmost = laid.wrap ? 0 : Math.max(0, laid.wide - columns);
     if (scroll.left > scroll.leftmost) scroll.left = scroll.leftmost;
@@ -414,10 +442,8 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
         const from = laid.froms![row]!;
         const step = nextWrapRow(source, from, columns);
         if (rowInLine === 0) text(frame, rect.x, y, String(lineIndex + 1).padStart(numberColumns), gutter, rect);
-        const cut = cutCells(step.text, 0, columns);
-        drawPlainCode(frame, codeX, y, cut, muted, rect);
-        const whole = step.text.length > LOG_LINE_CAP ? truncate(step.text, LOG_LINE_CAP) : step.text;
-        log.line(cut.text, cut.text === step.text ? undefined : whole);
+        drawInked(frame, codeX, y, step, inked?.[lineIndex] ?? null, tone, base, muted, rect);
+        log.line(step.text);
         if (lineIndex + 1 < lines.length && laid.starts![lineIndex + 1] === row + 1) {
           lineIndex += 1;
           rowInLine = 0;
@@ -428,7 +454,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
         const source = lines[row]!;
         text(frame, rect.x, y, String(row + 1).padStart(numberColumns), gutter, rect);
         const cut = cutCells(source, scroll.left, columns);
-        if (columns > 0) drawPlainCode(frame, codeX, y, cut, muted, rect);
+        if (columns > 0) drawInked(frame, codeX, y, cut, inked?.[row] ?? null, tone, base, muted, rect);
         const whole = source.length > LOG_LINE_CAP ? truncate(source, LOG_LINE_CAP) : source;
         log.line(cut.text, cut.text === source ? undefined : whole);
       }

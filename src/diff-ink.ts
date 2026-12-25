@@ -8,7 +8,7 @@
 // budget allows. What it cannot reach this frame is drawn as it was, and the draw comes again.
 
 import type { Row } from "./diff.ts";
-import { highlightChunk, languageOf, type Token } from "./highlight.ts";
+import { highlightChunk, languageOf, type Chunk, type Token } from "./highlight.ts";
 
 /** What each row of one file's patch is drawn with, by the side of the patch it is on: a context
  * row faces itself on both, a removal is on the old side alone, an addition on the new one. */
@@ -30,14 +30,14 @@ export const PIECE = 24;
 
 /** How long a frame's tokenising may take, in milliseconds, whatever `FRAME_LINES` leaves of its
  * budget: what keeps a frame short on a machine slower than the one the line count was picked on. */
-const FRAME_MS = 20;
+export const FRAME_MS = 20;
 
 /** Lines past the pane's own that a frame reads ahead, so a key that scrolls a row or two finds the
  * rows under it already coloured. */
 const MARGIN = 40;
 
 /** The grammar state one piece of a block leaves for the next: `highlightChunk`'s own. */
-type Continuation = Parameters<typeof highlightChunk>[2];
+export type Continuation = Parameters<typeof highlightChunk>[2];
 
 /** One hunk read in pieces: the rows of each side, where each row sits in its side, how far the
  * tokenising reached, and the state the rest of that side starts from. */
@@ -163,6 +163,20 @@ export function inkFor(path: string, rows: readonly Row[], wanted: readonly Row[
   return file.ink;
 }
 
+/** Reads one piece of a block: `lines` read on from `state`, and once more from the grammar's start
+ * when it refuses the state the lines above left. A piece nothing can read is left plain and carries
+ * no state on, so the piece after it starts from the grammar's own state, never from a stale one;
+ * `read` is false for it. Null while the highlighter is still loading the language. */
+export function readPiece(path: string, lines: readonly string[], state: Continuation): (Chunk & { readonly read: boolean }) | null {
+  const text = lines.join("\n");
+  let chunk = highlightChunk(path, text, state);
+  if (chunk === null) return null;
+  if (chunk.tokens.length < lines.length && state !== null) chunk = highlightChunk(path, text, null);
+  if (chunk === null) return null;
+  const read = chunk.tokens.length === lines.length;
+  return { tokens: chunk.tokens, state: read ? chunk.state : null, read };
+}
+
 /** Reads up to `budget` more lines of one side of `hunk` toward `goal`, into the file's ink: how many
  * it took, or null while the highlighter is still loading the language. A piece the grammar cannot read
  * is taken too — the read has to move past it — and is left plain. */
@@ -172,30 +186,23 @@ function advance(path: string, file: FileInk, hunk: Hunk, side: "old" | "new", g
   const take = Math.max(0, Math.min(budget, goal - done));
   if (take === 0) return 0;
   const piece = rows.slice(done, done + take);
-  const text = piece.map((row) => row.text).join("\n");
   const state = side === "old" ? hunk.oldState : hunk.newState;
-  let chunk = highlightChunk(path, text, state);
-  if (chunk === null) return null;
-  // A piece Shiki refuses as the lines above left it is read once more from the start of the grammar: a
-  // carried state that no longer matches the text costs its own piece, not every piece after it.
-  if (chunk.tokens.length < piece.length && state !== null) chunk = highlightChunk(path, text, null);
-  if (chunk === null) return null;
+  const step = readPiece(path, piece.map((row) => row.text), state);
+  if (step === null) return null;
   // A piece nothing could read is drawn plain and is not counted as read: what the frame's budget says
   // it bought is lines the grammar answered for. It still moves the read on, so the frame cannot ask
   // for it again, and the piece after it starts from the grammar's own state, not from a stale one.
-  const read = chunk.tokens.length === piece.length;
-  if (read) {
+  if (step.read) {
     const into = side === "old" ? file.old : file.new;
-    piece.forEach((row, at) => into.set(row, chunk.tokens[at] ?? []));
+    piece.forEach((row, at) => into.set(row, step.tokens[at] ?? []));
     tokenised += take;
   }
-  const after = read ? chunk.state : null;
   if (side === "old") {
     hunk.oldDone = done + take;
-    hunk.oldState = after;
+    hunk.oldState = step.state;
   } else {
     hunk.newDone = done + take;
-    hunk.newState = after;
+    hunk.newState = step.state;
   }
   return take;
 }
