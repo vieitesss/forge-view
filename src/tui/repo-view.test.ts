@@ -230,30 +230,33 @@ const jsonAnswer = (body: unknown, status = 200, headers: Record<string, string>
 const headAnswer = (head: DefaultBranchHead | null): GhResponse =>
   jsonAnswer({ data: { repository: { defaultBranchRef: head === null ? null : { name: head.name, target: { oid: head.sha } } } } });
 
-const historyAnswer = (sha: string): GhResponse =>
+const historyPage = (
+  commits: readonly { oid: string; headline: string }[],
+  endCursor: string | null = null,
+): GhResponse =>
   jsonAnswer({
     data: {
       repository: {
         nameWithOwner: "acme/busy",
         object: {
           history: {
-            pageInfo: { hasNextPage: false, endCursor: null },
-            nodes: [
-              {
-                oid: sha,
-                abbreviatedOid: sha.slice(0, 7),
-                message: "A commit",
-                committedDate: "2026-11-30T23:00:00.000Z",
-                url: `https://github.com/acme/busy/commit/${sha}`,
-                author: { name: "owner", user: { login: "owner" } },
-                associatedPullRequests: { nodes: [] },
-              },
-            ],
+            pageInfo: { hasNextPage: endCursor !== null, endCursor },
+            nodes: commits.map(({ oid, headline }) => ({
+              oid,
+              abbreviatedOid: oid.slice(0, 7),
+              message: headline,
+              committedDate: "2026-11-30T23:00:00.000Z",
+              url: `https://github.com/acme/busy/commit/${oid}`,
+              author: { name: "owner", user: { login: "owner" } },
+              associatedPullRequests: { nodes: [] },
+            })),
           },
         },
       },
     },
   });
+
+const historyAnswer = (sha: string): GhResponse => historyPage([{ oid: sha, headline: "A commit" }]);
 
 const readmeAnswer = (readme: Readme | null): GhResponse =>
   readme === null
@@ -2105,6 +2108,54 @@ test("Code reads the History pane after its tree, says a failure, and retries on
   await screen.tick();
   expect(screen.text()).toContain("A commit");
   expect(screen.text()).not.toContain("could not load the history:");
+});
+
+test("Code pages History on demand and retries a failed next page on R", async () => {
+  const requests: GhRequest[] = [];
+  let fail = true;
+  const commits = Array.from({ length: 12 }, (_, i) => ({ oid: (i + 1).toString(16).padStart(40, "a"), headline: `Commit ${i + 1}` }));
+  const base = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: readmeOf("# Cached README\n\nCached body.") },
+    trees: { [CODE_SHA]: rawTree(["README.md"]) },
+  });
+  const transport: GhTransport = async (request) => {
+    if (request.path === "graphql" && (request.body ?? "").includes("query CommitHistory")) {
+      const vars = (JSON.parse(request.body ?? "{}") as { variables: { after: string | null } }).variables;
+      if (vars.after === null) {
+        requests.push(request);
+        return historyPage(commits, "page-2");
+      }
+      if (fail) {
+        requests.push(request);
+        return jsonAnswer({ message: "page boom" }, 500);
+      }
+      requests.push(request);
+      return historyPage([{ oid: "f".repeat(40), headline: "Commit 13" }]);
+    }
+    return base(request);
+  };
+  const screen = await openCode(transport, { columns: 120, rows: 24, cached: { head: BRANCH_HEAD } });
+  await screen.tick();
+  const historyRequests = (): number =>
+    requests.filter((request) => request.path === "graphql" && (request.body ?? "").includes("query CommitHistory")).length;
+  expect(historyRequests()).toBe(1);
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("j");
+  screen.app.press("j");
+  await screen.tick();
+  expect(historyRequests()).toBe(2);
+  expect(screen.text()).toContain("could not load the history:");
+  fail = false;
+  screen.app.press("R");
+  await screen.tick();
+  expect(historyRequests()).toBe(3);
+  screen.app.press("G");
+  expect(screen.text()).toContain("Commit 13");
+  expect(screen.text()).not.toContain("could not load the history:");
+  expect(historyRequests()).toBe(3);
 });
 
 test("Code requests its tree at 40 columns and reads it once from the cache", async () => {
@@ -5004,6 +5055,42 @@ test("a Repository view on Code writes its Debug comment without tab or list and
   expect(paneOf(comment, "tree")).toMatchObject({ bd: "s", t: "F Files" });
   expect(paneOf(comment, "code")).toMatchObject({ p: "code", bd: "s", t: "README.md" });
   expect(paneOf(comment, "code")["rows"]).toContain("Cached body.");
+});
+
+test("the History pane records its cursor, scroll and drawn rows in the Debug comment", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const commits = Array.from({ length: 20 }, (_, i) => {
+    const oid = (i + 1).toString(16).padStart(40, "a");
+    return {
+      oid,
+      abbreviatedOid: oid.slice(0, 7),
+      headline: `Commit ${i + 1}`,
+      author: "ada",
+      committedDate: "2026-11-30T23:00:00.000Z",
+      url: `https://github.com/acme/busy/commit/${oid}`,
+      message: `Commit ${i + 1}`,
+      pullRequest: null,
+    };
+  });
+  store.putCommitHistory("acme/busy", { sha: CODE_SHA, commits, nextCursor: null });
+  const screen = await openCode(NO_COMMITS, {
+    columns: 120,
+    rows: 24,
+    debug: true,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme },
+  });
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("G");
+
+  const comment = await debugComment(screen, "the History cursor scrolled out of sight");
+  const hist = paneOf(comment, "hist");
+  expect(hist).toMatchObject({ bd: "s", t: "H History", cur: 19 });
+  expect(hist["sc"]).toBeGreaterThan(0);
+  expect(JSON.stringify(hist["rows"])).toContain("Commit 20");
 });
 
 test("the Code tab draws the whole screen", async () => {
