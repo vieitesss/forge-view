@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 
 import { fakeClock } from "../fake-clock.ts";
-import { CACHE_SCHEMA_VERSION, type BlobContents, type CommitFiles, type CommitTree, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
+import { CACHE_SCHEMA_VERSION, type BlobContents, type CommitFiles, type CommitHistoryPage, type CommitTree, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
 import { BASE_ANCHOR, WORKING_TREE_ANCHOR, type NewNote } from "../notes.ts";
 import { localBranchSubject, pullRequestSubject } from "../repo-id.ts";
 import { openStore } from "./store.ts";
@@ -75,6 +75,23 @@ const blobBinary: BlobContents = { kind: "binary", size: 3 };
 
 const defaultBranchHead = { name: "main", sha: "abc123" };
 const readme = { path: "README.md", text: "Café\n", htmlUrl: "https://github.com/prefapp/claims/blob/abc123/README.md" };
+
+const commitHistoryPage: CommitHistoryPage = {
+  commits: [
+    {
+      oid: "abc123",
+      abbreviatedOid: "abc123",
+      headline: "First commit",
+      author: "ada",
+      committedDate: "2026-01-02T03:04:05Z",
+      url: "https://github.com/prefapp/claims/commit/abc123",
+      message: "First commit\n\nDetails.",
+      pullRequest: { number: 7, title: "PR 7" },
+    },
+  ],
+  nextCursor: "cursor-2",
+  sha: "head-sha",
+};
 
 const repoItems = (repo: string): RepoItems => ({
   repo,
@@ -180,6 +197,7 @@ test("untrack drops that repository's cache rows and no others", async () => {
   store.putBlobContents("prefapp/claims", "blob-sha", blobText);
   store.putDefaultBranchHead("prefapp/claims", defaultBranchHead);
   store.putReadme("prefapp/claims", "abc123", readme);
+  store.putCommitHistory("prefapp/claims", commitHistoryPage);
   await store.putRepo("prefapp/claims-v2", repoItems("prefapp/claims-v2"));
   store.putItem("prefapp/claims-v2", 3, itemDetail("prefapp/claims-v2", 3));
   store.putCommitFiles("prefapp/claims-v2", "abc123", commitFiles);
@@ -187,6 +205,7 @@ test("untrack drops that repository's cache rows and no others", async () => {
   store.putBlobContents("prefapp/claims-v2", "blob-sha", blobText);
   store.putDefaultBranchHead("prefapp/claims-v2", defaultBranchHead);
   store.putReadme("prefapp/claims-v2", "abc123", readme);
+  store.putCommitHistory("prefapp/claims-v2", commitHistoryPage);
 
   store.untrack("prefapp/claims");
 
@@ -197,6 +216,7 @@ test("untrack drops that repository's cache rows and no others", async () => {
   expect(store.getBlobContents("prefapp/claims", "blob-sha")).toBeNull();
   expect(store.getDefaultBranchHead("prefapp/claims")).toBeNull();
   expect(store.getReadme("prefapp/claims", "abc123")).toBeNull();
+  expect(store.getCommitHistory("prefapp/claims")).toBeNull();
   expect(store.getRepo("prefapp/claims-v2")).not.toBeNull();
   expect(store.getItem("prefapp/claims-v2", 3)).not.toBeNull();
   expect(store.getCommitFiles("prefapp/claims-v2", "abc123")).not.toBeNull();
@@ -204,6 +224,31 @@ test("untrack drops that repository's cache rows and no others", async () => {
   expect(store.getBlobContents("prefapp/claims-v2", "blob-sha")?.value).toEqual(blobText);
   expect(store.getDefaultBranchHead("prefapp/claims-v2")?.value).toEqual(defaultBranchHead);
   expect(store.getReadme("prefapp/claims-v2", "abc123")?.value).toEqual(readme);
+  expect(store.getCommitHistory("prefapp/claims-v2")?.value).toEqual(commitHistoryPage);
+});
+
+test("a commit history page round trips, is refused outside the Allowlist, and drops on a schema bump", () => {
+  const path = storePath();
+  const first = openStore(path, fakeClock(Date.parse("2026-03-04T05:06:07.000Z")));
+
+  expect(first.putCommitHistory("prefapp/claims", commitHistoryPage)).toBe(false);
+  expect(first.getCommitHistory("prefapp/claims")).toBeNull();
+
+  first.track("prefapp/claims");
+  expect(first.putCommitHistory("Prefapp/Claims", commitHistoryPage)).toBe(true);
+  const cached = first.getCommitHistory("prefapp/claims");
+  expect(cached?.value).toEqual(commitHistoryPage);
+  expect(cached?.fetchedAt.getTime()).toBe(new Date("2026-03-04T05:06:07.000Z").getTime());
+  first.close();
+
+  const raw = new Database(path);
+  raw.run("PRAGMA user_version = 999");
+  raw.close();
+
+  const second = openStore(path);
+  expect(second.trackedRepositories()).toEqual(["prefapp/claims"]);
+  expect(second.getCommitHistory("prefapp/claims")).toBeNull();
+  second.close();
 });
 
 test("a default branch head and README round trip, are refused outside the Allowlist, and drop on a schema bump", () => {

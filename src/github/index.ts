@@ -18,6 +18,7 @@ export { fetchCommitFiles } from "./commit.ts";
 export { fetchCommitTree } from "./tree.ts";
 export { fetchBlob } from "./blob.ts";
 export { fetchDefaultBranchHead, fetchReadme, probeDefaultBranchHead, type DefaultBranchProbe } from "./default-branch.ts";
+export { fetchCommitHistory } from "./history.ts";
 export { updatePullRequestBranch, type BranchUpdateResult } from "./branch.ts";
 export { CACHE_SCHEMA_VERSION, GHOST_AUTHOR, isDraft, behindBase, groupOfCheck } from "./types.ts";
 export { linkRows, type LinkRow } from "./links.ts";
@@ -31,12 +32,15 @@ export type {
   ChecksState,
   Comment,
   Commit,
+  CommitHistoryPage,
+  CommitPullRequest,
   CopilotStatus,
   DefaultBranchHead,
   FileContents,
   CopilotVerdict,
   DiffSide,
   FullItem,
+  HistoryCommit,
   Item,
   ItemDetail,
   ItemKind,

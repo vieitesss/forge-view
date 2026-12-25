@@ -5,13 +5,13 @@ import type { ChangedFile } from "../github/index.ts";
 import { EPOCH } from "../fake-clock.ts";
 import { whenHighlighted } from "../highlight.ts";
 import { bordersOf } from "./borders-testing.ts";
-import { DIFF_HINTS, DIFF_SECTIONS, DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, DIFF_VIEW_SETTING, DIFF_WRAP_SETTING, builtLineLists, createDiffView, diffKey, diffTop, drawDiff, drawDiffPanes, measuredBreaks, measuredHeights, revealLine, treeColumnsFor } from "./diff-view.ts";
+import { DIFF_HINTS, DIFF_SECTIONS, DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, DIFF_VIEW_SETTING, DIFF_WRAP_SETTING, builtLineLists, createDiffView, diffKey, diffTop, drawDiffPanes, measuredBreaks, measuredHeights, revealLine, treeColumnsFor } from "./diff-view.ts";
 import { FRAME_LINES, tokenisedLines } from "../diff-ink.ts";
 import { NF } from "./icons.ts";
 import { DARK, LIGHT, palette, usePalette } from "./palette.ts";
 import type { PaneIntent } from "./screen.ts";
 import { settingsOf } from "./settings-testing.ts";
-import type { TabTitle } from "./chrome.ts";
+import { splitPanes, type TabTitle } from "./chrome.ts";
 
 /** The sketch's PR: a workflow file, a nested directory of two files, a second directory, a
  * binary file GitHub sends no patch for, and the lock file that starts folded. */
@@ -149,15 +149,20 @@ const show = (
   const app = createTestApp({
     columns: options.columns ?? 120,
     rows: options.rows ?? 40,
-    view: (frame) =>
-      drawDiff(
+    view: (frame) => {
+      const rect = options.area === undefined ? frame.rect : { ...frame.rect, columns: options.area };
+      const panes = view.treeShown
+        ? splitPanes(rect, [treeColumnsFor(rect.columns, view.treeWidth === null ? null : String(view.treeWidth)), -100])
+        : null;
+      drawDiffPanes(
         frame,
-        options.area === undefined ? frame.rect : { ...frame.rect, columns: options.area },
+        { area: rect, tree: panes?.first ?? null, patch: panes?.second ?? rect },
         view,
         frame.theme,
         EPOCH,
         options.title ?? { number: "3", words: "Diff" },
-      ),
+      );
+    },
     keys: (key) => {
       const answer = diffKey(view, key);
       if (typeof answer === "object") links.push(answer);

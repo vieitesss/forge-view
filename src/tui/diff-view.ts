@@ -285,12 +285,6 @@ export interface DiffOptions {
   notes?: NoteActions | null;
 }
 
-/** Shows the tree, remembering the choice, and gives it the keys. */
-export function showTree(view: DiffView): void {
-  if (!view.treeShown) remember(view, DIFF_TREE_SETTING, "shown");
-  view.focus = "tree";
-}
-
 /** The choices that say which rows the patch draws and how many each takes. */
 const rowChoices = (view: DiffView): string => `${view.showsSplit} ${view.wrap}`;
 
@@ -595,8 +589,7 @@ function drawCounts(frame: Frame, inner: Rect, y: number, added: number, removed
 /** Where a page puts the Diff's two panes: the box the Diff spans, and the rects the page chose
  * for the Files tree and the patch. */
 export interface DiffPanes {
-  /** The box the Diff spans: the area its own width keys and divider mouse measure below 150
-   * columns, and the box a Note composer opens over on the wide pages. */
+  /** The box the Diff spans: the box its Note composer opens over. */
   area: Rect;
   /** The tree's rect when its pane draws, or null while it is hidden or folded. */
   tree: Rect | null;
@@ -616,8 +609,8 @@ export function drawDiffPanes(
   log?: PaneSink,
   focused = true,
 ): void {
-  // Below 150 columns the Diff's own keys and mouse measure against the area the page gives it, and
-  // the composer opens over that area on every layout, not over either pane the page chose inside it.
+  // The composer opens over the area the page gives the Diff, not over either pane the page chose
+  // inside it.
   view.area = panes.area;
   followSettings(view);
   // A tree the page does not draw has no edge: the drag that held it ends with the last frame that
@@ -625,21 +618,6 @@ export function drawDiffPanes(
   if (panes.tree === null) view.dragging = false;
   else drawDiffTree(frame, panes.tree, view, log, focused);
   drawPatch(frame, panes.patch, view, theme, now, title, log, focused);
-}
-
-export function drawDiff(
-  frame: Frame,
-  rect: Rect,
-  view: DiffView,
-  theme: Theme,
-  now: number,
-  title: TabTitle | TabbedTitle,
-  log?: PaneSink,
-  focused = true,
-): void {
-  // The keys and the mouse measure the tree against what this draw has room for.
-  const panes = view.treeShown ? splitPanes(rect, [treeColumns(rect.columns, view.treeWidth), -100]) : null;
-  drawDiffPanes(frame, { area: rect, tree: panes?.first ?? null, patch: panes?.second ?? rect }, view, theme, now, title, log, focused);
 }
 
 /** The tree's rows as the Diff asks for them: its changed files built into a tree and folded folders

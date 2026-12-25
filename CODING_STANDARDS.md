@@ -44,7 +44,7 @@ Review labels these one-way (the `review` skill defines the term):
   answer: its layout function's fit. A box with no room draws nothing, dims nothing and holds no
   keys or footer, so no key acts on something the owner cannot see (`helpBox`, `linksBox`).
 - `tab` only switches panes, on every screen; the number keys switch tabs. Where a screen draws one
-  pane, `tab` does nothing (the Item page below 150 columns).
+  pane, `tab` does nothing.
 - Every row fits its pane at every width the layout allows, below the renderer's 4-cell floor
   too: `markdown.ts` cuts what the renderer lays wider than the pane, and a paint (a tint, a
   gutter) is clipped to the pane. A cut always advances through the text. Tests for a cut sweep
