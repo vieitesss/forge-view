@@ -42,6 +42,10 @@ export interface CodeTab {
   checked(check: DefaultBranchCheck): void;
   /** The commit whose README is on screen, or null while none is. */
   shownHead(): DefaultBranchHead | null;
+  /** Whether the last frame or key was drawn at the wide page's width. */
+  wide(): boolean;
+  /** Whether the keys sit in the Files tree beside the README. */
+  filesFocused(): boolean;
   /** Whether the Files pane is drawn beside the README at this width. */
   filesShown(): boolean;
   /** Ends a divider drag when the Code tab stops drawing the divider. */
@@ -304,8 +308,11 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     }
     // The column answers F, tab and the width keys wherever the keys sit at 150 columns or wider.
     if (wide && column.paneKey(input, frame)) return true;
-    if (wide && filesFocused()) return files.key(input);
-    if (keyScrollBody(scroll, input, rememberWrap)) return true;
+    if (wide && filesFocused()) {
+      if (files.key(input)) return true;
+    } else if (keyScrollBody(scroll, input, rememberWrap)) {
+      return true;
+    }
     if (plain && input.alone) {
       const url = urlOf();
       if (input.text === "o" && url !== null) {
@@ -407,6 +414,8 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     refresh,
     checked,
     shownHead,
+    wide: () => isWide(columns),
+    filesFocused,
     filesShown,
     endDrag: () => column.endDrag(),
     wantsMouse: () => isWide(columns) && column.columnShown(),

@@ -12,7 +12,7 @@ import type { Item } from "../github/index.ts";
 import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
 import { togglePin, untrack, untrackPrompt } from "../track.ts";
 import { cornerText, drawTabRow } from "./chrome.ts";
-import { createCodeTab } from "./code-tab.ts";
+import { createCodeTab, type CodeTab } from "./code-tab.ts";
 import { paneLog, type PaneSink } from "./encode.ts";
 import { drawItem, inside, type ItemRow } from "./item-list.ts";
 import { NOT_TRACKED } from "./item-view.ts";
@@ -64,10 +64,21 @@ const keysLine = (drawn: boolean, focus: PaneFocus): string => {
   ].join(" · ");
 };
 
-/** What the footer says on the Code tab: the README's own keys, then the app's common tail. `o y
- * link` and `R reload` are the tail's, as on every screen. */
-const codeKeysLine = (): string =>
-  ["j/k scroll", "d/u page", "gg/G ends", "w wrap", "1/2/3 gp/gi", "x untrack"].join(" · ");
+/** What the footer says on the Code tab: the focused pane's keys, the wide column's own keys where
+ * they work, then the app's common tail. `o y link` and `R reload` are the tail's, as on every
+ * screen. */
+const codeKeysLine = (code: CodeTab): string => {
+  if (!code.wide()) return ["j/k scroll", "d/u page", "gg/G ends", "w wrap", "1/2/3 gp/gi", "x untrack"].join(" · ");
+  if (code.filesFocused()) {
+    return ["j/k move", "space fold", "l unfold", "h climb", "tab", "F files", "gf files", "go/gd", "< > =", "x untrack"].join(" · ");
+  }
+  const keys = ["j/k scroll", "d/u page", "gg/G ends", "w wrap"];
+  if (code.filesShown()) keys.push("tab");
+  keys.push("F files", "gf files", "go/gd");
+  if (code.filesShown()) keys.push("< > =", "1/2/3 gp/gi");
+  else keys.push("1/2/3 gp/gi", "x untrack");
+  return keys.join(" · ");
+};
 
 /** What a tab's list draws, top to bottom: its Items, then the lines that stand under them. */
 type RepoRow =
@@ -446,13 +457,15 @@ export function repoScreen(deps: RepoDeps): Screen {
    * Repository view's own, as the tab on screen takes them. */
   const help = (): readonly HelpSection[] => {
     if (state.tab === "code") {
+      const wide = code.wide();
+      const focused = code.filesFocused();
       return [
         {
           name: EVERYWHERE,
           entries: [
-            ["j k, ↑ ↓", "scroll the README"],
+            ["j k, ↑ ↓", focused ? "move in the tree" : "scroll the README"],
             ["d u, ctrl-d ctrl-u", "half a page"],
-            ["gg / G", "first line / last line"],
+            ["gg / G", focused ? "first / last row" : "first line / last line"],
             ["/", "open Search"],
             ["R", "reload the default branch and this repository"],
             ["?", "this help (? or esc closes it)"],
@@ -464,14 +477,45 @@ export function repoScreen(deps: RepoDeps): Screen {
           name: "Repository view",
           entries: [
             ["1 2 3, gp gi", "Code / PRs / Issues"],
-            ...(code.filesShown() ? [["tab / shift+tab", "switch to the Files pane and back"] as HelpEntry] : []),
-            ["w", "wrap the README's code, or cut it"],
-            ["← →", "step the README's code sideways"],
+            ...(focused
+              ? []
+              : ([
+                  ["w", "wrap the README's code, or cut it"],
+                  ["← →", "step the README's code sideways"],
+                ] as HelpEntry[])),
             ["x", "untrack this repository"],
             ["o", "open the README on GitHub"],
             ["y", "copy the README's link"],
-          ],
+          ] as HelpEntry[],
         },
+        ...(wide
+          ? [
+              {
+                name: "Code",
+                entries: [
+                  ...(code.filesShown()
+                    ? [["tab / shift+tab", "switch between the Files pane and the README"]] as HelpEntry[]
+                    : []),
+                  ["F", "show or hide the Files pane (remembered)"],
+                  ["gf", "focus the Files tree, showing it when hidden"],
+                  ["go / gd", "focus the README"],
+                  ...(code.filesShown() ? [["< > =", "narrow, widen or reset the left column"]] as HelpEntry[] : []),
+                ] as HelpEntry[],
+              },
+            ]
+          : []),
+        ...(focused
+          ? [
+              {
+                name: "Code, Files focused",
+                entries: [
+                  ["space", "fold or unfold the folder"],
+                  ["l", "unfold the folder"],
+                  ["h", "close an open folder, or go to the folder that holds the row"],
+                ] as HelpEntry[],
+              },
+            ]
+          : []),
       ];
     }
     return [
@@ -519,7 +563,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     stop: () => unwatch(),
     // While `x` waits for its answer the footer is the question and nothing else: this screen says
     // the whole footer, so the app appends none of its keys to it.
-    hints: () => (state.tab === "code" ? codeKeysLine() : keysLine(pane.previewDrawn(), pane.focus())),
+    hints: () => (state.tab === "code" ? codeKeysLine(code) : keysLine(pane.previewDrawn(), pane.focus())),
     footer: () => state.confirm ?? labels.footer() ?? links.footer(),
     // What a Debug comment writes of this screen: the repository it is and the fields that differ
     // from the defaults it opens on, then the panes the last draw put on screen — the list and the

@@ -1617,7 +1617,7 @@ test("Item keys do nothing on Code and its footer and help do not offer them", a
   const screen = await openCode(NO_COMMITS, { columns: 160, rows: 30, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
 
   expect(screen.screen().at(-1)).toBe(
-    "j/k scroll · d/u page · gg/G ends · w wrap · 1/2/3 gp/gi · x untrack · o y link · R reload · / search · ? help · q back",
+    "j/k scroll · d/u page · gg/G ends · w wrap · tab · F files · gf files · go/gd · < > = · 1/2/3 gp/gi · o y link · R reload · / search · ? help · q back",
   );
   const before = screen.text();
   for (const key of ["c", "L", "t", "p", "enter"]) {
@@ -2793,6 +2793,74 @@ test("Code below 150 columns takes no mouse and a drag moves nothing", async () 
   expect(screen.text()).not.toContain("F Files");
 });
 
+test("Code's footer and help name the Files keys only where they work, at 150 columns and not 149", async () => {
+  const cachedReadme = readmeOf(`# Cached README\n\n\`\`\`\n${"x".repeat(200)}\n\`\`\`\n`, "README.md");
+  const tree = treeOf(["docs/", "docs/guide.md", "src/", "src/app.ts", "README.md"]);
+  const store = openStore(":memory:", fakeClock());
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  const footer = (): string => screen.screen().at(-1) ?? "";
+  const help = (): string => {
+    screen.app.press("?");
+    const words = screen.text();
+    screen.app.press("escape");
+    return words;
+  };
+
+  // On the README the footer and `?` offer the wide column keys, not the Files tree's own keys.
+  expect(footer()).toContain("tab · F files · gf files · go/gd · < > =");
+  for (const words of ["space fold", "l unfold", "h climb"]) expect(footer()).not.toContain(words);
+  const readmeHelp = help();
+  expect(readmeHelp).toContain("Keys on the Repository view");
+  for (const words of [
+    "show or hide the Files pane",
+    "focus the Files tree",
+    "focus the README",
+    "switch between the Files pane and the README",
+    "narrow, widen or reset the left column",
+  ]) {
+    expect(readmeHelp).toContain(words);
+  }
+  for (const words of ["fold or unfold the folder", "unfold the folder", "close an open folder"]) {
+    expect(readmeHelp).not.toContain(words);
+  }
+
+  // With the keys in the Files tree the footer and `?` switch to its keys and drop the README's wrap.
+  screen.app.press("g");
+  screen.app.press("f");
+  expect(footer()).toContain("j/k move · space fold · l unfold · h climb · tab · F files · gf files · go/gd · < > =");
+  expect(footer()).not.toContain("w wrap");
+  const filesHelp = help();
+  for (const words of ["move in the tree", "fold or unfold the folder", "unfold the folder", "close an open folder"]) {
+    expect(filesHelp).toContain(words);
+  }
+
+  // Hidden to the rail: F, gf and go/gd still work; tab, the width and the tree's keys do not.
+  screen.app.press("F");
+  expect(footer()).toContain("F files · gf files · go/gd");
+  for (const words of ["tab", "< > =", "space fold", "j/k move"]) expect(footer()).not.toContain(words);
+  const railHelp = help();
+  expect(railHelp).toContain("show or hide the Files pane");
+  expect(railHelp).not.toContain("switch between the Files pane and the README");
+  expect(railHelp).not.toContain("fold or unfold the folder");
+
+  // Below 150 columns the README alone is drawn, and neither the footer nor `?` offers the Files keys.
+  screen.app.press("F");
+  screen.app.resize(149, 24);
+  expect(footer()).toContain("j/k scroll · d/u page · gg/G ends · w wrap");
+  for (const words of ["F files", "gf files", "go/gd", " tab", "< > =", "space fold", "l unfold", "h climb"]) {
+    expect(footer()).not.toContain(words);
+  }
+  const narrowHelp = help();
+  expect(narrowHelp).not.toContain("show or hide the Files pane");
+  expect(narrowHelp).not.toContain("focus the Files tree");
+  expect(narrowHelp).not.toContain("fold or unfold the folder");
+});
+
 test("Code remembers hidden Files and the column width in a reopened store", async () => {
   const dir = mkdtempSync(join(tmpdir(), "forge-view-code-pane-"));
   const path = join(dir, "forge-view.db");
@@ -3123,7 +3191,7 @@ test("the Code tab draws the whole screen with Files beside the README at 150 co
      │                                          │ ┃                                                                                                     ┃
      └──────────────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
     ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j/k scroll · d/u page · gg/G ends · w wrap · 1/2/3 gp/gi · x untrack · o y link · R reload · / search · ? help · q back"
+    j/k scroll · d/u page · gg/G ends · w wrap · tab · F files · gf files · go/gd · < > = · 1/2/3 gp/gi · o y link · R reload · / search · ? help · q back"
   `);
 });
 
