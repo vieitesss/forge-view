@@ -147,6 +147,45 @@ const paneApp = (history: ReturnType<typeof createCodeHistory>) =>
     keys: (key) => history.key(key),
   });
 
+test("the author shows with exactly 20 columns left for the subject, and not with 19", () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const sha = "a".repeat(40);
+  store.putCommitHistory("acme/busy", {
+    sha,
+    nextCursor: null,
+    commits: [commitOf(sha, "Twenty char subject!", "ada", "2026-11-30T22:00:00.000Z")],
+  });
+  const history = createCodeHistory({
+    store,
+    repo: "acme/busy",
+    poller: {} as unknown as RefreshPoller,
+    clock,
+    redraw: () => {},
+  });
+  history.sync(sha, false);
+  const drawAt = (columns: number): string => {
+    const app = createTestApp({
+      columns,
+      rows: 4,
+      view: (frame) => history.draw(frame, { x: 0, y: 0, columns, rows: 3 }, paneLog(), null, true),
+      keys: () => false,
+    });
+    app.settle();
+    return app.screen().join("\n");
+  };
+
+  // 2h ago is 6 columns; sha and its gaps 9; the age gap 1; a 1-column border each side.
+  const twenty = drawAt(43);
+  expect(twenty).toContain("Twenty char subject!");
+  expect(twenty).toContain("ada");
+  expect(twenty).toContain("2h ago");
+  const nineteen = drawAt(42);
+  expect(nineteen).toContain("Twenty char subject!");
+  expect(nineteen).not.toContain("ada");
+});
+
 test("a cached page from an older head draws at once, and the head's page replaces it keeping the cursor", async () => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
