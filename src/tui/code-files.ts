@@ -70,6 +70,8 @@ export interface CodeFiles {
   loadedSha(): string | null;
   /** The entry at `path` in the loaded tree, or null when the tree lacks it or is not loaded. */
   entry(path: string): TreeEntry | null;
+  /** Whether GitHub truncated the loaded tree, so a path it lacks may still exist. */
+  loadedTruncated(): boolean;
   /** Reads the cache for the commit on screen and starts a miss's read when `ready` (the README has
    * settled and no head read is in flight); called on every draw so a cached tree is picked up at
    * once. */
@@ -307,5 +309,16 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
     });
   }
 
-  return { loadedSha: () => loaded?.sha ?? null, entry: (path) => loaded?.entries.get(path) ?? null, sync, readAfterReadme, retry, clear, draw, key, top };
+  return {
+    loadedSha: () => loaded?.sha ?? null,
+    entry: (path) => loaded?.entries.get(path) ?? null,
+    loadedTruncated: () => loaded?.truncated ?? false,
+    sync,
+    readAfterReadme,
+    retry,
+    clear,
+    draw,
+    key,
+    top,
+  };
 }

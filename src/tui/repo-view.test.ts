@@ -3370,6 +3370,37 @@ test("a moved head says an open file is not in this commit when its path is gone
   expect(blobRequests(server.requests)).toEqual([]);
 });
 
+test("a moved head's truncated tree says the open file is not in the part GitHub sent", async () => {
+  const current = { sha: CODE_SHA };
+  const oldReadme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const newReadme = readmeOf("# New\n\nNew body.", "README.md", NEXT_SHA);
+  const oldEntry = { path: "app.ts", kind: "file" as const, sha: "app-sha", size: 10 };
+  const server = headServer(current);
+  const screen = await liveCode(branchTransport(server), {
+    columns: 120,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: oldReadme, trees: { [CODE_SHA]: fileTree([oldEntry]) } },
+  });
+  screen.store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: "old text\n" });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("old text");
+
+  screen.store.putReadme("acme/busy", NEXT_SHA, newReadme);
+  screen.store.putCommitTree("acme/busy", NEXT_SHA, treeOf(["other.ts"], true));
+  server.head = { name: "main", sha: NEXT_SHA };
+  current.sha = NEXT_SHA;
+  const after = await screen.pollText();
+  await screen.flush();
+  expect(after).toContain("not in the part of the tree GitHub sent");
+  expect(after).not.toContain("not in this commit");
+  expect(after).toContain("┏ app.ts");
+  expect(after).toContain("main @ b2c3d4e");
+  expect(after).not.toContain("old text");
+  expect(blobRequests(server.requests)).toEqual([]);
+});
+
 test("untracking closes an open file and a late read draws nothing", async () => {
   const current = { sha: CODE_SHA };
   const cachedReadme = readmeOf("# Cached README", "README.md");

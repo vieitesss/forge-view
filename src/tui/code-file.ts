@@ -19,6 +19,7 @@ const LOADING = "loading…";
 const EMPTY_FILE = "empty file";
 const SUBMODULE = "submodule · no contents here";
 const NOT_IN_THIS_COMMIT = "not in this commit";
+const NOT_IN_SENT_TREE = "not in the part of the tree GitHub sent";
 const NUMBER_COLUMNS = 4;
 /** How much of a cut line a Debug comment keeps: enough to name it, never a whole huge line. */
 const LOG_LINE_CAP = 1000;
@@ -115,8 +116,8 @@ export interface CodeFile {
   close(): void;
   /** Moves the open file to its entry at `commit`; the same blob keeps its text and scroll. */
   follow(entry: TreeEntry, commit: string): void;
-  /** Keeps the file's path open at `commit`, saying it is missing from that tree. */
-  missing(path: string, commit: string): void;
+  /** Keeps the file's path open at `commit`, saying it is missing from that tree or the part sent. */
+  missing(path: string, commit: string, truncated?: boolean): void;
   /** The open file's path, or null. */
   path(): string | null;
   /** The commit the open file belongs to, or null. */
@@ -341,7 +342,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     loadEntry(entry, true);
   }
 
-  function missing(path: string, commit: string): void {
+  function missing(path: string, commit: string, truncated = false): void {
     if (open === null) return;
     generation += 1;
     reading = false;
@@ -350,7 +351,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
       commit,
       target: commit,
       entry: { path, kind: "file", sha: null, size: null },
-      state: { kind: "notice", message: NOT_IN_THIS_COMMIT },
+      state: { kind: "notice", message: truncated ? NOT_IN_SENT_TREE : NOT_IN_THIS_COMMIT },
     };
     layout = null;
     widest = null;

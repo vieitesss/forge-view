@@ -196,7 +196,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     const path = file.path();
     if (path === null) return;
     const entry = files.entry(path);
-    if (entry === null) file.missing(path, head.sha);
+    if (entry === null) file.missing(path, head.sha, files.loadedTruncated());
     else file.follow(entry, head.sha);
   }
 
