@@ -221,23 +221,20 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     if (!wide || !column.columnShown()) column.endDrag();
     syncWrap();
     syncFiles();
-    let readmeBox = box;
-    if (wide) {
-      const before = column.focus;
-      column.settleFocus();
-      if (column.focus !== before) chord.forget();
-      const layout = column.columnOf(pageRect(frame, box));
-      if (layout.rail !== null) drawRail(frame, layout.rail, ["F"]);
-      if (layout.files !== null) {
-        if (layout.filesFolded) {
-          drawClosedTab(frame, layout.files, FILES_TITLE);
-          log.open("tree", layout.files, { t: paneTitleWords(FILES_TITLE) });
-        } else {
-          files.draw(frame, layout.files, log, filesWord(), column.focus === "files");
-        }
+    const before = column.focus;
+    column.settleFocus();
+    if (column.focus !== before) chord.forget();
+    const layout = column.columnOf(pageRect(frame, box));
+    if (layout.rail !== null) drawRail(frame, layout.rail, ["F"]);
+    if (layout.files !== null) {
+      if (layout.filesFolded) {
+        drawClosedTab(frame, layout.files, FILES_TITLE);
+        log.open("tree", layout.files, { t: paneTitleWords(FILES_TITLE) });
+      } else {
+        files.draw(frame, layout.files, log, filesWord(), column.focus === "files");
       }
-      readmeBox = layout.right;
     }
+    const readmeBox = layout.right;
     const title = titleOf();
     log.open("code", readmeBox, { bd: "s", t: title });
     const inner = drawPane(frame, readmeBox, { title, focused: !filesFocused() });
