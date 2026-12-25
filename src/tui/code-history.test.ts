@@ -60,6 +60,7 @@ test("the History pane draws a cached page, moves its cursor with keys and marks
   app.settle();
 
   expect(app.screen().join("\n")).toContain("H History");
+  expect(history.url()).toBe(`https://github.com/acme/busy/commit/${sha}`);
   expect(app.screen().join("\n")).toContain("a1b2c3d  First subject");
   expect(app.screen().join("\n")).toContain("2h ago");
   expect(app.cell(1, 1).bg).toBe(palette().focusBg);
@@ -67,7 +68,7 @@ test("the History pane draws a cached page, moves its cursor with keys and marks
 
   app.press("j");
   expect(app.cell(1, 1).bg).not.toBe(palette().focusBg);
-  expect(app.cell(1, 2).bg).toBe(palette().focusBg);
+  expect(history.url()).toBe(`https://github.com/acme/busy/commit/${"c".repeat(40)}`);
   app.press("d");
   expect(app.cell(1, 2).bg).toBe(palette().focusBg);
   app.press("u");
@@ -78,6 +79,7 @@ test("the History pane draws a cached page, moves its cursor with keys and marks
   app.resize(60, 5);
   expect(app.cell(1, 1).bg).toBe(palette().focusBg);
   history.clear();
+  expect(history.url()).toBeNull();
   app.resize(60, 5);
   expect(app.screen().join("\n")).toContain("loading…");
 });
@@ -370,7 +372,7 @@ test("a failed next page says why, and moving onto the end again or R retries it
   expect(calls).toBe(1);
   expect(app.screen().join("\n")).toContain("could not load the history:");
   expect(app.screen().join("\n")).toContain("boom");
-  history.readAfterTree(sha);
+  history.retry(sha);
   await flush();
   app.resize(60, 5);
   expect(calls).toBe(2);

@@ -105,50 +105,64 @@ Repository is watched — and the footer says the same.
 ## Repository view
 
 The view opens on Code, the README of the default branch, drawn as Markdown in the right pane under
-the tabs, with the Files pane beside it in the left column at every width.
+the tabs, with the History pane above the Files pane in the left column at every width.
 It draws the cached README at once and reads the head and then its README from GitHub in the
-background; the old README stays until the new one lands. The Files tree reads after the README and
-is kept from the cache; a new tree keeps the folders the owner opened open and the cursor on the
-same path, at about the same height. The top-right corner names the commit on
-screen before the data age (`main @ abc1234 · fetched 4s ago`). A commit with no README, a repository
-with no commits, an untracked repository, a README too large to inline and a failed read each say so
-in the pane (a failed read keeps what was drawn and names the failure).
+background; the old README stays until the new one lands. The History lists the default branch's
+commits newest first, its cached first page drawn at once and the head's page read after the README
+and the tree. The Files tree reads after the README and is kept from the cache; a new tree keeps the
+folders the owner opened open and the cursor on the same path, at about the same height. The
+top-right corner names the commit on screen before the data age (`main @ abc1234 · fetched 4s ago`).
+A commit with no README, a repository with no commits, an untracked repository, a README too large to
+inline and a failed read each say so in the pane (a failed read keeps what was drawn and names the
+failure).
 
 | Key | Action |
 |---|---|
 | `enter`, `l` | open the Item (PRs and Issues tabs); in the Files tree, open a file or focus it when already open, and `l` unfolds a folder |
 | `1`/`2`/`3`, `gp`/`gi` | switch between the Code, PRs and Issues tabs (`gp`/`gi` reach PRs and Issues) |
-| `j`/`k`, `d`/`u`, `gg`/`G` | move in a list or the Files tree, or scroll the README on Code (`j`/`k`, `d`/`u`, `gg`/`G` as under Everywhere) |
+| `j`/`k`, `d`/`u`, `gg`/`G` | move in a list, the History list or the Files tree, or scroll the README on Code (`j`/`k`, `d`/`u`, `gg`/`G` as under Everywhere) |
 | `L` | open the focused Item's Links list, over the Preview |
 | `t` | open the focused Item's Labels list, over the Preview |
-| `tab` / `shift+tab` | switch focus between the list and the Preview, or between the Files pane and the README on Code |
+| `tab` / `shift+tab` | switch focus between the list and the Preview, or between History, Files and the README on Code |
 | `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
 | `w` | wrap the README's or Preview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, shared with the Overview; on by default) |
 | `←` / `→` | step the README's or Preview's code sideways by 4 columns while wrapping is off; the prose around it stays put |
 | `c` | toggle Open or Closed for the active list tab only; the tab label shows which (`PRs · closed`) |
 | `p` | pin or unpin the Issue |
 | `x` | untrack the repository, after `Untrack owner/name? y/n` |
-| `o` | open the focused Item or README on GitHub |
-| `y` | copy the link to the focused Item or README |
+| `o` | open the focused Item, History commit or README on GitHub |
+| `y` | copy the link to the focused Item, History commit or README |
 
 ### Code
 
-The Files pane sits beside the README at every width. Hiding the pane folds it to its title line in
-place; hiding it with no other left pane leaves a one-cell rail offering `F`. With the keys on the
-README, `tab` moves them to the Files tree; with the keys in the tree, `tab` moves them back. The
-tree's width is the one the Item page and the Diff remember.
+The History pane sits above the Files pane in the left column at every width. A hidden pane folds to
+its title line in place and the pane beside it takes the room; with both hidden the left column is a
+one-cell rail offering `H` and `F`. The History shows the default branch's commits newest first: each
+row is the short sha, the subject cut to fit and the age at the right edge, with the author beside a
+subject when there is room. Its cached first page draws at once even from an older head; the page for
+the head on screen is read after the README and the tree and replaces it, keeping the cursor on the
+same commit when it is still listed. A page for a head no longer shown, or a repository untracked
+since, is dropped. Moving the cursor within 10 rows of the end reads the next page once from the same
+sha and adds it; the last row says `loading…`, or why it failed. Moving onto the end again, or `R`,
+tries a failed page again. At the end no more is asked. A failed first page says so in
+the pane and leaves Files and the README alone; no request leaves during the poller's back-off, and
+a rate limit starts it. `H` and `gh` share the Item page's stored History choice. In History `o`/`y`
+use the commit's GitHub page, `esc`/`gr` with a file open work as from Files, and `enter` does
+nothing yet. The tree's width is the one the Item page and the Diff remember.
 
 | Key | Action |
 |---|---|
+| `H` | show or hide the History pane (remembered); showing it from the rail restores the divider |
+| `gh` | focus the History list, showing it when hidden |
 | `F` | show or hide the Files pane (remembered); showing it from the rail restores the divider |
 | `gf` | focus the Files tree, showing it when hidden |
 | `go` / `gd` | focus the README |
-| `tab` / `shift+tab` | while the Files pane shows, switch focus between the Files pane and the README; on the rail it does nothing |
-| `<` / `>` / `=` | while the Files pane shows, narrow the left column by 4 columns, widen it by 4 columns, or reset it to its share (remembered; not on the rail) |
+| `tab` / `shift+tab` | while the left column shows, switch focus between History, Files and the README, skipping hidden panes; on the rail it does nothing |
+| `<` / `>` / `=` | while the left column shows, narrow the left column by 4 columns, widen it by 4 columns, or reset it to its share (remembered; not on the rail) |
 | `gr` | close the open file and show the README with its scroll kept |
 | `esc` | close the open file from either pane; with no file open, go back |
 | `enter`, `l` | in the Files tree, open a file or focus it when already open |
-| mouse drag on the divider | while the Files pane shows, press the left button on the blank column between Files and the README and drag to resize the left column (remembered) |
+| mouse drag on the divider | while the left column shows, press the left button on the blank column between the left column and the README and drag to resize the left column (remembered) |
 
 ### Code, Files focused
 
@@ -160,6 +174,21 @@ and `l` work on folders, and `h` walks up the tree folding as it goes.
 | `space` | fold or unfold the folder |
 | `l` | unfold the folder |
 | `h` | close an open folder, or go to the folder that holds the row |
+
+### Code, History focused
+
+With the keys in the History list, `j`/`k`, `d`/`u` and `gg`/`G` move as under Everywhere; `o`/`y`
+use the commit's GitHub page, and `tab` walks on to Files and the README. Moving the cursor fetches
+nothing but the next page near the end; a failed next page retries by moving onto the end again or
+`R`.
+
+| Key | Action |
+|---|---|
+| `j`, `k`, `↑`, `↓` | move the cursor one commit |
+| `d`, `u`, `ctrl-d`, `ctrl-u` | move half a page |
+| `gg` / `G` | first / last commit |
+| `tab` / `shift+tab` | switch focus between History, Files and the README, skipping hidden panes |
+| `o` / `y` | open or copy the selected commit on GitHub |
 
 ## Item page
 

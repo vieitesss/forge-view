@@ -4395,6 +4395,57 @@ test("Code at 40 columns takes the mouse and clamps its divider", async () => {
   expect(screen.text()).toContain("F Files");
 });
 
+test("History takes the keys on gh, uses its commit's links, and closes a file from there", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const first = "a".repeat(40);
+  const second = "b".repeat(40);
+  const commits = [
+    { oid: first, abbreviatedOid: "aaaaaaa", headline: "First subject", author: "ada", committedDate: "2026-11-30T22:00:00.000Z", url: `https://github.com/acme/busy/commit/${first}`, message: "First subject", pullRequest: null },
+    { oid: second, abbreviatedOid: "bbbbbbb", headline: "Second subject", author: "grace", committedDate: "2026-11-30T23:00:00.000Z", url: `https://github.com/acme/busy/commit/${second}`, message: "Second subject", pullRequest: null },
+  ];
+  store.putCommitHistory("acme/busy", { sha: CODE_SHA, commits, nextCursor: null });
+  store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: "app file\n" });
+  const tree = fileTree([{ path: "app.ts", kind: "file", sha: "app-sha", size: 9 }]);
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+
+  screen.app.press("g");
+  screen.app.press("h");
+  expect(screen.screen().at(-1) ?? "").toContain("j/k move · d/u page · gg/G ends · tab · H history · gh history");
+  screen.app.press("j");
+  screen.app.press("o");
+  expect(screen.opened).toEqual([`https://github.com/acme/busy/commit/${second}`]);
+  screen.app.press("y");
+  expect(screen.app.copied()).toEqual([`https://github.com/acme/busy/commit/${second}`]);
+  screen.app.press("?");
+  expect(screen.text()).toContain("move in the History list");
+  expect(screen.text()).toContain("Code, History focused");
+  screen.app.press("escape");
+
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("app file");
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("escape");
+  expect(screen.text()).toContain("Cached body.");
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("g");
+  screen.app.press("r");
+  expect(screen.text()).toContain("Cached body.");
+});
+
 test("Code's footer and help name the Files keys only where they work, at every width", async () => {
   const cachedReadme = readmeOf(`# Cached README\n\n\`\`\`\n${"x".repeat(200)}\n\`\`\`\n`, "README.md");
   const tree = treeOf(["docs/", "docs/guide.md", "src/", "src/app.ts", "README.md"]);
@@ -4419,10 +4470,12 @@ test("Code's footer and help name the Files keys only where they work, at every 
   const readmeHelp = help();
   expect(readmeHelp).toContain("Keys on the Repository view");
   for (const words of [
+    "show or hide the History pane",
+    "focus the History list",
     "show or hide the Files pane",
     "focus the Files tree",
     "focus the README",
-    "switch between the Files pane and the README",
+    "switch between History, Files and the README",
     "narrow, widen or reset the left column",
   ]) {
     expect(readmeHelp).toContain(words);
@@ -4443,11 +4496,13 @@ test("Code's footer and help name the Files keys only where they work, at every 
 
   // Hidden to the rail: F, gf and go/gd still work; tab, the width and the tree's keys do not.
   screen.app.press("F");
+  expect(footer()).toContain("tab · F files · gf files · go/gd");
+  screen.app.press("H");
   expect(footer()).toContain("F files · gf files · go/gd");
   for (const words of ["tab", "< > =", "space fold", "j/k move"]) expect(footer()).not.toContain(words);
   const railHelp = help();
   expect(railHelp).toContain("show or hide the Files pane");
-  expect(railHelp).not.toContain("switch between the Files pane and the README");
+  expect(railHelp).not.toContain("switch between History, Files and the README");
   expect(railHelp).not.toContain("fold or unfold the folder");
 
   // Resizing to 149 columns leaves the rail, its footer and its help as they are.
@@ -4456,7 +4511,7 @@ test("Code's footer and help name the Files keys only where they work, at every 
   for (const words of [" tab", "< > =", "space fold", "j/k move"]) expect(footer()).not.toContain(words);
   const narrowHelp = help();
   expect(narrowHelp).toContain("show or hide the Files pane");
-  expect(narrowHelp).not.toContain("switch between the Files pane and the README");
+  expect(narrowHelp).not.toContain("switch between History, Files and the README");
   expect(narrowHelp).not.toContain("fold or unfold the folder");
 });
 

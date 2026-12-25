@@ -60,6 +60,8 @@ interface CodeHistory {
   key(input: Key): boolean;
   /** `gg`: the cursor to the first row. */
   top(): true;
+  /** The URL of the commit under the cursor, when a page is loaded. */
+  url(): string | null;
 }
 
 export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
@@ -209,14 +211,23 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
   }
 
   function retry(sha: string): void {
-    if (failedFor !== sha) return;
-    wanted = sha;
     if (loaded?.sha === sha) {
+      if (hasNextFailure(loaded) && nextReading === null) {
+        wanted = sha;
+        nextFailed = null;
+        startNext(loaded);
+        deps.redraw();
+        return;
+      }
+      if (failedFor !== sha) return;
+      wanted = sha;
       failedFor = null;
       failedMessage = null;
       deps.redraw();
       return;
     }
+    if (failedFor !== sha) return;
+    wanted = sha;
     const cached = deps.store.getCommitHistory(deps.repo);
     if (cached !== null && cached.value.sha === sha) {
       adopt(cached.value);
@@ -353,5 +364,10 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
     }
   }
 
-  return { sync, readAfterTree, retry, clear, draw, key, top };
+  /** The commit under the cursor's GitHub page, when one is on screen. */
+  function url(): string | null {
+    return loaded?.commits[loaded.cursor]?.url ?? null;
+  }
+
+  return { sync, readAfterTree, retry, clear, draw, key, top, url };
 }

@@ -174,8 +174,9 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     return file.path() ?? (view.kind === "readme" ? view.readme.path : "Code");
   }
 
-  /** The GitHub page of the open file, or of the README when no file is open. */
+  /** The GitHub page of the focused commit, open file, or README when no file is open. */
   function urlOf(): string | null {
+    if (historyFocused()) return history.url();
     if (file.isOpen()) {
       const commit = file.commit();
       const path = file.path();
@@ -239,12 +240,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     return column.focus === "history" && column.historyShown();
   }
 
-  /** Whether the Files pane is drawn beside the README. */
-  function filesShown(): boolean {
-    return column.filesShown();
-  }
-
-  /** Draws the page: the Files pane beside the README in the left column. */
+  /** Draws the page: the History and Files panes beside the README in the left column. */
   function draw(frame: Frame, box: Rect, log: PaneSink): void {
     if (!cacheRead) readCache();
     // An untracked repository is drawn as untracked at once, even if it left the Allowlist after
@@ -503,13 +499,28 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
    * common tail. `o y link` and `R reload` are the tail's, as on every screen. */
   function hints(): string {
     const open = file.isOpen() ? ["gr readme"] : [];
+    if (historyFocused()) {
+      return [
+        ...open,
+        "j/k move",
+        "d/u page",
+        "gg/G ends",
+        "tab",
+        "H history",
+        "gh history",
+        "F files",
+        "gf files",
+        "go/gd",
+        "< > =",
+      ].join(" · ");
+    }
     if (filesFocused()) {
       return [...open, "j/k move", "space fold", "l unfold", "h climb", "tab", "F files", "gf files", "go/gd", "< > =", "x untrack"].join(" · ");
     }
     const keys = [...open, "j/k scroll", "d/u page", "gg/G ends", "w wrap"];
-    if (filesShown()) keys.push("tab");
+    if (column.columnShown()) keys.push("tab");
     keys.push("F files", "gf files", "go/gd");
-    if (filesShown()) keys.push("< > =", "1/2/3 gp/gi");
+    if (column.columnShown()) keys.push("< > =", "1/2/3 gp/gi");
     else keys.push("1/2/3 gp/gi", "x untrack");
     return keys.join(" · ");
   }
@@ -523,13 +534,21 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
    * Repository view's own, as the Code tab takes them. */
   function help(): readonly HelpSection[] {
     const focused = filesFocused();
+    const inHistory = historyFocused();
+    const onList = focused || inHistory;
     return [
       {
         name: EVERYWHERE,
         entries: [
-          ["j k, ↑ ↓", focused ? "move in the tree" : "scroll the README"],
+          [
+            "j k, ↑ ↓",
+            focused ? "move in the tree" : inHistory ? "move in the History list" : "scroll the README",
+          ],
           ["d u, ctrl-d ctrl-u", "half a page"],
-          ["gg / G", focused ? "first / last row" : "first line / last line"],
+          [
+            "gg / G",
+            focused ? "first / last row" : inHistory ? "first / last commit" : "first line / last line",
+          ],
           ["/", "open Search"],
           ["R", file.isOpen() ? "reload the branch and repository, retry the file" : "reload the default branch and this repository"],
           ["?", "this help (? or esc closes it)"],
@@ -541,15 +560,15 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         name: "Repository view",
         entries: [
           ["1 2 3, gp gi", "Code / PRs / Issues"],
-          ...(focused
+          ...(onList
             ? []
             : ([
                 ["w", "wrap the README's code, or cut it"],
                 ["← →", "step the README's code sideways"],
               ] as HelpEntry[])),
           ["x", "untrack this repository"],
-          ["o", "open the README on GitHub"],
-          ["y", "copy the README's link"],
+          ["o", inHistory ? "open the selected commit on GitHub" : "open the README on GitHub"],
+          ["y", inHistory ? "copy the selected commit's link" : "copy the README's link"],
         ] as HelpEntry[],
       },
       {
@@ -562,11 +581,15 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
                 ["enter l", "in Files, open a file, or focus the open one"],
               ] as HelpEntry[])
             : []),
-          ...(filesShown() ? [["tab / shift+tab", "switch between the Files pane and the README"]] as HelpEntry[] : []),
+          ...(column.columnShown()
+            ? [["tab / shift+tab", "switch between History, Files and the README"]] as HelpEntry[]
+            : []),
+          ["H", "show or hide the History pane (remembered)"],
+          ["gh", "focus the History list, showing it when hidden"],
           ["F", "show or hide the Files pane (remembered)"],
           ["gf", "focus the Files tree, showing it when hidden"],
           ["go / gd", "focus the README"],
-          ...(filesShown() ? [["< > =", "narrow, widen or reset the left column"]] as HelpEntry[] : []),
+          ...(column.columnShown() ? [["< > =", "narrow, widen or reset the left column"]] as HelpEntry[] : []),
         ] as HelpEntry[],
       },
       ...(focused
@@ -577,6 +600,20 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
                 ["space", "fold or unfold the folder"],
                 ["l", "unfold the folder"],
                 ["h", "close an open folder, or go to the folder that holds the row"],
+              ] as HelpEntry[],
+            },
+          ]
+        : []),
+      ...(inHistory
+        ? [
+            {
+              name: "Code, History focused",
+              entries: [
+                ["j k, ↑ ↓", "move in the History list"],
+                ["d u, ctrl-d ctrl-u", "half a page"],
+                ["gg / G", "first / last commit"],
+                ["tab / shift+tab", "switch to the Files pane or the README"],
+                ["o / y", "open or copy the selected commit on GitHub"],
               ] as HelpEntry[],
             },
           ]
