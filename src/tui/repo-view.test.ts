@@ -1342,6 +1342,7 @@ test("Code says loading until its head and README arrive, and says a commit has 
     "POST graphql",
   ]);
   expect(after).toContain("This commit has no README.");
+  expect(after).not.toContain("loading…");
   expect(trail(screen)).toContain("main @ a1b2c3d");
 });
 
@@ -1921,6 +1922,7 @@ test("a Repository view entered during back-off draws loading, then reads its de
 
   const loaded = await screen.pollText();
   expect(loaded).toContain("Loaded body.");
+  expect(loaded).not.toContain("loading…");
 });
 
 test("untracking stops the default branch head check at once and makes no request", async () => {
@@ -2590,6 +2592,7 @@ test("a failed tree keeps its failure and sends no read on a head check during a
   const kept = screen.text();
   expect(kept).toContain("could not load the files:");
   expect(kept).toContain("tree boom");
+  expect(kept).not.toContain("loading…");
 
   const after = await screen.pollText();
   expect(treePaths()).toHaveLength(2);
