@@ -1,11 +1,13 @@
-// A commit's Diff state: its changed files, read from the cache or GitHub, and the error a failed
-// read left behind. A page with a repository and a commit uses it; it knows nothing of an Item.
+// A commit's Diff: its changed files, read from the cache or GitHub, the error a failed read left,
+// and the view built from them. A page with a repository and a commit uses it; it knows nothing of an Item.
 
 import type { Clock } from "../clock.ts";
 import { commitFiles } from "../commit-files.ts";
 import { defaultTransport, type Commit, type CommitFiles, type GhTransport } from "../github/index.ts";
+import type { DiffComment } from "../notes.ts";
 import type { Store } from "../store/index.ts";
 import { errorNotice, type Notice } from "./chrome.ts";
+import { createDiffView, type DiffView, type NoteActions } from "./diff-view.ts";
 
 /** What a commit's read needs from the page: where it lives, and how the page hears it landed. */
 export interface CommitDiffDeps {
@@ -20,6 +22,14 @@ export interface CommitDiffDeps {
   emitNotice: (notice: Notice) => void;
 }
 
+/** What the caller's Notes add to a commit's Diff: its boxes, and what it writes Notes through. */
+export interface CommitDiffOptions {
+  /** The commit's boxes, placed by the caller's Notes on its files with its parent. */
+  comments?: readonly DiffComment[];
+  /** What the commit's Diff writes Notes through; null or absent for a page with no Notes. */
+  notes?: NoteActions | null;
+}
+
 export interface CommitDiffs {
   /** The commit's cached row, or null while its files have not been read. */
   read(commit: Commit): CommitFiles | null;
@@ -31,6 +41,8 @@ export interface CommitDiffs {
    * already holds and only fetches a new one; the first request for a sha wins and a second `enter`
    * waits for it. The cache answers the next draw; a failure is the body's to say. */
   ask(commit: Commit): void;
+  /** The commit's Diff view built from its cached files, or null before its read lands. */
+  view(commit: Commit, options?: CommitDiffOptions): DiffView | null;
 }
 
 /** A repository's commit reads: the cache, the reads in flight, and the error each left behind. */
@@ -81,5 +93,18 @@ export function createCommitDiffs(deps: CommitDiffDeps): CommitDiffs {
       shown = commit?.oid ?? null;
     },
     ask,
+    view: (commit, options = {}) => {
+      const cached = read(commit);
+      if (cached === null) return null;
+      return createDiffView({ kind: "commit", commit }, cached.files, {
+        settings: store,
+        repo,
+        commit: commit.oid,
+        comments: options.comments ?? [],
+        head: commit.oid,
+        oldAnchor: cached.parent,
+        notes: options.notes ?? null,
+      });
+    },
   };
 }

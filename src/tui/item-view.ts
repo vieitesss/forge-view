@@ -387,14 +387,13 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   const diffNotes = noteActions(deps.store, pullRequestSubject(repo, number), isTracked);
 
   /**
-   * The Diff's view of a PR's files, on the store's settings: a refresh that rebuilds it opens with the
-   * owner's last choices, made on this page or on another.
+   * The Diff's view of the scope's files, on the store's settings: a refresh that rebuilds it opens
+   * with the owner's last choices, made on this page or on another. A commit's view is built by the
+   * commit module.
    */
   function diffFor(detail: ItemDetail, files: readonly ChangedFile[]): DiffView {
     const commit = state.scope.kind === "commit" ? state.scope.commit : null;
-    const commitSha = commit?.oid ?? null;
     const parent = commit === null ? null : (commitDiffs.read(commit)?.parent ?? null);
-    const oldAnchor = commitSha === null ? BASE_ANCHOR : parent;
     // The boxes are the store's Notes and the GitHub Comments the detail carries. The Notes are stamped
     // with the store's own revision, so a Note or a reply another caller wrote — this front end's or the
     // other's — is seen without placing them against the patch on every draw; the Comments come with the
@@ -402,7 +401,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const notes = deps.store.revision();
     // Every box this detail has, read once: the view keeps them until the store or the detail moves.
     const comments = (): DiffComment[] =>
-      commitSha === null
+      commit === null
         ? commentsOn(deps.store, repo, number, detail, true)
         : commentsOnCommit(deps.store, pullRequestSubject(repo, number), files, parent);
     const sameDetail = detail === diffFrom;
@@ -417,19 +416,21 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       diffFrom = detail;
       return diffView;
     }
-    diffView = createDiffView(state.scope, files, {
-      settings: deps.store,
-      repo: detail.item.repo,
-      // A commit's Diff links its lines at that commit; the pull request's links at its head.
-      commit: state.scope.kind === "commit" ? state.scope.commit.oid : (detail.commits.at(-1)?.oid ?? null),
-      comments: comments(),
-      // A Note is anchored to the commit its right side shows — the PR's head, or the commit a
-      // commit's Diff shows; the last commit the detail knows is the head of a detail GitHub sent
-      // none for. Its old side anchors to the base, or to the commit's parent.
-      head: commitSha ?? detail.headRefOid ?? detail.commits.at(-1)?.oid ?? null,
-      oldAnchor,
-      notes: diffNotes,
-    });
+    if (commit !== null) {
+      // The scope's files came from this commit's read, so its view is built.
+      diffView = commitDiffs.view(commit, { comments: comments(), notes: diffNotes })!;
+    } else {
+      diffView = createDiffView(state.scope, files, {
+        settings: deps.store,
+        repo: detail.item.repo,
+        // The pull request's links point at its head, and its Notes anchor there; its old side is the base.
+        commit: detail.commits.at(-1)?.oid ?? null,
+        comments: comments(),
+        head: detail.headRefOid ?? detail.commits.at(-1)?.oid ?? null,
+        oldAnchor: BASE_ANCHOR,
+        notes: diffNotes,
+      });
+    }
     diffStamp = stamp;
     boxesRevision = notes;
     diffFrom = detail;
