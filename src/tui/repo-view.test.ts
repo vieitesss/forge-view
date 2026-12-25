@@ -5589,6 +5589,8 @@ test("Code opens a History commit's Diff beside its files, and enter again reads
   expect(screen.text()).toContain("loading…");
   const landed = (await screen.tick()).join("\n");
   expect(landed).toContain("commit bbbbbbb");
+  expect(landed).toContain(`main @ ${CODE_SHA.slice(0, 7)}`);
+  expect(landed).not.toContain("main @ bbbbbbb");
   expect(landed).toContain("src/commit-only.ts");
   expect(landed).toContain("only in second");
   expect(landed).not.toContain("Cached body.");

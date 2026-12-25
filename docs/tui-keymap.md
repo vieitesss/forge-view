@@ -43,7 +43,7 @@ key until the comment is saved or thrown away. `ctrl-o` again throws it away fro
 offers it as `ctrl-o debug comment`, and `?` lists it under `Everywhere`, both only in Debug mode. See
 `GLOSSARY.md` for **Debug mode** and **Debug comment**.
 
-The top-right corner always shows the data age, such as `fetched 40s ago`: it is when Forge View fetched what is on screen, not when an Item changed on GitHub. On the Code tab it names the commit whose README or open file is on screen before the age (`main @ abc1234 · fetched 40s ago`). After `R` it reads `reloading…`, then `fetched just now`. While GitHub's rate limit is spent it reads `GitHub rate limit: resumes HH:MM`. In Debug mode a `debug` mark stands before it, and while a Debug comment is pointed at or written the whole bar is the one the comment froze.
+The top-right corner always shows the data age, such as `fetched 40s ago`: it is when Forge View fetched what is on screen, not when an Item changed on GitHub. On the Code tab it names the commit whose README or open file is on screen, or the branch's commit while a History commit's Diff is open, before the age (`main @ abc1234 · fetched 40s ago`). After `R` it reads `reloading…`, then `fetched just now`. While GitHub's rate limit is spent it reads `GitHub rate limit: resumes HH:MM`. In Debug mode a `debug` mark stands before it, and while a Debug comment is pointed at or written the whole bar is the one the comment froze.
 
 ## Debug pointing
 
@@ -111,7 +111,7 @@ background; the old README stays until the new one lands. The History lists the 
 commits newest first, its cached first page drawn at once and the head's page read after the README
 and the tree. The Files tree reads after the README and is kept from the cache; a new tree keeps the
 folders the owner opened open and the cursor on the same path, at about the same height. The
-top-right corner names the commit on screen before the data age (`main @ abc1234 · fetched 4s ago`).
+top-right corner names the branch's commit (or an open file's commit) before the data age (`main @ abc1234 · fetched 4s ago`).
 A commit with no README, a repository with no commits, an untracked repository, a README too large to
 inline and a failed read each say so in the pane (a failed read keeps what was drawn and names the
 failure).
@@ -151,8 +151,9 @@ use the commit's GitHub page, and `esc`/`gr` close an open file or commit as fro
 History commit opens its Diff in the right pane with its changed files in the Files pane, closing an
 open file and keeping the keys in History; its cached files draw at once, otherwise it says
 `loading…`, and a failed read says why in the pane (a rate limit backs off). `R` retries a failed
-commit and a second `enter` on the same commit reads nothing more. The top-right corner names the open
-commit's sha, and the History keeps a marked row while the head of the keys is elsewhere. `esc`,
+commit and a second `enter` on the same commit reads nothing more. The pane's title names the open
+commit, the top-right corner keeps naming the branch's commit, and the History keeps a marked row
+while the head of the keys is elsewhere. `esc`,
 `gr`, `a` and leaving the tab close the commit; the Files and Diff keys are the Diff's below, and
 without Notes or Comments their Note and box keys do nothing. The tree's width is the one the Item
 page and the Diff remember.

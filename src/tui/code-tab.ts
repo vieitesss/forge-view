@@ -517,11 +517,11 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   const viewHead = (): DefaultBranchHead | null =>
     view.kind === "readme" || view.kind === "no-readme" ? view.head : null;
 
-  /** The commit on the corner: the drawn file's or open commit's, else the README's. */
+  /** The commit on the corner: the drawn file's, else the branch's. The open commit's sha is its pane's title. */
   const shownHead = (): DefaultBranchHead | null => {
     const head = viewHead();
     if (head === null) return null;
-    const commitOid = commit.isOpen() ? (commit.commit()?.oid ?? null) : file.isOpen() ? file.commit() : null;
+    const commitOid = file.isOpen() ? file.commit() : null;
     return commitOid === null || commitOid === head.sha ? head : { ...head, sha: commitOid };
   };
 
