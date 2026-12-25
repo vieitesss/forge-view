@@ -13,7 +13,8 @@ import { createNoticeSlot, screenStack } from "./app.ts";
 import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, DIFF_VIEW_SETTING } from "./diff-view.ts";
 import { LOCAL_HISTORY_SETTING, openLocalBranch } from "./local-view.ts";
 import { LIGHT, usePalette } from "./palette.ts";
-import type { Screen } from "./screen.ts";
+import { searchScreen } from "./search-screen.ts";
+import type { ItemOpener, Screen } from "./screen.ts";
 
 const repos: ThrowawayRepo[] = [];
 const pages: LocalTui[] = [];
@@ -123,28 +124,33 @@ const show = (
     for (const listener of listeners) listener(repository);
   };
 
+  const poller = {
+    status: () => ({ repos: [], backedOffUntil: null }),
+    refreshRepo: async () => {},
+    refreshMissing: () => {},
+    backOff: () => {},
+    watchDefaultBranch: () => () => {},
+    refreshLocal: () => {
+      pending = refresh();
+      return pending;
+    },
+    localStatus: (): LocalRepoStatus[] => [{ repo: repository, branches, lastError: null }],
+    subscribeLocalChanges: (listener: (repo: string) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    watchLocalBranch: (next: OpenLocalBranch) => {
+      open = next;
+      return () => {
+        open = null;
+      };
+    },
+  };
+
   const page = openLocalBranch(
     {
       store,
-      poller: {
-        status: () => ({ repos: [], backedOffUntil: null }),
-        refreshRepo: async () => {},
-        refreshLocal: () => {
-          pending = refresh();
-          return pending;
-        },
-        localStatus: (): LocalRepoStatus[] => [{ repo: repository, branches, lastError: null }],
-        subscribeLocalChanges: (listener) => {
-          listeners.add(listener);
-          return () => listeners.delete(listener);
-        },
-        watchLocalBranch: (next) => {
-          open = next;
-          return () => {
-            open = null;
-          };
-        },
-      },
+      poller,
       clock,
       open: () => {},
       redraw: () => redraw(),
@@ -163,7 +169,34 @@ const show = (
     helpTitle: () => "",
     help: () => [],
   };
-  const stack = screenStack(home, { quit: () => {}, clock, notices });
+  const itemStub: ItemOpener = (itemRepo, number) => ({
+    breadcrumb: () => [itemRepo, String(number)],
+    draw: () => null,
+    key: () => false,
+    hints: () => "",
+    encode: () => ({ stack: { s: "item" }, panes: [] }),
+    helpTitle: () => "",
+    help: () => [],
+  });
+  const stack = screenStack(home, {
+    quit: () => {},
+    clock,
+    notices,
+    search: (under) =>
+      searchScreen(
+        {
+          store,
+          poller,
+          clock,
+          open: () => {},
+          redraw: () => redraw(),
+          emitNotice: notices.emit,
+          item: itemStub,
+          localBranch: () => page,
+        },
+        under,
+      ),
+  });
   const app = createTestApp({ columns: options.columns ?? 200, rows: options.rows ?? 40, view: stack.view, keys: stack.key });
   redraw = () => {
     app.frame.redraw();
@@ -1169,6 +1202,34 @@ test("a press on the left column's divider takes the drag, moves the split, and 
   expect(historyBox(shown).width).toBe(before.width + 12);
   tui.app.input(`\x1b[<32;${files.x + files.width + 16};10M`);
   expect(historyBox(await tui.text()).width).toBe(before.width + 12);
+});
+
+test("a key that opens Help or Search ends a drag on the Local branch page's divider", async () => {
+  const store = openStore(":memory:", fakeClock());
+  const tui = show({ store });
+  await tui.waitFor("README.md");
+  const before = historyBox(await tui.waitFor("Unpushed · 2 commits + uncommitted"));
+  const edge = before.x + before.width + 1;
+
+  for (const key of ["?", "/"]) {
+    // A press holds the divider, then a key opens Help or Search over the page and closes it again.
+    tui.app.input(`\x1b[<0;${edge};10M`);
+    tui.app.press(key);
+    tui.app.press("escape");
+    await tui.text();
+    // The drag ended with that key: a later drag moves nothing and a release stores no width.
+    tui.app.input(`\x1b[<32;${edge + 12};10M`);
+    expect(historyBox(await tui.text()).width).toBe(before.width);
+    tui.app.input(`\x1b[<0;${edge + 12};10m`);
+    expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBeNull();
+  }
+
+  // A new press after a key drags again and stores the width.
+  tui.app.input(`\x1b[<0;${edge};10M`);
+  tui.app.input(`\x1b[<32;${edge + 12};10M`);
+  expect(historyBox(await tui.text()).width).toBe(before.width + 12);
+  tui.app.input(`\x1b[<0;${edge + 12};10m`);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe(String(before.width + 12));
 });
 
 test("a Note the Local page cannot write is an Error notice", async () => {

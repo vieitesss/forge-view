@@ -792,19 +792,19 @@ test("the column width is the store's: the next Item draws it, and a value that 
 });
 
 test("hiding the column ends a drag, so no release is missed", () => {
-  // Switching the right pane leaves the left column in place, so the drag stays the mouse's there.
+  // Switching the right pane still lets a drag on the left column's edge move the split.
   const page = show({ columns: 160, rows: 24 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withHistory());
   expect(panesOf(page).divider).toBe(48);
-  page.app.input("\x1b[<0;49;10M");
   page.app.press("3");
   page.text();
+  page.app.input("\x1b[<0;49;10M");
   page.app.input("\x1b[<32;69;10M");
   expect(panesOf(page).divider).toBe(68);
 
-  // Hiding both left panes leaves the rail: the drag has to end with the edge, or the next bare drag
-  // moves the column.
+  // Hiding both left panes leaves the rail: the drag ends with the column, so the next bare drag
+  // moves nothing and stores no width.
   page.app.press("H");
   page.app.press("F");
   page.text();
@@ -916,20 +916,57 @@ test("a drag on the column's edge moves the Files tree, and the store keeps the 
   page.app.input(`\x1b[<0;${start + 5};10m`);
   expect(page.store.setting("tui.diff.treeWidth")).toBe("51");
 
-  // A click off the divider, a drag with no fresh press on the edge and switching panes all leave
-  // the drag alone: the column still shows.
+  // A click off the divider and a drag with no fresh press on the edge move nothing.
   page.app.input(`\x1b[<0;40;10M`);
   page.app.input(`\x1b[<0;40;10m`);
   expect(panesOf(page).divider).toBe(start + 4);
   page.app.input(`\x1b[<32;${start + 15};10M`);
   expect(panesOf(page).divider).toBe(start + 4);
+
+  // A key that switches panes ends the drag, and a new press on the edge drags again.
   page.app.input(`\x1b[<0;${start + 5};10M`);
   page.app.press("1");
   page.text();
   page.app.input(`\x1b[<32;${start + 9};10M`);
+  expect(panesOf(page).divider).toBe(start + 4);
+  page.app.input(`\x1b[<0;${start + 9};10m`);
+  expect(page.store.setting("tui.diff.treeWidth")).toBe("51");
+  page.app.input(`\x1b[<0;${start + 5};10M`);
+  page.app.input(`\x1b[<32;${start + 9};10M`);
   expect(panesOf(page).divider).toBe(start + 8);
   page.app.input(`\x1b[<0;${start + 9};10m`);
   expect(page.store.setting("tui.diff.treeWidth")).toBe("55");
+});
+
+test("a key that opens Help or Search ends a drag on the Item page's divider", () => {
+  const page = show({ columns: 160 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+  page.text();
+  page.app.press("3");
+  page.text();
+  const start = panesOf(page).divider;
+
+  for (const key of ["?", "/"]) {
+    // A press holds the divider, then a key opens Help or Search over the page and closes it again.
+    page.app.input(`\x1b[<0;${start + 1};10M`);
+    page.app.press(key);
+    page.app.press("escape");
+    page.screen();
+    // The drag ended with that key: a later drag moves nothing and a release stores no width.
+    page.app.input(`\x1b[<32;${start + 5};10M`);
+    page.screen();
+    expect(panesOf(page).divider).toBe(start);
+    page.app.input(`\x1b[<0;${start + 5};10m`);
+    expect(page.store.setting("tui.diff.treeWidth")).toBeNull();
+  }
+
+  // A new press after a key drags again and stores the width.
+  page.app.input(`\x1b[<0;${start + 1};10M`);
+  page.app.input(`\x1b[<32;${start + 5};10M`);
+  expect(panesOf(page).divider).toBe(start + 4);
+  page.app.input(`\x1b[<0;${start + 5};10m`);
+  expect(page.store.setting("tui.diff.treeWidth")).toBe("51");
 });
 
 test("H and F fold and show their panes from any focus, and hiding the focused pane hands the keys to the right", () => {

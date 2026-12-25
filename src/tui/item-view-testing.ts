@@ -13,7 +13,8 @@ import { createNoticeSlot, screenStack } from "./app.ts";
 import { commit, HEAD, said, sketchHistory } from "./history-testing.ts";
 import { itemScreen } from "./item-view.ts";
 import { palette } from "./palette.ts";
-import type { Screen } from "./screen.ts";
+import { searchScreen } from "./search-screen.ts";
+import type { LocalBranchOpener, Screen } from "./screen.ts";
 
 /** Lets the promises a write or a reload leaves behind run to their end. */
 export const flush = async (): Promise<void> => {
@@ -107,25 +108,30 @@ export const show = (
   const updates: string[] = [];
   let redraw = (): void => {};
   const notices = createNoticeSlot();
+  const poller = {
+    status: () => ({ repos: [], backedOffUntil: null }),
+    refreshItem: async (at: string, kind: string, n: number): Promise<boolean> => {
+      refreshed.push(`${at}#${n} (${kind})`);
+      return false;
+    },
+    refreshRepo: async (at: string): Promise<void> => {
+      refreshed.push(at);
+    },
+    refreshMissing: () => {},
+    backOff: () => {},
+    watchDefaultBranch: () => () => {},
+  };
+  const transport: GhTransport =
+    options.githubTransport ??
+    (async () => ({ status: 404, body: "", stderr: "no transport", headers: {} }));
   const page = itemScreen({
     store,
-    poller: {
-      status: () => ({ repos: [], backedOffUntil: null }),
-      refreshItem: async (at: string, kind: string, n: number): Promise<boolean> => {
-        refreshed.push(`${at}#${n} (${kind})`);
-        return false;
-      },
-      refreshRepo: async (at: string): Promise<void> => {
-        refreshed.push(at);
-      },
-    },
+    poller,
     clock,
     open: (url) => opened.push(url),
     redraw: () => redraw(),
     emitNotice: notices.emit,
-    githubTransport:
-      options.githubTransport ??
-      (async () => ({ status: 404, body: "", stderr: "no transport", headers: {} })),
+    githubTransport: transport,
     updateBranch:
       options.updateBranch ??
       (async (at, n) => {
@@ -144,8 +150,37 @@ export const show = (
     helpTitle: () => "",
     help: () => [],
   };
+  const localBranchStub: LocalBranchOpener = (repo, branch) => ({
+    breadcrumb: () => [repo, branch],
+    draw: () => null,
+    key: () => false,
+    hints: () => "",
+    encode: () => ({ stack: { s: "local" }, panes: [] }),
+    helpTitle: () => "",
+    help: () => [],
+  });
   const mouse: boolean[] = [];
-  const stack = screenStack(home, { quit: () => {}, clock, mouse: (on) => mouse.push(on), notices });
+  const stack = screenStack(home, {
+    quit: () => {},
+    clock,
+    mouse: (on) => mouse.push(on),
+    notices,
+    search: (under) =>
+      searchScreen(
+        {
+          store,
+          poller,
+          clock,
+          open: (url) => opened.push(url),
+          redraw: () => redraw(),
+          emitNotice: notices.emit,
+          item: () => page,
+          localBranch: localBranchStub,
+          githubTransport: transport,
+        },
+        under,
+      ),
+  });
   const app = createTestApp({ columns: options.columns ?? 120, rows: options.rows ?? 30, view: stack.view, keys: stack.key });
   redraw = () => app.frame.redraw();
   app.press("enter");
