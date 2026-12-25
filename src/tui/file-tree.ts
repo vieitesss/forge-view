@@ -185,9 +185,11 @@ export interface TreeFileKeys<T> {
   open?: (node: FileNode<T>) => void;
 }
 
-const clamp = (value: number, last: number): number => Math.max(0, Math.min(Math.max(0, last), value));
+export const clamp = (value: number, last: number): number => Math.max(0, Math.min(Math.max(0, last), value));
 
-const flip = (set: Set<string>, name: string): boolean => {
+/** Flips one name's fold in the set that holds it — a folder in `closed`, a file in `folded` — and
+ * says what it is now: true folded, false open again. */
+export const flip = (set: Set<string>, name: string): boolean => {
   const folded = !set.delete(name);
   if (folded) set.add(name);
   return folded;
