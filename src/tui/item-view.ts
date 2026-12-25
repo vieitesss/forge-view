@@ -23,7 +23,6 @@ import { BASE_ANCHOR, commentsOn, commentsOnCommit, notesOn, openNote, type Diff
 import { pullRequestSubject } from "../repo-id.ts";
 import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
-import { cutLeft } from "./cells.ts";
 import {
   cornerText,
   coverPanes,
@@ -79,13 +78,13 @@ import { drawLabelRow } from "./label-row.ts";
 import { noteActions } from "./note-actions.ts";
 import { createLabelsOverlay, type LabelsBox } from "./labels-list.ts";
 import { createLinksOverlay, type LinksOverlay } from "./links-tab.ts";
-import { markdownLines, rowText, type Lay } from "./markdown.ts";
-import { pageOf } from "./page.ts";
+import { markdownLines, type Lay } from "./markdown.ts";
 import { palette, type Palette } from "./palette.ts";
+import { drawMarkdownBody, keyOverview } from "./scroll-body.ts";
 import type { HelpEntry, HelpSection, Intent, PaneIntent, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE, everywhere } from "./screen.ts";
 import { createWideColumn, isWide, pageRect } from "./wide-page.ts";
-import { keepWrap, keyWrap, wrapOf } from "./wrap.ts";
+import { keepWrap, wrapOf } from "./wrap.ts";
 
 /** What the footer says while `U`'s question waits: it holds the page, so it says the whole footer
  * and the app adds nothing to it. */
@@ -684,37 +683,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     return done(y);
   }
 
-  /** Draws the Overview's body into `pane`, laid out in `columns`: the body from `state.top`, and the
-   * page's own empty state. The pane is a box, so its own borders say what lies past it — the caller
-   * draws them with `drawPaneMarks`. It owns the Overview's scroll — the clamp, the page and the
-   * maximum — so the wide page and the single pane both keep it one way. A body laid with wrapping off
-   * cuts each preformatted row at the pane's edge and steps it `state.left` columns to the left: the
-   * prose around it always wraps, and never moves. */
-  function drawOverview(frame: Frame, pane: Rect, item: Item, columns: number, log: PaneSink): void {
-    const muted = frame.styles.style(frame.theme.muted);
-    const laid = lay(frame, item.body.trim(), columns, state.wrap);
-    const rows = laid.lines;
-    state.leftmost = Math.max(0, laid.wide - columns);
-    if (state.left > state.leftmost) state.left = state.leftmost;
-    state.page = pageOf(pane.rows);
-    state.max = Math.max(0, rows.length - pane.rows);
-    if (state.top > state.max) state.top = state.max;
-    const shown = rows.slice(state.top, state.top + pane.rows);
-    for (const [offset, row] of shown.entries()) {
-      const line = laid.code[state.top + offset] ? cutLeft(row, state.left) : row;
-      let x = pane.x;
-      for (const span of line) x = text(frame, x, pane.y + offset, span.text, span.style, pane);
-      // The row as data, and the whole line it was cut from when the pane's edge, or the columns a body
-      // stepped sideways, left some of it off screen.
-      const words = rowText(row);
-      const shownWords = truncate(rowText(line), pane.columns);
-      log.line(shownWords, shownWords === words ? undefined : words);
-    }
-    if (!item.body.trim() && pane.rows > 0) {
-      text(frame, pane.x, pane.y, "empty", muted, pane);
-      log.line("empty");
-    }
-    log.at({ sc: state.top, wrap: state.wrap });
+  /** Draws the Overview's body into `pane`: the body from `state.top`, through the shared scrolling
+   * Markdown body. The pane is a box, so the caller draws its scroll marks with `drawPaneMarks`. */
+  function drawOverview(frame: Frame, pane: Rect, item: Item, log: PaneSink): void {
+    drawMarkdownBody(state, frame, pane, item.body, lay, log);
   }
 
   /** Draws the page and says how old the Item on it is. */
@@ -854,7 +826,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       log.open(PANE_NAME[tab], box, roomy ? { bd: "s", t: border } : {});
       const inner = roomy ? drawPane(frame, box, { title, hint: titleOf(tab).number, focused }) : box;
       if (tab === "overview") {
-        drawOverview(frame, inner, item, inner.columns, log);
+        drawOverview(frame, inner, item, log);
         if (roomy) drawPaneMarks(frame, box, { title: border, above: state.top, below: state.max - state.top });
         return;
       }
@@ -1283,39 +1255,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   };
 }
 
-/** What the Overview's keys move: the body's first line on screen and how far it can go, how many
- * rows a half page is, whether preformatted lines wrap, and how far the code is stepped sideways
- * while they do not. */
-export interface OverviewScroll {
-  top: number;
-  max: number;
-  page: number;
-  wrap: boolean;
-  left: number;
-  leftmost: number;
-}
-
-/**
- * The Overview's own keys: `j`/`k`, `d`/`u` and `G` scroll the body, `w` turns its wrapping, and
- * `←`/`→` step its code sideways while it does not wrap. False when the key is none of them, so the
- * page goes on to the actions every tab answers.
- */
-export function keyOverview(overview: OverviewScroll, input: Key, rememberWrap: (wrap: boolean) => void): boolean {
-  const plain = !input.ctrl && !input.alt;
-  const scroll = (to: number): true => {
-    overview.top = Math.max(0, Math.min(overview.max, to));
-    return true;
-  };
-  if (input.name === "down" || (plain && input.text === "j")) return scroll(overview.top + 1);
-  if (input.name === "up" || (plain && input.text === "k")) return scroll(overview.top - 1);
-  if ((input.ctrl && input.text === "d") || (plain && input.text === "d")) return scroll(overview.top + overview.page);
-  if ((input.ctrl && input.text === "u") || (plain && input.text === "u")) return scroll(overview.top - overview.page);
-  if (plain && input.text === "G") return scroll(overview.max);
-  // `w` is the Overview's own choice, as the Diff's is, and the Preview shares the one setting: code
-  // lines wrap, or are one row each cut at the pane's edge, from then on, and `←`/`→` step them
-  // sideways while they do not.
-  return keyWrap(overview, input, rememberWrap);
-}
 
 /** What the page's own actions act on: the Item the page draws, the footer's last words and the two
  * flags `U` guards and sets, the Links and Labels lists `L` and `t` open and the rows the Links list
