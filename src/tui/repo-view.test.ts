@@ -2729,6 +2729,42 @@ test("resizing Code across 63 columns both ways keeps Files drawn and its keys",
   }
 });
 
+test("a drag resizes Code's divider at every width and clamps it below room", async () => {
+  const readme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["src/", "src/app.ts", "README.md"]);
+  for (const columns of [40, 62, 63, 80, 126, 149, 150]) {
+    const store = openStore(":memory:", fakeClock());
+    const screen = await openCode(NO_COMMITS, {
+      columns,
+      rows: 24,
+      store,
+      cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: tree } },
+    });
+    const edge = codeDivider(screen);
+    expect(edge).toBeGreaterThan(0);
+    const width = edge - 2;
+    screen.app.input(`\x1b[<0;${edge};10M`);
+    screen.app.input(`\x1b[<32;${edge + 4};10M`);
+    screen.screen();
+    screen.app.input(`\x1b[<0;${edge + 4};10m`);
+    if (columns < 80) {
+      expect(codeDivider(screen)).toBe(edge);
+      expect(width).toBe(20);
+      expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("20");
+    } else {
+      expect(codeDivider(screen)).toBe(edge + 4);
+      expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe(String(width + 4));
+      const widened = codeDivider(screen);
+      screen.app.input(`\x1b[<0;${widened};10M`);
+      screen.app.input(`\x1b[<32;${widened - 4};10M`);
+      screen.screen();
+      screen.app.input(`\x1b[<0;${widened - 4};10m`);
+      expect(codeDivider(screen)).toBe(edge);
+      expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe(String(width));
+    }
+  }
+});
+
 test("Code's Files pane says loading until the tree arrives at 40 columns and 150", async () => {
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const cached = { head: BRANCH_HEAD, readme: cachedReadme };
@@ -2955,7 +2991,7 @@ test("a drag on Code's divider sets the width, and ends when the divider goes aw
   screen.app.input(`\x1b[<0;${edge + 10};10m`);
   expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("48");
 
-  // Narrowing below 150 and widening back ends a held drag as well.
+  // Resizing while the divider stays drawn keeps the held drag alive.
   screen.app.input(`\x1b[<0;${edge};10M`);
   screen.app.resize(149, 24);
   screen.screen();
@@ -2963,9 +2999,9 @@ test("a drag on Code's divider sets the width, and ends when the divider goes aw
   screen.screen();
   screen.app.input(`\x1b[<32;${edge + 10};10M`);
   screen.screen();
-  expect(codeDivider(screen)).toBe(edge);
+  expect(codeDivider(screen)).toBe(edge + 10);
   screen.app.input(`\x1b[<0;${edge + 10};10m`);
-  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("48");
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("58");
 });
 
 test("a key that opens Help or Search ends a drag on Code's divider", async () => {
@@ -2996,7 +3032,7 @@ test("a key that opens Help or Search ends a drag on Code's divider", async () =
   }
 });
 
-test("Code asks for the mouse only while its divider shows, at 150 columns on Code", async () => {
+test("Code asks for the mouse only while its divider shows, at every width", async () => {
   const readme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const tree = treeOf(["src/", "src/app.ts", "README.md"]);
   const store = openStore(":memory:", fakeClock());
@@ -3019,17 +3055,27 @@ test("Code asks for the mouse only while its divider shows, at 150 columns on Co
   screen.text();
   expect(screen.mouse).toEqual([true, false, true]);
 
-  // The rail has no divider, and neither has a page below 150 columns.
+  // The rail has no divider, and showing Files asks for the mouse again.
   screen.app.press("F");
   screen.text();
   expect(screen.mouse).toEqual([true, false, true, false]);
   screen.app.press("F");
   screen.text();
   expect(screen.mouse).toEqual([true, false, true, false, true]);
+
+  // Resizing while the divider draws keeps the mouse requested.
   screen.app.resize(149, 24);
   screen.text();
+  expect(screen.mouse).toEqual([true, false, true, false, true]);
+  screen.app.resize(40, 24);
+  screen.text();
+  expect(screen.mouse).toEqual([true, false, true, false, true]);
+
+  // Hiding Files at 40 columns gives the mouse back, and showing it asks again.
+  screen.app.press("F");
+  screen.text();
   expect(screen.mouse).toEqual([true, false, true, false, true, false]);
-  screen.app.resize(150, 24);
+  screen.app.press("F");
   screen.text();
   expect(screen.mouse).toEqual([true, false, true, false, true, false, true]);
 
@@ -3038,21 +3084,26 @@ test("Code asks for the mouse only while its divider shows, at 150 columns on Co
   expect(screen.mouse).toEqual([true, false, true, false, true, false, true, false]);
 });
 
-test("Code below 150 columns takes no mouse and a drag moves nothing", async () => {
+test("Code at 40 columns takes the mouse and clamps its divider", async () => {
   const readme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const tree = treeOf(["src/", "src/app.ts", "README.md"]);
   const store = openStore(":memory:", fakeClock());
   const screen = await openCode(NO_COMMITS, {
-    columns: 149,
+    columns: 40,
     rows: 24,
     store,
     cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: tree } },
   });
-  expect(screen.mouse).toEqual([]);
-  screen.app.input("\x1b[<0;46;10M");
-  screen.app.input("\x1b[<32;50;10M");
-  screen.app.input("\x1b[<0;50;10m");
-  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBeNull();
+  expect(screen.mouse).toEqual([true]);
+  expect(screen.text()).toContain("F Files");
+  const start = screen.screen()[2]?.indexOf("┐") ?? -1;
+  expect(start).toBe(20);
+  const sgr = start + 2;
+  screen.app.input(`\x1b[<0;${sgr};10M`);
+  screen.app.input(`\x1b[<32;${sgr + 4};10M`);
+  screen.screen();
+  screen.app.input(`\x1b[<0;${sgr + 4};10m`);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("20");
   expect(screen.text()).toContain("F Files");
 });
 

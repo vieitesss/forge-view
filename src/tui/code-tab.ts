@@ -18,7 +18,7 @@ import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
 import { drawMarkdownBody, keyScrollBody, type ScrollBody } from "./scroll-body.ts";
 import { EVERYWHERE, type HelpEntry, type HelpSection, type Intent, type RefreshPoller } from "./screen.ts";
-import { createWideColumn, isWide, pageRect } from "./wide-page.ts";
+import { createWideColumn, pageRect } from "./wide-page.ts";
 import { keepWrap, wrapOf } from "./wrap.ts";
 
 /** What the Code tab reads and writes: the store it caches in, the poller that fills the repository
@@ -96,7 +96,6 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   let requested = false;
   let refreshScheduled = false;
   let readmeSettled = false;
-  let columns = 0;
   let reading = false;
   /** A read that failed retries on the next head check, even when the head has not moved. */
   let retryRead = false;
@@ -207,9 +206,8 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         });
       }
     }
-    columns = frame.rect.columns;
-    // A drag the Code tab left mid-air, hidden or narrowed below 150 columns, ends with the divider.
-    if (!isWide(columns) || !column.columnShown()) column.endDrag();
+    // A drag the Code tab left mid-air and hiding Files ends it with the divider.
+    if (!column.columnShown()) column.endDrag();
     syncWrap();
     syncFiles();
     const before = column.focus;
@@ -262,9 +260,8 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
 
   function key(input: Key, frame: Frame, showTab: (tab: "prs" | "issues") => boolean): boolean | Intent {
     const plain = !input.ctrl && !input.alt;
-    columns = frame.rect.columns;
     column.settleFocus();
-    if (input.name === "mouse") return isWide(columns) && column.mouseKey(input, frame);
+    if (input.name === "mouse") return column.mouseKey(input, frame);
     // Any key that is not the mouse ends a divider drag, so a key like `?` or `/` opening its box
     // over Code and closing again cannot leave the drag waiting for a release.
     column.endDrag();
@@ -474,6 +471,6 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     hints,
     help,
     endDrag: () => column.endDrag(),
-    wantsMouse: () => isWide(columns) && column.columnShown(),
+    wantsMouse: () => column.columnShown(),
   };
 }
