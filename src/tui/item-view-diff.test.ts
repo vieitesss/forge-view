@@ -4,12 +4,13 @@ import { afterEach, expect, test } from "bun:test";
 
 import { fakeClock } from "../fake-clock.ts";
 import { ago, fullPR, MINUTE } from "../fixtures.ts";
-import type { Comment, GhTransport, ItemDetail, ReviewThread } from "../github/index.ts";
+import type { Comment, GhResponse, GhTransport, ItemDetail, ReviewThread } from "../github/index.ts";
 import { createNote, reply, resolveNote } from "../notes.ts";
 import type { NewNote, Note } from "../notes.ts";
 import { pullRequestSubject } from "../repo-id.ts";
 import { openStore } from "../store/index.ts";
 import { bordersOf } from "./borders-testing.ts";
+import { createCommitDiffs } from "./commit-diff.ts";
 import { commit, HEAD, said } from "./history-testing.ts";
 import { bandOf, changed, detail, flush, holdsKeys, LONG, manyFiles, scrollable, show, withFiles, type Page } from "./item-view-testing.ts";
 import { LIGHT, palette, usePalette } from "./palette.ts";
@@ -522,6 +523,38 @@ const commitTransport = (
   return { transport, calls };
 };
 
+/** GitHub's answer to a commit read that the test lands: each request waits until the test
+ * releases that sha, with its files or a failure, and every requested sha is kept in order. */
+const heldCommitTransport = (
+  bySha: Record<string, readonly { filename: string; additions: number; deletions: number; patch?: string }[]>,
+): { transport: GhTransport; calls: string[]; release: (sha: string, status?: number) => void } => {
+  const calls: string[] = [];
+  const waiting: Array<{ sha: string; answer: (status: number) => void }> = [];
+  const transport: GhTransport = (request) => {
+    const sha = /\/commits\/([^?]+)/.exec(request.path)?.[1] ?? "";
+    calls.push(sha);
+    return new Promise<GhResponse>((resolve) => {
+      waiting.push({
+        sha,
+        answer: (status) =>
+          resolve(
+            status === 200
+              ? { status: 200, body: JSON.stringify({ sha, files: bySha[sha] ?? [] }), stderr: "", headers: {} }
+              : { status, body: "boom", stderr: "boom", headers: {} },
+          ),
+      });
+    });
+  };
+  const release = (sha: string, status = 200): void => {
+    for (let at = waiting.length - 1; at >= 0; at -= 1) {
+      if (waiting[at]!.sha !== sha) continue;
+      const [entry] = waiting.splice(at, 1);
+      entry!.answer(status);
+    }
+  };
+  return { transport, calls, release };
+};
+
 /** Opens the second commit's Diff with the tree hidden and the rows stacked, where the commit-notes
  * tests move its cursor from the file header. */
 const openSecondCommit = async (page: Page): Promise<void> => {
@@ -553,6 +586,25 @@ const withSecondCommit = (extra: Partial<ItemDetail> = {}): ItemDetail =>
     commits: [commit(HEAD), { ...commit(SECOND), headline: "Second commit\nwith a body", committedDate: ago(MINUTE) }],
     ...extra,
   });
+
+/** The Item page for a PR with two commits, read through `transport`, with the second commit opened
+ * from the History and its read still waiting for the test. */
+const heldCommitPage = (transport: GhTransport): Page => {
+  const page = show({ columns: 120, rows: 30, githubTransport: transport });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withSecondCommit());
+  page.app.press("2");
+  page.app.press("j");
+  page.app.press("enter");
+  return page;
+};
+
+/** Moves the History's cursor from the second commit to the head commit and opens it. */
+const openHeadCommit = (page: Page): void => {
+  page.app.press("2");
+  page.app.press("j");
+  page.app.press("enter");
+};
 
 test("beside the Diff, enter on a commit updates the Diff while the History keeps the keys", async () => {
   const { transport, calls } = commitTransport({
@@ -637,6 +689,73 @@ test("History opens with All changes, and enter on a commit shows only its files
   expect(calls).toHaveLength(1);
   expect(page.text()).toContain("commit bbbbbbb · Second commit");
   expect(page.text()).toContain("only in commit");
+});
+
+test("a second enter while a commit read is in flight asks GitHub once", async () => {
+  const { transport, calls, release } = heldCommitTransport({
+    [SECOND]: [{ filename: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+  });
+  const page = heldCommitPage(transport);
+  // The first read has not landed yet: another `enter` on the same commit waits for it.
+  page.app.press("2");
+  page.app.press("enter");
+  expect(calls).toEqual([SECOND]);
+
+  release(SECOND);
+  await flush();
+  expect(calls).toEqual([SECOND]);
+  expect(page.text()).toContain("only in commit");
+});
+
+test("a commit read that lands after another commit is opened does not redraw", async () => {
+  const { transport, calls, release } = heldCommitTransport({
+    [SECOND]: [{ filename: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+    [HEAD]: [{ filename: "src/head-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+head only" }],
+  });
+  const page = heldCommitPage(transport);
+  openHeadCommit(page);
+  expect(calls).toEqual([SECOND, HEAD]);
+
+  release(HEAD);
+  await flush();
+  expect(page.text()).toContain("head only");
+
+  // Count the page's own redraws from here: the second commit's read lands after another commit
+  // is shown, so it leaves the page alone and draws nothing.
+  const redraw = page.app.frame.redraw;
+  let redraws = 0;
+  page.app.frame.redraw = () => {
+    redraws += 1;
+    redraw();
+  };
+  release(SECOND);
+  await flush();
+  expect(redraws).toBe(0);
+  expect(page.text()).toContain("head only");
+  expect(page.text()).not.toContain("only in commit");
+  expect(page.text()).not.toContain("could not load commit");
+});
+
+test("a commit read that fails after another commit is opened leaves no notice or error", async () => {
+  const { transport, calls, release } = heldCommitTransport({
+    [SECOND]: [{ filename: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+    [HEAD]: [{ filename: "src/head-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+head only" }],
+  });
+  const page = heldCommitPage(transport);
+  openHeadCommit(page);
+  release(HEAD);
+  await flush();
+  expect(page.text()).toContain("head only");
+
+  // The first commit's read fails while the head commit is shown: no popup, and the pane keeps
+  // drawing the head commit's files with no error on the commit now shown.
+  release(SECOND, 500);
+  await flush();
+  const shown = page.text();
+  expect(calls).toEqual([SECOND, HEAD]);
+  expect(shown).toContain("head only");
+  expect(shown).not.toContain("╭  Error  ");
+  expect(shown).not.toContain("could not load commit");
 });
 
 test("enter on All changes brings back the whole pull request, and so does a in the Diff", async () => {
@@ -802,38 +921,63 @@ test("a left-side Note written on a commit shows inline only on its commit", asy
   expect(lines[outdated + 1]).toContain("a1b2c3d");
 });
 
-test("a commit's files that fail to load say so, and enter asks again", async () => {
-  let fail = true;
-  let calls = 0;
-  const transport: GhTransport = async (request) => {
-    calls += 1;
-    if (fail) return { status: 500, body: "boom", stderr: "boom", headers: {} };
-    const sha = /\/commits\/([^?]+)/.exec(request.path)?.[1] ?? "";
-    return {
-      status: 200,
-      body: JSON.stringify({ sha, files: [{ filename: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }] }),
-      stderr: "",
-      headers: {},
-    };
-  };
-  const page = show({ columns: 220, rows: 30, githubTransport: transport });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withSecondCommit());
-
-  page.app.press("2");
-  page.app.press("j");
-  page.app.press("enter");
+test("a commit's files that fail to load say so, and enter asks again after clearing the error", async () => {
+  const { transport, calls, release } = heldCommitTransport({
+    [SECOND]: [{ filename: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+  });
+  const page = heldCommitPage(transport);
+  release(SECOND, 500);
   await flush();
   expect(page.text()).toContain("╭  Error  ");
   expect(page.text()).toContain("could not load commit");
   expect(page.text()).toContain("500");
   expect(page.screen().at(-1)).not.toContain("could not load commit");
 
-  // A failure wrote nothing to the cache, so the next `enter` on that commit asks again.
-  fail = false;
+  // The Diff pane itself says the error, not only the notice over it: changing tabs clears the
+  // notice, and the pane still names the failure.
+  page.app.press("2");
+  page.app.press("3");
+  expect(page.text()).toContain("could not load commit");
+  expect(page.text()).not.toContain("╭  Error  ");
+
+  // A failure wrote nothing to the cache, so the next `enter` on that commit asks again, clearing
+  // the error while the retry is in flight and drawing the Diff when it lands.
   page.app.press("2");
   page.app.press("enter");
+  expect(page.text()).toContain("loading…");
+  expect(page.text()).not.toContain("could not load commit");
+  expect(calls).toHaveLength(2);
+  release(SECOND);
   await flush();
-  expect(calls).toBe(2);
+  expect(calls).toHaveLength(2);
   expect(page.text()).toContain("only in commit");
+  expect(page.text()).not.toContain("could not load commit");
+});
+
+test("a not-tracked read that arrives after another commit is shown leaves the page alone", async () => {
+  // No screen can make the not-tracked answer arrive late: commitFiles returns null before it
+  // awaits anything, so the module is driven directly to open another commit before its microtask.
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  const notices: string[] = [];
+  let redraws = 0;
+  const diffs = createCommitDiffs({
+    store,
+    repo: "acme/busy",
+    clock,
+    redraw: () => {
+      redraws += 1;
+    },
+    emitNotice: (notice) => notices.push(notice.words),
+  });
+  const first = commit(SECOND);
+  const second = commit(HEAD);
+  diffs.show(first);
+  diffs.ask(first);
+  diffs.show(second);
+  await flush();
+  expect(notices).toEqual([]);
+  expect(diffs.errorOf(first)).toBeNull();
+  expect(diffs.errorOf(second)).toBeNull();
+  expect(redraws).toBe(0);
 });
