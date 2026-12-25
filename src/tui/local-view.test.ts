@@ -10,6 +10,7 @@ import type { OpenLocalBranch, LocalRepoStatus } from "../poller/poller.ts";
 import { localBranchSubject } from "../repo-id.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { createNoticeSlot, screenStack } from "./app.ts";
+import { COMPOSER_LINE } from "./composer.ts";
 import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, DIFF_VIEW_SETTING } from "./diff-view.ts";
 import { LOCAL_HISTORY_SETTING, openLocalBranch } from "./local-view.ts";
 import { LIGHT, usePalette } from "./palette.ts";
@@ -1501,6 +1502,34 @@ test("a Local Note composer keeps its text and the keys as the page resizes acro
   expect(await tui.text()).toContain("Local line21");
   expect(await tui.text()).toContain("Note on README.md line 3");
   await tui.ready();
+});
+
+test("a Local Note composer with no room closes and takes no keys at every height", async () => {
+  for (const columns of [80, 160]) {
+    for (let rows = 1; rows <= 6; rows += 1) {
+      const at = `${columns}x${rows}`;
+      const store = storeFor();
+      const tui = show({ store, columns: 160, rows: 30 });
+      await tui.waitFor("README.md");
+      tui.app.press("g");
+      tui.app.press("g");
+      for (let row = 0; row < 4; row += 1) tui.app.press("j");
+      tui.app.press("c");
+      tui.app.type("draft");
+      expect(await tui.text(), at).toContain("Note on README.md line 3");
+
+      tui.app.resize(columns, rows);
+      const resized = await tui.text();
+      expect(resized, at).not.toContain("Note on README.md line 3");
+      expect(resized.includes(COMPOSER_LINE), `${at} footer`).toBe(false);
+
+      tui.app.type("x");
+      expect(await tui.text(), `${at} hidden`).not.toContain("draftx");
+      tui.app.press("ctrl+s");
+      expect(store.notesOn(localBranchSubject("acme/widgets", "feature")), `${at} unsaved`).toHaveLength(0);
+      await tui.ready();
+    }
+  }
 });
 
 test("a Note written on Uncommitted anchors to the working tree and shows on All changes and Unpushed", async () => {

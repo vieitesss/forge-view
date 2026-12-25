@@ -640,7 +640,13 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // An Item the page has said is not there has no age to report: the corner ages data, and there is none.
     const corner = state.missing ? null : cornerText(deps.poller.status(), cached?.fetchedAt ?? null, state.reloading, now);
     const item = itemNow();
+    // A composer lives in the Diff pane: without an Item or the rows under its header there is no pane
+    // to draw its box over, so it closes and takes no keys, as at any size too small for the box.
+    const closeComposer = (): void => {
+      if (diffView !== null) diffView.composer = null;
+    };
     if (item === null) {
+      closeComposer();
       // An Item the page knows will not arrive says so, instead of waiting for one that never comes.
       const word = state.missing ?? (isTracked() ? LOADING : NOT_TRACKED);
       if (rect.rows > 0) text(frame, rect.x, rect.y, word, muted, rect);
@@ -652,7 +658,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const y = drawHead(frame, rect, item, detail, linkCount, now, rect.y, bottom, log);
     // One blank row under the header, then the page's two columns: the left column's panes and the
     // right pane beside them. Two rows are all the page needs before its body.
-    if (y + 1 >= bottom) return corner;
+    if (y + 1 >= bottom) {
+      closeComposer();
+      return corner;
+    }
 
     const content: Rect = { x: rect.x, y: y + 1, columns: rect.columns, rows: Math.max(0, bottom - y - 1) };
     // A pane the detail fills, and the page has not read yet, says in its own region that it waits.
