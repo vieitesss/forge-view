@@ -17,7 +17,7 @@ import { createCodeFile } from "./code-file.ts";
 import { createCodeFiles, FILES_TITLE } from "./code-files.ts";
 import { createCodeHistory, HISTORY_TITLE } from "./code-history.ts";
 import { diffOwns } from "./diff-keys.ts";
-import { diffAnswer, diffTop, drawDiffPanes, encodeSegments, forgetDiff, type DiffView } from "./diff-view.ts";
+import { DIFF_SECTIONS, diffAnswer, diffTop, drawDiffPanes, encodeSegments, forgetDiff, type DiffView } from "./diff-view.ts";
 import type { PaneSink } from "./encode.ts";
 import { ITEM_HISTORY_SETTING } from "./item-view.ts";
 import { markdownLines } from "./markdown.ts";
@@ -617,10 +617,33 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     }
   }
 
+  /** What the footer says the commit Diff answers: the Diff's read-only keys, without the Note
+   * and box keys the commit view has no data for. */
+  const COMMIT_HINTS = "j k scroll · space fold · ] [ file · } { hunk · s split · w wrap · h l scroll · F files · a all changes";
+
+  /** The commit Diff's help tables: the Diff's sections that act on a commit's files. */
+  const COMMIT_SECTIONS: readonly HelpSection[] = [
+    {
+      name: "Diff",
+      entries: [
+        ["a", "close the commit and show the README"],
+        ["] / [", "next / previous file"],
+        ["} / {", "next / previous hunk"],
+        ["zz / z space / z enter", "scroll so the cursor's row is centred, at the bottom, or at the top of the pane"],
+        ["space", "fold/unfold a folder or a file in the tree, or the file under the patch's cursor"],
+        ["s", "Split / Stacked (remembered)"],
+        ["w", "wrap on/off (remembered)"],
+        ["o / y", "open / copy the file at the cursor's line on GitHub"],
+      ],
+    },
+    ...DIFF_SECTIONS.filter((section) => section.name === "Diff, tree focused" || section.name === "Diff, diff focused"),
+  ];
+
   /** What the footer says on the Code tab: the focused pane's most useful keys, then the app's
    * common tail. `o y link` and `R reload` are the tail's, as on every screen. */
   function hints(): string {
-    const open = file.isOpen() ? ["gr readme"] : [];
+    const commitOpen = commit.isOpen();
+    const open = file.isOpen() || commitOpen ? ["gr readme"] : [];
     if (historyFocused()) {
       return [
         ...open,
@@ -630,12 +653,14 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         "tab",
         "H history",
         "gh history",
+        "enter diff",
         "F files",
         "gf files",
         "go/gd",
         "< > =",
       ].join(" · ");
     }
+    if (commitOpen) return COMMIT_HINTS;
     if (filesFocused()) {
       return [...open, "j/k move", "space fold", "l unfold", "h climb", "tab", "H history", "F files", "gf files", "go/gd", "< > =", "x untrack"].join(" · ");
     }
@@ -647,9 +672,9 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     return keys.join(" · ");
   }
 
-  /** The hint that survives every width while a file is open. */
+  /** The hint that survives every width while a file or commit is open. */
   function pinnedHints(): readonly string[] {
-    return file.isOpen() ? ["gr readme"] : [];
+    return file.isOpen() || commit.isOpen() ? ["gr readme"] : [];
   }
 
   /** This tab's keys, grouped as the keymap groups them: the ones every screen answers, then the
@@ -657,9 +682,10 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   function help(): readonly HelpSection[] {
     const focused = filesFocused();
     const inHistory = historyFocused();
+    const commitOpen = commit.isOpen();
     const onList = focused || inHistory;
     const open = file.isOpen();
-    const pane = open ? "file" : "README";
+    const pane = open ? "file" : commitOpen ? "commit Diff" : "README";
     const panePossessive = `${pane}'s`;
     return [
       {
@@ -675,7 +701,14 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
             focused ? "first / last row" : inHistory ? "first / last commit" : "first line / last line",
           ],
           ["/", "open Search"],
-          ["R", file.isOpen() ? "reload the branch and repository, retry the file" : "reload the default branch and this repository"],
+          [
+            "R",
+            open
+              ? "reload the branch and repository, retry the file"
+              : commitOpen
+                ? "reload the branch and repository, retry the commit"
+                : "reload the default branch and this repository",
+          ],
           ["?", "this help (? or esc closes it)"],
           ["q h esc", "back"],
           ["ctrl-c", "quit"],
@@ -685,27 +718,49 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         name: "Repository view",
         entries: [
           ["1 2 3, gp gi", "Code / PRs / Issues"],
-          ...(onList
+          ...(onList || commitOpen
             ? []
             : ([
                 ["w", `wrap the ${panePossessive} code, or cut it`],
                 ["← →", `step the ${panePossessive} code sideways`],
               ] as HelpEntry[])),
           ["x", "untrack this repository"],
-          ["o", inHistory ? "open the selected commit on GitHub" : `open the ${pane} on GitHub`],
-          ["y", inHistory ? "copy the selected commit's link" : `copy the ${panePossessive} link`],
+          [
+            "o",
+            inHistory
+              ? "open the selected commit on GitHub"
+              : commitOpen && !open
+                ? "open the file at the cursor's line on GitHub"
+                : `open the ${pane} on GitHub`,
+          ],
+          [
+            "y",
+            inHistory
+              ? "copy the selected commit's link"
+              : commitOpen && !open
+                ? "copy the file's link at the cursor's line on GitHub"
+                : `copy the ${panePossessive} link`,
+          ],
         ] as HelpEntry[],
       },
       {
         name: "Code",
         entries: [
-          ...(open
+          ...(open || commitOpen
             ? ([
-                ["gr", "close the file and show the README"],
-                ["esc", "close the open file, from either pane"],
+                [
+                  "gr",
+                  open ? "close the file and show the README" : "close the commit and show the README",
+                ],
+                ["esc", open ? "close the open file, from either pane" : "close the open commit, from either pane"],
               ] as HelpEntry[])
             : []),
-          ["enter l", "in Files, open a file, or focus the open one"],
+          [
+            "enter l",
+            commitOpen
+              ? "in the commit's Files, jump to the file's patch, focusing the Diff"
+              : "in Files, open a file, or focus the open one",
+          ],
           ...(column.columnShown()
             ? [["tab / shift+tab", `switch between History, Files and the ${pane}`]] as HelpEntry[]
             : []),
@@ -737,12 +792,14 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
                 ["j k, ↑ ↓", "move in the History list"],
                 ["d u, ctrl-d ctrl-u", "half a page"],
                 ["gg / G", "first / last commit"],
+                ["enter", "open the selected commit's Diff beside its files"],
                 ["tab / shift+tab", `switch to the Files pane or the ${pane}`],
                 ["o / y", "open or copy the selected commit on GitHub"],
               ] as HelpEntry[],
             },
           ]
         : []),
+      ...(commitOpen && !inHistory ? COMMIT_SECTIONS : []),
     ];
   }
 
