@@ -3555,6 +3555,7 @@ const highlighted = (): Promise<void> =>
   });
 
 const KEYWORD = "#cf222e";
+const STRING = "#0a3069";
 const COMMENT = "#6e7781";
 const PLAIN = "default";
 
@@ -3602,6 +3603,19 @@ test("an open file draws a keyword in the Diff's colour", async () => {
   await highlighted();
   const screen = await openApp("const count = 1;\n", { wrap: false });
   expect(fgOf(screen, "const count")).toBe(KEYWORD);
+});
+
+test("an open file wraps a long line with its tokens on the row each character is on", async () => {
+  await highlighted();
+  const line = `const label = "${"word ".repeat(30).trim()}";`;
+  const screen = await openApp(`${line}\n`, { columns: 100 });
+  const lines = screen.app.screen();
+  const y = lines.findIndex((row) => row.includes("const label"));
+  expect(y).toBeGreaterThan(0);
+  expect(screen.app.cell(lines[y]!.indexOf("const label"), y).fg).toBe(KEYWORD);
+  const x = lines[y + 1]!.indexOf("word");
+  expect(x).toBeGreaterThan(0);
+  expect(screen.app.cell(x, y + 1).fg).toBe(STRING);
 });
 
 test("an open file of an unknown language stays plain", async () => {

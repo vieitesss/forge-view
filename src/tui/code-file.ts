@@ -439,8 +439,8 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
         const from = laid.froms![row]!;
         const step = nextWrapRow(source, from, columns);
         if (rowInLine === 0) text(frame, rect.x, y, String(lineIndex + 1).padStart(numberColumns), gutter, rect);
-        const cut = cutCells(step.text, 0, columns);
-        drawInked(frame, codeX, y, cut, null, tone, base, muted, rect);
+        const cut = step;
+        drawInked(frame, codeX, y, cut, inked?.[lineIndex] ?? null, tone, base, muted, rect);
         const whole = step.text.length > LOG_LINE_CAP ? truncate(step.text, LOG_LINE_CAP) : step.text;
         log.line(cut.text, cut.text === step.text ? undefined : whole);
         if (lineIndex + 1 < lines.length && laid.starts![lineIndex + 1] === row + 1) {
