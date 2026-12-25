@@ -1376,7 +1376,7 @@ test("r opens the repository of the Item the keys are on", async () => {
 
   expect(screen.screen()[0]).toContain("Home › acme/busy");
   // The repository's own screen: every open PR it holds, in-flight or not.
-  expect(screen.text()).toContain(" 1 PRs · open · 2");
+  expect(screen.text()).toContain(" 2 PRs · open · 2");
 });
 
 // The whole screen, so a layout change shows in the diff as the screen it draws: a blank line, a
@@ -1741,6 +1741,7 @@ test("`w` in a Repository view over Home cuts Home's Preview when the keys come 
   expect(screen.text()).toContain("tailmark");
 
   screen.app.press("r");
+  screen.app.press("2");
   screen.app.press("w");
   expect(screen.store.setting("tui.overview.wrap")).toBe("off");
   screen.app.press("q");

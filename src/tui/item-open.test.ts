@@ -152,13 +152,14 @@ test("enter on an Item in the Repository view opens its page, in both tabs and b
   const tui = await busy();
   await tui.text();
   await tui.press("r");
+  await tui.press("2");
 
   const openPR = await tui.press("enter");
   expect(tui.trail()).toContain("Home › acme/busy › #7");
   expect(openPR).toContain("Fix the thing");
 
   await tui.press("escape");
-  await tui.press("2");
+  await tui.press("3");
   const openIssue = await tui.press("enter");
   expect(tui.trail()).toContain("Home › acme/busy › #280");
   expect(openIssue).toContain("Epic: provisioner reliability");
@@ -170,7 +171,7 @@ test("enter on an Item in the Repository view opens its page, in both tabs and b
   expect(closedIssue).toContain("An old issue");
 
   await tui.press("escape");
-  await tui.press("1");
+  await tui.press("2");
   await tui.press("c");
   const closedPR = await tui.press("enter");
   expect(tui.trail()).toContain("Home › acme/busy › #9");

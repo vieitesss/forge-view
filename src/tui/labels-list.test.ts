@@ -133,6 +133,7 @@ test("t opens the Labels list over Home's Preview and the Repository view's", as
 
   const repo = await onHome([label("bug"), label("docs", "0075ca")]);
   repo.app.press("r");
+  repo.app.press("2");
   expect(repo.text()).toContain("PRs · open");
   expect(repo.text()).toContain("t Labels");
   repo.app.press("t");
@@ -145,7 +146,10 @@ test("t opens the Labels list over Home's Preview and the Repository view's", as
 test("t opens the Labels list over the list where no Preview is drawn", async () => {
   for (const view of ["home", "repo"]) {
     const screen = await onHome([label("bug")], { columns: PREVIEW_MIN_COLUMNS - 1, rows: 30 });
-    if (view === "repo") screen.app.press("r");
+    if (view === "repo") {
+      screen.app.press("r");
+      screen.app.press("2");
+    }
     expect(screen.text()).not.toContain("Preview");
     screen.app.press("t");
     expect(screen.text()).toContain("Labels of acme/busy#7");
@@ -312,7 +316,10 @@ test("`?` names the Labels list and its keys over it, and closing help returns t
 test("the Labels list closes when a refresh moves the focus off the Item it was opened on", async () => {
   for (const view of ["home", "repo"]) {
     const screen = await onHome([label("bug")]);
-    if (view === "repo") screen.app.press("r");
+    if (view === "repo") {
+      screen.app.press("r");
+      screen.app.press("2");
+    }
     screen.app.press("t");
     expect(screen.text()).toContain("Labels of acme/busy#7");
 

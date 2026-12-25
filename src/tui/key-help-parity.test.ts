@@ -221,6 +221,13 @@ const build = async (columns: number): Promise<Tui> => {
   store.trackClone("acme/busy", "/tmp/busy-clone");
   await store.putRepo("acme/busy", listing());
   store.putItem("acme/busy", NUMBER, detail());
+  // The Code tab's cached README, long enough to scroll and with a code line to wrap and step.
+  store.putDefaultBranchHead("acme/busy", { name: "main", sha: HEAD.oid });
+  store.putReadme("acme/busy", HEAD.oid, {
+    path: "README.md",
+    text: `# Acme Busy\n\n${Array.from({ length: 80 }, (_, i) => `Line ${i + 1}.`).join("\n\n")}\n\n\`\`\`\n${"x".repeat(200)}\n\`\`\`\n`,
+    htmlUrl: "https://github.com/acme/busy#readme",
+  });
   const screen = (): string[] => {
     app.frame.redraw();
     app.settle();
@@ -281,6 +288,11 @@ const STATES: readonly State[] = [
   {
     name: "the Repository view",
     reach: ["r"],
+    headings: ["Repository view"],
+  },
+  {
+    name: "the Repository view's PRs tab",
+    reach: ["r", "2"],
     headings: ["Repository view"],
     refused: [...NO_ISSUE, ...PREVIEW_ONLY],
   },
@@ -528,7 +540,7 @@ const offersAt = async (columns: number, state: State): Promise<Offer[]> => {
  * pane or with code in it, a second tab to leave in the Repository view, a loaded Local branch. */
 const UNSEEN: ReadonlyMap<string, readonly string[]> = new Map([
   ["Home", ["p", "J", "K", "D", "U", "←", "→"]],
-  ["Repository view", ["p", "J", "K", "D", "U", "←", "→", "1", "gp"]],
+  ["Repository view", ["p", "J", "K", "D", "U", "←", "→"]],
   ["Item page", ["p", "←", "→"]],
   ["Local branch page", ["4", "gf", "F", "a"]],
 ]);

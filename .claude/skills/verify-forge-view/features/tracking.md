@@ -20,7 +20,7 @@ The Allowlist is the owner's set of Tracked Repositories. Only those are fetched
 
 Preconditions: a store you own — the sandbox store the TUI runs on, or the `--fresh` session store — and a second public repository to add, such as `firestartr-pro/firestartr`. Never run a mutating command without `FORGE_VIEW_DB`.
 
-- **Track from Search:** `bun run fvv start --fresh`, then `/`, `bun run fvv keys -l "prefapp/daggerverse#517"`, `bun run fvv wait "not tracked" 30`. Snap the offer, `bun run fvv keys Enter`, and `bun run fvv wait "1/2 gp/gi" 90`: the Repository view opens, `loading…` first, then its counts.
+- **Track from Search:** `bun run fvv start --fresh`, then `/`, `bun run fvv keys -l "prefapp/daggerverse#517"`, `bun run fvv wait "not tracked" 30`. Snap the offer, `bun run fvv keys Enter`, and `bun run fvv wait "1/2/3 gp/gi" 90`: the Repository view opens, `loading…` first, then its counts.
 - **Untrack:** in the Repository view, `bun run fvv keys x`, `bun run fvv wait "Untrack" 20`; snap the question. Pin an Issue first to see the count: `Untrack prefapp/daggerverse? Its 1 Pinned Issue will be deleted. y/n`. `y` untracks and Home draws `No Tracked Repositories yet` when it was the last one.
 - **Side effect:** after a `--fresh` session, read the session's store: `FORGE_VIEW_DB=.verify/stores/<session>.db bun src/main.ts list` must print exactly the expected set, and `home` must show no trace of what was untracked. Save both outputs into `$E`.
 - **CLI:** `FORGE_VIEW_DB=<a store of your own> bun src/main.ts track nope/does-not-exist; echo "exit $?"` must print `nope/does-not-exist not found, or you have no access` and exit 1. Capture stdout, stderr and the exit code.

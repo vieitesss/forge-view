@@ -12,8 +12,8 @@ import { tuiParts } from "./app.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 
 // The verify skill (.claude/skills/verify-forge-view) tells an agent to wait for a word to reach the
-// screen: `bun run fvv wait "1/2 gp/gi"`. Nothing else fails when that word stops being drawn — the
-// skill kept waiting for `1/2 PRs/Issues` after the Repository view's footer said `1/2 gp/gi`, and
+// screen: `bun run fvv wait "1/2/3 gp/gi"`. Nothing else fails when that word stops being drawn — the
+// skill kept waiting for `1/2 PRs/Issues` after the Repository view's footer said `1/2/3 gp/gi`, and
 // Reviews kept reading the stale wait until one timed out. This file holds every word the skill
 // waits for, drives the test app to the screen that draws it, and asserts the drawn frame carries
 // it: a footer is composed from its parts, so a literal in src/ would prove nothing.
@@ -263,8 +263,8 @@ const CASES: Readonly<Record<string, () => Promise<string[]>>> = {
     await tui.press("k");
     return tui.screen();
   },
-  // The Repository view's footer: which keys pick its two groups.
-  "1/2 gp/gi": async () => (await repoView()).screen(),
+  // The Repository view's Code footer: which keys pick its three tabs.
+  "1/2/3 gp/gi": async () => (await repoView()).screen(),
   // `x` asks one question, and it names what it would forget.
   Untrack: async () => {
     const tui = await repoView();
