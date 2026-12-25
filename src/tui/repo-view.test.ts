@@ -18,7 +18,7 @@ import {
   type RepoItems,
   type TreeEntry,
 } from "../github/index.ts";
-import { whenHighlighted } from "../highlight.ts";
+import { highlightChunk, whenHighlighted } from "../highlight.ts";
 import { PROBE_EVERY_MS, createPoller, type Poller } from "../poller/index.ts";
 import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
 import { openStore } from "../store/index.ts";
@@ -3549,11 +3549,13 @@ test("an open file wraps with blank gutters, shares the README's wrap setting, a
   expect(back[1]).toMatch(/^┃\s+2 SECOND/);
 });
 
-/** A promise that settles once the highlighter has landed, whether it already had or not. */
-const highlighted = (): Promise<void> =>
-  new Promise((resolve) => {
+/** Asks for a TypeScript block and settles once the highlighter and its grammar have landed. */
+const highlighted = async (): Promise<void> => {
+  if (highlightChunk("app.ts", "", null) !== null) return;
+  await new Promise<void>((resolve) => {
     if (!whenHighlighted(resolve)) resolve();
   });
+};
 
 const KEYWORD = "#cf222e";
 const STRING = "#0a3069";
@@ -3664,6 +3666,74 @@ test("a long open file shows its end plain, colours it as reading arrives, keeps
   const generation = screen.app.frame.generation;
   screen.app.settle();
   expect(screen.app.frame.generation).toBe(generation);
+});
+
+test("closing an open file while its tokens are still being read stops and drops them", async () => {
+  await highlighted();
+  const body = `${Array.from({ length: 500 }, (_, i) => `const line${i} = ${i};`).join("\n")}\n`;
+  const before = codeLinesRead();
+  const screen = await openApp(body, { wrap: false });
+  const opened = codeLinesRead() - before;
+  expect(opened).toBeGreaterThan(0);
+  expect(opened).toBeLessThan(500);
+  screen.app.press("escape");
+  const closed = codeLinesRead();
+  for (let i = 0; i < 4; i += 1) screen.text();
+  expect(codeLinesRead()).toBe(closed);
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  screen.app.press("G");
+  for (let i = 0; i < 12 && fgOf(screen, "const line499") !== KEYWORD; i += 1) screen.text();
+  expect(fgOf(screen, "const line499")).toBe(KEYWORD);
+  expect(codeLinesRead() - closed).toBe(500);
+});
+
+test("a new head keeps an open file's tokens for the same blob and reads a new blob again", async () => {
+  await highlighted();
+  const current = { sha: CODE_SHA };
+  const oldReadme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const newReadme = readmeOf("# New\n\nNew body.", "README.md", NEXT_SHA);
+  const thirdSha = "c".repeat(40);
+  const thirdReadme = readmeOf("# Third\n\nThird body.", "README.md", thirdSha);
+  const bodyOf = (name: string): string => `${Array.from({ length: 1200 }, (_, i) => `const ${name}${i} = ${i};`).join("\n")}\n`;
+  const oldBody = bodyOf("old");
+  const newBody = bodyOf("new");
+  const oldEntry = { path: "app.ts", kind: "file" as const, sha: "old-sha", size: oldBody.length };
+  const newEntry = { path: "app.ts", kind: "file" as const, sha: "new-sha", size: newBody.length };
+  const server = headServer(current);
+  const screen = await liveCode(branchTransport(server), {
+    columns: 120,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: oldReadme, trees: { [CODE_SHA]: fileTree([oldEntry]) } },
+  });
+  screen.store.putBlobContents("acme/busy", "old-sha", { kind: "text", text: oldBody });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  screen.app.press("G");
+  for (let i = 0; i < 20 && fgOf(screen, "const old1199") !== KEYWORD; i += 1) screen.text();
+  expect(fgOf(screen, "const old1199")).toBe(KEYWORD);
+
+  screen.store.putReadme("acme/busy", NEXT_SHA, newReadme);
+  screen.store.putCommitTree("acme/busy", NEXT_SHA, fileTree([oldEntry]));
+  server.head = { name: "main", sha: NEXT_SHA };
+  current.sha = NEXT_SHA;
+  const same = await screen.pollText();
+  expect(same).toContain("main @ b2c3d4e");
+  expect(fgOf(screen, "const old1199")).toBe(KEYWORD);
+
+  screen.store.putBlobContents("acme/busy", "new-sha", { kind: "text", text: newBody });
+  screen.store.putReadme("acme/busy", thirdSha, thirdReadme);
+  screen.store.putCommitTree("acme/busy", thirdSha, fileTree([newEntry]));
+  server.head = { name: "main", sha: thirdSha };
+  current.sha = thirdSha;
+  await screen.pollText();
+  expect(fgOf(screen, "const new1199")).toBe(PLAIN);
+  for (let i = 0; i < 20 && fgOf(screen, "const new1199") !== KEYWORD; i += 1) screen.text();
+  expect(screen.app.screen().join("\n")).toContain("const new1199");
+  expect(fgOf(screen, "const new1199")).toBe(KEYWORD);
 });
 
 test("resizing an open file keeps the first line on screen", async () => {

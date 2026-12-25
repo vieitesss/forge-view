@@ -258,6 +258,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
   const apply = (contents: FileContents | null): void => {
     if (open === null) return;
     if (contents === null) return;
+    ink = null;
     if (contents.kind === "text") {
       if (open.entry.kind === "symlink") {
         setState({ kind: "notice", message: `symlink to ${contents.text.replace(/[\r\n]+$/u, "")}` });
@@ -323,6 +324,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     open = null;
     layout = null;
     widest = null;
+    ink = null;
   }
 
   /** Starts or applies the open entry's contents, from the cache, the back-off or GitHub. */
@@ -363,6 +365,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     }
     generation += 1;
     reading = false;
+    ink = null;
     open.entry = entry;
     open.target = commit;
     loadEntry(entry, true);
@@ -381,6 +384,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     };
     layout = null;
     widest = null;
+    ink = null;
   }
 
   function openFile(entry: TreeEntry, path: string, commit: string): void {
@@ -390,6 +394,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     }
     generation += 1;
     reading = false;
+    ink = null;
     open = { path, commit, target: commit, entry, state: { kind: "loading", waiting: true } };
     scroll.top = 0;
     scroll.left = 0;
