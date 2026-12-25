@@ -105,20 +105,23 @@ Repository is watched — and the footer says the same.
 ## Repository view
 
 The view opens on Code, the README of the default branch, drawn as Markdown in one pane under the
-tabs. It draws the cached README at once and reads the head and then its README from GitHub in the
-background; the old README stays until the new one lands. The top-right corner names the commit on
+tabs below 150 columns; at 150 columns or wider the Files pane draws beside it in the left column.
+It draws the cached README at once and reads the head and then its README from GitHub in the
+background; the old README stays until the new one lands. The Files tree reads after the README and
+is kept from the cache; a new tree keeps the folders the owner opened open and the cursor on the
+same path, at about the same height. The top-right corner names the commit on
 screen before the data age (`main @ abc1234 · fetched 4s ago`). A commit with no README, a repository
 with no commits, an untracked repository, a README too large to inline and a failed read each say so
 in the pane (a failed read keeps what was drawn and names the failure).
 
 | Key | Action |
 |---|---|
-| `enter`, `l` | open the Item (PRs and Issues tabs) |
+| `enter`, `l` | open the Item (PRs and Issues tabs); in the Files tree, `l` unfolds a folder |
 | `1`/`2`/`3`, `gp`/`gi` | switch between the Code, PRs and Issues tabs (`gp`/`gi` reach PRs and Issues) |
-| `j`/`k`, `d`/`u`, `gg`/`G` | scroll the README on Code (`j`/`k`, `d`/`u`, `gg`/`G` as under Everywhere) |
+| `j`/`k`, `d`/`u`, `gg`/`G` | move in a list or the Files tree, or scroll the README on Code (`j`/`k`, `d`/`u`, `gg`/`G` as under Everywhere) |
 | `L` | open the focused Item's Links list, over the Preview |
 | `t` | open the focused Item's Labels list, over the Preview |
-| `tab` / `shift+tab` | switch focus between the list and the Preview |
+| `tab` / `shift+tab` | switch focus between the list and the Preview, or between the Files pane and the README on Code at 150 columns or wider |
 | `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
 | `w` | wrap the README's or Preview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, shared with the Overview; on by default) |
 | `←` / `→` | step the README's or Preview's code sideways by 4 columns while wrapping is off; the prose around it stays put |
@@ -127,6 +130,34 @@ in the pane (a failed read keeps what was drawn and names the failure).
 | `x` | untrack the repository, after `Untrack owner/name? y/n` |
 | `o` | open the focused Item or README on GitHub |
 | `y` | copy the link to the focused Item or README |
+
+### Code
+
+At 150 columns or wider the Files pane sits beside the README; below 150 columns it is not drawn and
+its keys do nothing. Hiding the pane folds it to its title line in place; hiding it with no other
+left pane leaves a one-cell rail offering `F`. With the keys on the README, `tab` moves them to the
+Files tree; with the keys in the tree, `tab` moves them back. The tree's width is the one the Item
+page and the Diff remember.
+
+| Key | Action |
+|---|---|
+| `F` | at 150 columns or wider, show or hide the Files pane (remembered); showing it from the rail restores the divider |
+| `gf` | at 150 columns or wider, focus the Files tree, showing it when hidden |
+| `go` / `gd` | at 150 columns or wider, focus the README |
+| `tab` / `shift+tab` | at 150 columns or wider while the Files pane shows, switch focus between the Files pane and the README; on the rail it does nothing |
+| `<` / `>` / `=` | at 150 columns or wider while the Files pane shows, narrow the left column by 4 columns, widen it by 4 columns, or reset it to its share (remembered; not on the rail) |
+| mouse drag on the divider | at 150 columns or wider while the Files pane shows, press the left button on the blank column between Files and the README and drag to resize the left column (remembered) |
+
+### Code, Files focused
+
+With the keys in the Files tree, `j`/`k`, `d`/`u` and `gg`/`G` move as under Everywhere; `space`
+and `l` work on folders, and `h` walks up the tree folding as it goes.
+
+| Key | Action |
+|---|---|
+| `space` | fold or unfold the folder |
+| `l` | unfold the folder |
+| `h` | close an open folder, or go to the folder that holds the row |
 
 ## Item page
 

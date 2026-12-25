@@ -17,7 +17,7 @@ import type { PaneSink } from "./encode.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
 import { drawMarkdownBody, keyScrollBody, type ScrollBody } from "./scroll-body.ts";
-import type { Intent, RefreshPoller } from "./screen.ts";
+import { EVERYWHERE, type HelpEntry, type HelpSection, type Intent, type RefreshPoller } from "./screen.ts";
 import { createWideColumn, isWide, pageRect } from "./wide-page.ts";
 import { keepWrap, wrapOf } from "./wrap.ts";
 
@@ -42,6 +42,15 @@ export interface CodeTab {
   checked(check: DefaultBranchCheck): void;
   /** The commit whose README is on screen, or null while none is. */
   shownHead(): DefaultBranchHead | null;
+  /** What the footer says on the Code tab: the focused pane's keys, the wide column's own keys
+   * where they work, then the app's common tail. */
+  hints(): string;
+  /** Every key the Code tab answers, for `?`, in the sections the keymap names. */
+  help(): readonly HelpSection[];
+  /** Ends a divider drag when the Code tab stops drawing the divider. */
+  endDrag(): void;
+  /** Whether the Code tab wants the terminal's mouse reports: only while the divider shows. */
+  wantsMouse(): boolean;
 }
 
 /** The one-line states, and the README that replaces them once a commit's README is on screen. */
@@ -78,7 +87,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     store: deps.store,
     hasFiles: () => true,
     diffView: () => null,
-    forgetChord: () => {},
+    forgetChord: () => chord.forget(),
   });
   let view: CodeView = { kind: "loading" };
   let error: string | null = null;
@@ -87,6 +96,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   let refreshScheduled = false;
   let readmeSettled = false;
   let columns = 0;
+  let regime: boolean | null = null;
   let reading = false;
   /** A read that failed retries on the next head check, even when the head has not moved. */
   let retryRead = false;
@@ -163,6 +173,29 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     return view.kind === "no-commits" ? NO_COMMITS : null;
   }
 
+  /** Puts the keys and the next `g` on the README. */
+  const focusReadme = (): void => {
+    column.setFocus("diff");
+    chord.forget();
+  };
+
+  /** Carries the page across the 150-column line, putting the keys back on the README. */
+  const alignRegime = (wide: boolean): void => {
+    if (regime === wide) return;
+    if (regime !== null) focusReadme();
+    regime = wide;
+  };
+
+  /** The pane with the keys is the Files tree, drawn beside the README. */
+  function filesFocused(): boolean {
+    return isWide(columns) && column.focus === "files" && column.filesShown();
+  }
+
+  /** Whether the Files pane is drawn beside the README. */
+  function filesShown(): boolean {
+    return isWide(columns) && column.filesShown();
+  }
+
   /** Draws the page: the Files pane beside the README on a wide page, or the README alone. */
   function draw(frame: Frame, box: Rect, log: PaneSink): void {
     if (!cacheRead) readCache();
@@ -182,10 +215,17 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       }
     }
     columns = frame.rect.columns;
+    const wide = isWide(columns);
+    alignRegime(wide);
+    // A drag the Code tab left mid-air, hidden or narrowed below 150 columns, ends with the divider.
+    if (!wide || !column.columnShown()) column.endDrag();
     syncWrap();
     syncFiles();
     let readmeBox = box;
-    if (isWide(columns)) {
+    if (wide) {
+      const before = column.focus;
+      column.settleFocus();
+      if (column.focus !== before) chord.forget();
       const layout = column.columnOf(pageRect(frame, box));
       if (layout.rail !== null) drawRail(frame, layout.rail, ["F"]);
       if (layout.files !== null) {
@@ -193,14 +233,14 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
           drawClosedTab(frame, layout.files, FILES_TITLE);
           log.open("tree", layout.files, { t: paneTitleWords(FILES_TITLE) });
         } else {
-          files.draw(frame, layout.files, log, filesWord());
+          files.draw(frame, layout.files, log, filesWord(), column.focus === "files");
         }
       }
       readmeBox = layout.right;
     }
     const title = titleOf();
     log.open("code", readmeBox, { bd: "s", t: title });
-    const inner = drawPane(frame, readmeBox, { title, focused: true });
+    const inner = drawPane(frame, readmeBox, { title, focused: !filesFocused() });
     const failure =
       error === null || inner.rows <= 0
         ? []
@@ -234,17 +274,48 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
 
   function key(input: Key, frame: Frame, showTab: (tab: "prs" | "issues") => boolean): boolean | Intent {
     const plain = !input.ctrl && !input.alt;
+    columns = frame.rect.columns;
+    const wide = isWide(columns);
+    alignRegime(wide);
+    if (wide) column.settleFocus();
+    if (input.name === "mouse") return wide && column.mouseKey(input, frame);
+    // Any key that is not the mouse ends a divider drag, so a key like `?` or `/` opening its box
+    // over Code and closing again cannot leave the drag waiting for a release.
+    column.endDrag();
     const answer = chord.feed(input);
     if (answer === "held") return true;
     if (answer === "gg") {
+      if (wide && filesFocused()) return files.top();
       scroll.top = 0;
       return true;
     }
     if (answer === "second" && plain) {
+      // Code has no History pane, so `gh` is consumed here rather than reaching the app's `h` or
+      // the tree below it.
+      if (input.text === "h") return true;
       if (input.text === "p") return showTab("prs");
       if (input.text === "i") return showTab("issues");
+      if (wide) {
+        if (input.text === "o" || input.text === "d") {
+          focusReadme();
+          return true;
+        }
+        if (input.text === "f") return column.focusLeft("files");
+      } else if (input.text === "o" || input.text === "d" || input.text === "f") {
+        return true;
+      }
     }
-    if (keyScrollBody(scroll, input, rememberWrap)) return true;
+    if (wide && plain && input.text === "1") {
+      focusReadme();
+      return true;
+    }
+    // The column answers F, tab and the width keys wherever the keys sit at 150 columns or wider.
+    if (wide && column.paneKey(input, frame)) return true;
+    if (wide && filesFocused()) {
+      if (files.key(input)) return true;
+    } else if (keyScrollBody(scroll, input, rememberWrap)) {
+      return true;
+    }
     if (plain && input.alone) {
       const url = urlOf();
       if (input.text === "o" && url !== null) {
@@ -340,11 +411,96 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     }
   }
 
+  /** What the footer says on the Code tab: the focused pane's keys, the wide column's own keys
+   * where they work, then the app's common tail. `o y link` and `R reload` are the tail's, as on every
+   * screen. */
+  function hints(): string {
+    if (!isWide(columns)) return ["j/k scroll", "d/u page", "gg/G ends", "w wrap", "1/2/3 gp/gi", "x untrack"].join(" · ");
+    if (filesFocused()) {
+      return ["j/k move", "space fold", "l unfold", "h climb", "tab", "F files", "gf files", "go/gd", "< > =", "x untrack"].join(" · ");
+    }
+    const keys = ["j/k scroll", "d/u page", "gg/G ends", "w wrap"];
+    if (filesShown()) keys.push("tab");
+    keys.push("F files", "gf files", "go/gd");
+    if (filesShown()) keys.push("< > =", "1/2/3 gp/gi");
+    else keys.push("1/2/3 gp/gi", "x untrack");
+    return keys.join(" · ");
+  }
+
+  /** This tab's keys, grouped as the keymap groups them: the ones every screen answers, then the
+   * Repository view's own, as the Code tab takes them. */
+  function help(): readonly HelpSection[] {
+    const wide = isWide(columns);
+    const focused = filesFocused();
+    return [
+      {
+        name: EVERYWHERE,
+        entries: [
+          ["j k, ↑ ↓", focused ? "move in the tree" : "scroll the README"],
+          ["d u, ctrl-d ctrl-u", "half a page"],
+          ["gg / G", focused ? "first / last row" : "first line / last line"],
+          ["/", "open Search"],
+          ["R", "reload the default branch and this repository"],
+          ["?", "this help (? or esc closes it)"],
+          ["q h esc", "back"],
+          ["ctrl-c", "quit"],
+        ],
+      },
+      {
+        name: "Repository view",
+        entries: [
+          ["1 2 3, gp gi", "Code / PRs / Issues"],
+          ...(focused
+            ? []
+            : ([
+                ["w", "wrap the README's code, or cut it"],
+                ["← →", "step the README's code sideways"],
+              ] as HelpEntry[])),
+          ["x", "untrack this repository"],
+          ["o", "open the README on GitHub"],
+          ["y", "copy the README's link"],
+        ] as HelpEntry[],
+      },
+      ...(wide
+        ? [
+            {
+              name: "Code",
+              entries: [
+                ...(filesShown()
+                  ? [["tab / shift+tab", "switch between the Files pane and the README"]] as HelpEntry[]
+                  : []),
+                ["F", "show or hide the Files pane (remembered)"],
+                ["gf", "focus the Files tree, showing it when hidden"],
+                ["go / gd", "focus the README"],
+                ...(filesShown() ? [["< > =", "narrow, widen or reset the left column"]] as HelpEntry[] : []),
+              ] as HelpEntry[],
+            },
+          ]
+        : []),
+      ...(focused
+        ? [
+            {
+              name: "Code, Files focused",
+              entries: [
+                ["space", "fold or unfold the folder"],
+                ["l", "unfold the folder"],
+                ["h", "close an open folder, or go to the folder that holds the row"],
+              ] as HelpEntry[],
+            },
+          ]
+        : []),
+    ];
+  }
+
   return {
     draw,
     key,
     refresh,
     checked,
     shownHead,
+    hints,
+    help,
+    endDrag: () => column.endDrag(),
+    wantsMouse: () => isWide(columns) && column.columnShown(),
   };
 }
