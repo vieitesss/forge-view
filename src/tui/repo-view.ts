@@ -214,8 +214,8 @@ export function repoScreen(deps: RepoDeps): Screen {
    * Items are drawn and scrolled past, never focused. */
   const itemOf = (stop: RepoRow | null): Item | null => (stop?.kind === "item" ? stop.row.item : null);
 
-  /** Every row this screen draws now, from the store and the poller as they stand. */
-  function modelOf(): Model {
+  /** Every row one list tab draws now, from the store and the poller as they stand. */
+  function modelOf(tab: Tab): Model {
     const cached = deps.store.getRepo(deps.repo);
     const error = deps.poller.status().repos.find((each) => each.repo === deps.repo)?.lastError ?? null;
     if (!cached) {
@@ -228,18 +228,21 @@ export function repoScreen(deps: RepoDeps): Screen {
       return { rows, counts: null, fetchedAt: null };
     }
     const value = cached.value;
-    const shown = state.list[state.tab];
-    const items = rowsOf(value, state.tab, shown);
+    const shown = state.list[tab];
+    const items = rowsOf(value, tab, shown);
     // Only an Issue is pinned, and the pin is this list's mark: Home names its Pinned Issues with a
     // label instead, so nothing else draws it.
     const isPinned = (row: ItemRow): boolean => row.item.kind === "issue" && deps.store.isPinned(deps.repo, row.item.number);
     const rows: RepoRow[] = items.map((row) => ({ kind: "item", row, pinned: isPinned(row) }) as const);
     if (error) rows.push({ kind: "error", error });
-    if (!items.length) rows.push({ kind: "empty", message: emptyOf(state.tab, shown) });
+    if (!items.length) rows.push({ kind: "empty", message: emptyOf(tab, shown) });
     if (shown === "closed") rows.push({ kind: "window" });
     return {
       rows,
-      counts: { prs: countOf(value, "prs", state.list.prs), issues: countOf(value, "issues", state.list.issues) },
+      counts: {
+        prs: countOf(value, "prs", state.list.prs),
+        issues: countOf(value, "issues", state.list.issues),
+      },
       fetchedAt: cached.fetchedAt,
     };
   }
@@ -252,12 +255,11 @@ export function repoScreen(deps: RepoDeps): Screen {
     deps.poller.refreshMissing([deps.repo], () => deps.redraw());
   }
 
-  /** Draws the repository's body and says how old the listing it drew is. */
-  function draw(frame: Frame, body: Rect): string | null {
+  /** Draws a list tab's body and says how old the listing it drew is. */
+  function drawList(frame: Frame, body: Rect, tab: Tab): string | null {
     const now = deps.clock();
-    const model = modelOf();
+    const model = modelOf(tab);
     fetchMissing(model.fetchedAt);
-    log.clear();
 
     // The tab row stands over the list alone: the Preview's box starts under it, level with the
     // list's box, so the two panes line up as they do on Home. It loses exactly the tab row's height.
@@ -275,12 +277,18 @@ export function repoScreen(deps: RepoDeps): Screen {
     const labelsBoxed = labels.box(frame, paneBox, item);
     // The pane names the list the tab on screen shows, in the same words the tab strip uses: `Open
     // PRs` over a `PRs · open` tab. Another tab, or the other list of this one, renames the pane.
-    pane.draw(frame, { list, preview }, model.rows, now, `${LIST_NAME[state.list[state.tab]]} ${TAB_NAME[state.tab]}`, log);
+    pane.draw(frame, { list, preview }, model.rows, now, `${LIST_NAME[state.list[tab]]} ${TAB_NAME[tab]}`, log);
     links.draw(frame, linksBoxed, log);
     labels.draw(frame, labelsBoxed, log);
 
     // A repository outside the Allowlist has nothing coming: the corner does not say loading.
     return isTracked() ? cornerText(deps.poller.status(), model.fetchedAt, state.reloading, now) : null;
+  }
+
+  /** Draws the repository's body for the active tab and says how old what it drew is. */
+  function draw(frame: Frame, body: Rect): string | null {
+    log.clear();
+    return drawList(frame, body, state.tab);
   }
 
   /** The tab strip: each tab's number, name, list and count, the active one inverse, drawn as the
@@ -307,7 +315,7 @@ export function repoScreen(deps: RepoDeps): Screen {
 
   /** Applies the screen's own keys: the ones every screen answers are the app's. */
   function key(input: Key, frame: Frame): boolean | Intent {
-    const model = modelOf();
+    const model = modelOf(state.tab);
     const stop = pane.focusedStop(model.rows).stop;
     const focused = stop?.kind === "item" ? stop.row : null;
     const item = itemOf(stop);
