@@ -360,6 +360,32 @@ test("the wide column's own keys flip panes, walk them with Tab and move the wid
   expect(column.widthSetting()).toBe("48");
 });
 
+test("a page with no History has no History pane, ignores H, and lays Files out alone", () => {
+  const store = settingsOf();
+  const frame = frameOf(150);
+  const column = createWideColumn({ store, hasFiles: () => true, diffView: () => null, forgetChord: () => {} });
+
+  expect(column.historyShown()).toBe(false);
+  expect(column.paneKey(key("H"), frame)).toBe(false);
+  column.setHistoryShown(true);
+
+  const layout = column.columnOf({ x: 0, y: 0, columns: 148, rows: 8 });
+  expect(layout.history).toBeNull();
+  expect(layout.historyFolded).toBe(false);
+  expect(layout.files).toEqual({ x: 0, y: 0, columns: 44, rows: 8 });
+  expect(layout.right).toEqual({ x: 45, y: 0, columns: 103, rows: 8 });
+
+  // Files hidden leaves only the rail, with the key to bring Files back.
+  expect(column.paneKey(key("F"), frame)).toBe(true);
+  expect(column.filesShown()).toBe(false);
+  expect(column.columnShown()).toBe(false);
+  expect(store.values.get(DIFF_TREE_SETTING)).toBe("hidden");
+  const rail = column.columnOf({ x: 0, y: 0, columns: 148, rows: 8 });
+  expect(rail.rail).toEqual({ x: 0, y: 0, columns: 1, rows: 8 });
+  expect(rail.edge).toBeNull();
+  expect(rail.files).toBeNull();
+});
+
 test("the narrow page's openDiffPane opens the Diff tab and gives the keys to the tree or patch", () => {
   const store = settingsOf({ [DIFF_TREE_SETTING]: "hidden" });
   const order: string[] = [];
