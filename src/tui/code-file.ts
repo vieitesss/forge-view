@@ -7,8 +7,9 @@ import type { Clock } from "../clock.ts";
 import { fileContents, fileContentsNow } from "../file-contents.ts";
 import { RateLimited, type FileContents, type GhTransport, type TreeEntry } from "../github/index.ts";
 import type { Store } from "../store/index.ts";
-import { TAB_MARK, TAB_WIDTH, cellsWidth, cutCells, nextWrapRow, unitAt, type Cut } from "./cells.ts";
+import { cellsWidth, cutCells, nextWrapRow } from "./cells.ts";
 import { drawWord } from "./chrome.ts";
+import { drawInked } from "./draw-ink.ts";
 import type { PaneSink } from "./encode.ts";
 import { pageOf } from "./page.ts";
 import { keyScrollBody, type ScrollBody } from "./scroll-body.ts";
@@ -134,52 +135,6 @@ export interface CodeFile {
   top(): true;
   /** Draws the body into `rect`, and says how many rows its scroll leaves above and below. */
   draw(frame: Frame, rect: Rect, log: PaneSink): { above: number; below: number };
-}
-
-/** A tab and the characters after it, as the Diff draws them: the tab mark and three spaces, cut
- * inside the tab as the pane's edge asks. */
-function drawPlainCode(
-  frame: Frame,
-  x: number,
-  y: number,
-  slice: Cut,
-  muted: StyleInput,
-  clip: Rect,
-): void {
-  const { text: value } = slice;
-  const width = slice.width;
-  if (value === "" || width <= 0) return;
-  const base = frame.styles.style({});
-  const arrow = frame.styles.style(muted);
-  let offset = 0;
-  let remaining = width;
-  let first = true;
-  while (offset < value.length && remaining > 0) {
-    const unit = unitAt(value, offset);
-    if (unit.tab) {
-      const head = first ? slice.skip : 0;
-      let show = Math.min(TAB_WIDTH - head, remaining);
-      if (show <= 0) break;
-      if (head === 0) {
-        text(frame, x, y, TAB_MARK, arrow, clip);
-        x += 1;
-        show -= 1;
-        remaining -= 1;
-      }
-      if (show > 0) {
-        text(frame, x, y, " ".repeat(show), base, clip);
-        x += show;
-        remaining -= show;
-      }
-    } else {
-      if (unit.width > remaining) break;
-      text(frame, x, y, value.slice(offset, unit.end), base, clip);
-      x += unit.width;
-      remaining -= unit.width;
-    }
-    offset = unit.end;
-    first = false;
-  }
 }
 
 export function createCodeFile(deps: CodeFileDeps): CodeFile {
@@ -393,6 +348,8 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     const codeX = rect.x + numberColumns + 1;
     const columns = Math.max(0, rect.columns - numberColumns - 1);
     const muted = frame.theme.muted;
+    const base: StyleInput = {};
+    const tone = (input: StyleInput): number => frame.styles.style(input);
     const gutter = frame.styles.style(muted);
     const lines = state.lines;
     const laid = layoutOf(lines, columns);
@@ -415,7 +372,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
         const step = nextWrapRow(source, from, columns);
         if (rowInLine === 0) text(frame, rect.x, y, String(lineIndex + 1).padStart(numberColumns), gutter, rect);
         const cut = cutCells(step.text, 0, columns);
-        drawPlainCode(frame, codeX, y, cut, muted, rect);
+        drawInked(frame, codeX, y, cut, null, tone, base, muted, rect);
         const whole = step.text.length > LOG_LINE_CAP ? truncate(step.text, LOG_LINE_CAP) : step.text;
         log.line(cut.text, cut.text === step.text ? undefined : whole);
         if (lineIndex + 1 < lines.length && laid.starts![lineIndex + 1] === row + 1) {
@@ -428,7 +385,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
         const source = lines[row]!;
         text(frame, rect.x, y, String(row + 1).padStart(numberColumns), gutter, rect);
         const cut = cutCells(source, scroll.left, columns);
-        if (columns > 0) drawPlainCode(frame, codeX, y, cut, muted, rect);
+        if (columns > 0) drawInked(frame, codeX, y, cut, null, tone, base, muted, rect);
         const whole = source.length > LOG_LINE_CAP ? truncate(source, LOG_LINE_CAP) : source;
         log.line(cut.text, cut.text === source ? undefined : whole);
       }
