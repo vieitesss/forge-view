@@ -2503,6 +2503,35 @@ test("a new Code tree keeps split and merged rows' folds, and starts new folders
     expect(screen.text()).toContain("z.ts");
   }
 
+  // An open outer folder and a closed inner one merge into one folded row.
+  {
+    const { screen, server, current } = await openTree(twoRows);
+    screen.app.press("space");
+    screen.app.press("j");
+    expect(screen.text()).toContain("b/");
+    expect(screen.text()).not.toContain("y.ts");
+    const after = await advanceHead(screen, server, current, oneRow);
+    expect(after).toContain("a/b/");
+    expect(after).not.toContain("y.ts");
+    expect(after).not.toContain("z.ts");
+  }
+
+  // A closed outer folder with an open inner one merge into one folded row too.
+  {
+    const { screen, server, current } = await openTree(twoRows);
+    screen.app.press("space");
+    screen.app.press("j");
+    screen.app.press("space");
+    expect(screen.text()).toContain("y.ts");
+    screen.app.press("k");
+    screen.app.press("space");
+    expect(screen.text()).not.toContain("y.ts");
+    const after = await advanceHead(screen, server, current, oneRow);
+    expect(after).toContain("a/b/");
+    expect(after).not.toContain("y.ts");
+    expect(after).not.toContain("z.ts");
+  }
+
   // A new top-level folder and one under an open folder both start folded.
   {
     const { screen, server, current } = await openTree(["a/x.ts"]);
