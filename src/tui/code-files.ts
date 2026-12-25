@@ -15,7 +15,7 @@ import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
 import type { RefreshPoller } from "./screen.ts";
 
-/** The Files pane's title on the Code tab: `F` opens it on a wide page, as `4` opens the Item's. */
+/** The Files pane's title on the Code tab, as `4` is the Item's. */
 export const FILES_TITLE: TabTitle = { number: "F", words: "Files" };
 
 const LOADING = "loading…";
@@ -66,10 +66,10 @@ interface LoadedTree {
 /** The Files pane's read state: the tree on screen, the read on its way, and the failure to retry. */
 export interface CodeFiles {
   /** Reads the cache for the commit on screen and starts a miss's read when `ready` (the README has
-   * settled and no head read is in flight) and the page is wide; called on every draw so a width
-   * change picks up a cached tree at once. */
-  sync(headSha: string | null, wide: boolean, ready: boolean): void;
-  /** Starts the tree read for `sha` after its README landed, when the page is wide. */
+   * settled and no head read is in flight); called on every draw so a cached tree is picked up at
+   * once. */
+  sync(headSha: string | null, ready: boolean): void;
+  /** Starts the tree read for `sha` after its README landed. */
   readAfterReadme(sha: string): void;
   /** Retries a failed tree read for `sha` on the next head check. */
   retry(sha: string): void;
@@ -90,7 +90,6 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
   let failedMessage: string | null = null;
   let reading: string | null = null;
   let wanted: string | null = null;
-  let wide = false;
   let generation = 0;
 
   const isTracked = (): boolean => deps.store.trackedRepositories().includes(deps.repo);
@@ -174,10 +173,9 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
     }
   }
 
-  function sync(headSha: string | null, nextWide: boolean, ready: boolean): void {
-    wide = nextWide;
+  function sync(headSha: string | null, ready: boolean): void {
     wanted = headSha;
-    if (!wide || headSha === null || !isTracked()) return;
+    if (headSha === null || !isTracked()) return;
     if (loaded?.sha === headSha || reading === headSha) return;
     if (adoptCached(headSha)) return;
     if (ready && failedFor !== headSha) void startRead(headSha);
@@ -185,7 +183,7 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
 
   function readAfterReadme(sha: string): void {
     wanted = sha;
-    if (!wide || !isTracked()) return;
+    if (!isTracked()) return;
     if (loaded?.sha === sha) {
       failedFor = null;
       failedMessage = null;

@@ -22,8 +22,8 @@ Everywhere outside a text field. The overlay keeps the keys that reach past the 
 | `h`, `esc` | go back by popping the navigation stack (Home does nothing; in History and Diff, `h` acts inside the pane and `esc` goes back) |
 | `J`/`K` | scroll the Preview one line |
 | `D`/`U` | scroll the Preview half a page |
-| `1`/`2`/`3`/`4` | switch tabs or panes: `1`/`2`/`3` on the Repository view (Code, PRs, Issues); on the Item page at every width (and on the Local branch page), `1`/`3` switch the right pane (an Issue has only Overview) and `2`/`4` focus the left column's History and Files (an Issue has only History) |
-| `tab` / `shift+tab` | switch focus between the panes: the list and the Preview, the Item page's drawn panes at every width, the Diff's panes Files, Diff and History, or the Local branch page's History, Files and right pane at every width; `shift+tab` walks a cycle backwards |
+| `1`/`2`/`3`/`4` | switch tabs or panes: `1`/`2`/`3` on the Repository view (Code, PRs, Issues); on the Item page and Local branch page at every width, `1`/`3` switch the right pane (an Issue has only Overview) and `2`/`4` focus the left column's History and Files (an Issue has only History) |
+| `tab` / `shift+tab` | switch focus between the panes: the list and the Preview, the Files pane and the README on Code, the Item page's drawn panes at every width, the Diff's panes Files, Diff and History, or the Local branch page's History, Files and right pane at every width; `shift+tab` walks a cycle backwards |
 | `o` | open the thing under the cursor on GitHub |
 | `y` | copy a link to the thing under the cursor |
 | `p` | pin or unpin the focused issue (Home unpins a Pinned Issue; Repository view, Search results, and Item page pin or unpin) |
@@ -104,8 +104,8 @@ Repository is watched — and the footer says the same.
 
 ## Repository view
 
-The view opens on Code, the README of the default branch, drawn as Markdown in one pane under the
-tabs below 150 columns; at 150 columns or wider the Files pane draws beside it in the left column.
+The view opens on Code, the README of the default branch, drawn as Markdown in the right pane under
+the tabs, with the Files pane beside it in the left column at every width.
 It draws the cached README at once and reads the head and then its README from GitHub in the
 background; the old README stays until the new one lands. The Files tree reads after the README and
 is kept from the cache; a new tree keeps the folders the owner opened open and the cursor on the
@@ -121,7 +121,7 @@ in the pane (a failed read keeps what was drawn and names the failure).
 | `j`/`k`, `d`/`u`, `gg`/`G` | move in a list or the Files tree, or scroll the README on Code (`j`/`k`, `d`/`u`, `gg`/`G` as under Everywhere) |
 | `L` | open the focused Item's Links list, over the Preview |
 | `t` | open the focused Item's Labels list, over the Preview |
-| `tab` / `shift+tab` | switch focus between the list and the Preview, or between the Files pane and the README on Code at 150 columns or wider |
+| `tab` / `shift+tab` | switch focus between the list and the Preview, or between the Files pane and the README on Code |
 | `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
 | `w` | wrap the README's or Preview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, shared with the Overview; on by default) |
 | `←` / `→` | step the README's or Preview's code sideways by 4 columns while wrapping is off; the prose around it stays put |
@@ -133,20 +133,19 @@ in the pane (a failed read keeps what was drawn and names the failure).
 
 ### Code
 
-At 150 columns or wider the Files pane sits beside the README; below 150 columns it is not drawn and
-its keys do nothing. Hiding the pane folds it to its title line in place; hiding it with no other
-left pane leaves a one-cell rail offering `F`. With the keys on the README, `tab` moves them to the
-Files tree; with the keys in the tree, `tab` moves them back. The tree's width is the one the Item
-page and the Diff remember.
+The Files pane sits beside the README at every width. Hiding the pane folds it to its title line in
+place; hiding it with no other left pane leaves a one-cell rail offering `F`. With the keys on the
+README, `tab` moves them to the Files tree; with the keys in the tree, `tab` moves them back. The
+tree's width is the one the Item page and the Diff remember.
 
 | Key | Action |
 |---|---|
-| `F` | at 150 columns or wider, show or hide the Files pane (remembered); showing it from the rail restores the divider |
-| `gf` | at 150 columns or wider, focus the Files tree, showing it when hidden |
-| `go` / `gd` | at 150 columns or wider, focus the README |
-| `tab` / `shift+tab` | at 150 columns or wider while the Files pane shows, switch focus between the Files pane and the README; on the rail it does nothing |
-| `<` / `>` / `=` | at 150 columns or wider while the Files pane shows, narrow the left column by 4 columns, widen it by 4 columns, or reset it to its share (remembered; not on the rail) |
-| mouse drag on the divider | at 150 columns or wider while the Files pane shows, press the left button on the blank column between Files and the README and drag to resize the left column (remembered) |
+| `F` | show or hide the Files pane (remembered); showing it from the rail restores the divider |
+| `gf` | focus the Files tree, showing it when hidden |
+| `go` / `gd` | focus the README |
+| `tab` / `shift+tab` | while the Files pane shows, switch focus between the Files pane and the README; on the rail it does nothing |
+| `<` / `>` / `=` | while the Files pane shows, narrow the left column by 4 columns, widen it by 4 columns, or reset it to its share (remembered; not on the rail) |
+| mouse drag on the divider | while the Files pane shows, press the left button on the blank column between Files and the README and drag to resize the left column (remembered) |
 
 ### Code, Files focused
 
