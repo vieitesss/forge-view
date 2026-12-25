@@ -227,9 +227,6 @@ const KEPT_FOR_TESTS: ReadonlyArray<{ path: string; name: string }> = [
   { path: "src/tui/diff-view.ts", name: "measuredBreaks" },
   { path: "src/tui/diff-view.ts", name: "measuredHeights" },
   { path: "src/tui/markdown.ts", name: "fencedLinesRead" },
-  // These wait for the Repository view's Code tab (#82) to use them; remove each when it does.
-  // This waits for the Repository view's Files pane (#82) to use it; remove it when it does.
-  { path: "src/commit-tree.ts", name: "commitTree" },
   // This waits for the Repository view's Files pane (#82) to use it; remove it when it does.
   { path: "src/file-contents.ts", name: "fileContents" },
 ];

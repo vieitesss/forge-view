@@ -6,6 +6,7 @@ import { issue, listing, pr } from "../fixtures.ts";
 import {
   RateLimited,
   probeDefaultBranchHead,
+  type CommitTree,
   type DefaultBranchHead,
   type GhRequest,
   type GhResponse,
@@ -207,12 +208,23 @@ const readmeAnswer = (readme: Readme | null): GhResponse =>
     ? jsonAnswer("not found", 404)
     : jsonAnswer({ path: readme.path, content: readme.text === null ? null : Buffer.from(readme.text).toString("base64"), html_url: readme.htmlUrl });
 
+/** A GitHub tree answer for paths: paths ending in `/` are folders, the rest files. */
+const rawTree = (paths: readonly string[], truncated = false) => ({
+  tree: paths.map((path) =>
+    path.endsWith("/")
+      ? { path: path.slice(0, -1), mode: "040000", sha: "dir-sha" }
+      : { path, mode: "100644", sha: `${path}-sha`, size: 1 },
+  ),
+  truncated,
+});
+
 /** A fake GitHub that answers the default branch head, its READMEs and commits, recording every
  * request. `onRequest` may answer one itself, as a failure or a gate the test opens later. */
 const branchTransport = (options: {
   requests: GhRequest[];
   head?: DefaultBranchHead | null;
   readmes?: Record<string, Readme | null>;
+  trees?: Record<string, ReturnType<typeof rawTree> | null>;
   onRequest?: (request: GhRequest) => GhResponse | Promise<GhResponse> | undefined;
 }): GhTransport =>
   async (request) => {
@@ -222,6 +234,11 @@ const branchTransport = (options: {
     if (request.path === "graphql") return headAnswer(options.head === undefined ? BRANCH_HEAD : options.head);
     const ref = /^repos\/acme\/busy\/readme\?ref=(.+)$/.exec(request.path)?.[1];
     if (ref !== undefined) return readmeAnswer(options.readmes?.[ref] ?? null);
+    const treeRef = /^repos\/acme\/busy\/git\/trees\/([^?]+)\?recursive=1$/.exec(request.path)?.[1];
+    if (treeRef !== undefined) {
+      const tree = options.trees?.[treeRef];
+      return tree === undefined || tree === null ? jsonAnswer("not found", 404) : jsonAnswer(tree);
+    }
     if (request.path.startsWith("repos/acme/busy/commits/")) return jsonAnswer({ sha: CODE_SHA });
     return jsonAnswer("not found", 404);
   };
@@ -241,7 +258,7 @@ const openCode = async (
     columns?: number;
     rows?: number;
     debug?: boolean;
-    cached?: { head: DefaultBranchHead | null; readme?: Readme | null };
+    cached?: { head: DefaultBranchHead | null; readme?: Readme | null; trees?: Record<string, CommitTree> };
     onBackOff?: (error: RateLimited) => void;
     store?: Store;
     clock?: ReturnType<typeof fakeClock>;
@@ -263,6 +280,7 @@ const openCode = async (
     if ("readme" in setup.cached && setup.cached.head !== null) {
       screen.store.putReadme("acme/busy", setup.cached.head.sha, setup.cached.readme ?? null);
     }
+    for (const [sha, tree] of Object.entries(setup.cached.trees ?? {})) screen.store.putCommitTree("acme/busy", sha, tree);
   }
   screen.text();
   screen.app.press("r");
@@ -1909,6 +1927,76 @@ test("a failed head read retries on the next check even when the head has not mo
   expect(server.requests.map((request) => request.path)).toEqual([COMMITS_PATH, "graphql"]);
   expect(retried).toContain("Old body.");
   expect(retried).not.toContain("could not refresh");
+});
+
+test("Code at 150 columns reads the commit's tree after its README, then from the cache", async () => {
+  const requests: GhRequest[] = [];
+  const cachedReadme = readmeOf("# README\n\nBody.");
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    trees: { [CODE_SHA]: rawTree(["README.md", "src/", "src/app.ts"]) },
+  });
+  const screen = await openCode(transport, { columns: 150, rows: 24 });
+  await screen.tick();
+
+  const treePaths = (): string[] => requests.filter((request) => request.path.includes("/git/trees/")).map((request) => request.path);
+  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+    "POST graphql",
+    `GET repos/acme/busy/readme?ref=${CODE_SHA}`,
+    `GET repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`,
+  ]);
+  expect(screen.store.getCommitTree("acme/busy", CODE_SHA)?.value.entries.map((entry) => entry.path)).toEqual(["README.md", "src", "src/app.ts"]);
+
+  const second = await openCode(transport, { columns: 150, rows: 24, store: screen.store, clock: screen.clock });
+  await second.tick();
+  expect(treePaths()).toHaveLength(1);
+});
+
+test("Code requests no tree below 150 columns, and reads it once widened to 150", async () => {
+  const requests: GhRequest[] = [];
+  const cachedReadme = readmeOf("# README\n\nBody.");
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    trees: { [CODE_SHA]: rawTree(["README.md", "src/", "src/app.ts"]) },
+  });
+  const screen = await openCode(transport, { columns: 149, rows: 24, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+  await screen.tick();
+  const treePaths = (): string[] => requests.filter((request) => request.path.includes("/git/trees/")).map((request) => request.path);
+  expect(treePaths()).toEqual([]);
+  expect(screen.store.getCommitTree("acme/busy", CODE_SHA)).toBeNull();
+
+  screen.app.resize(150, 24);
+  screen.text();
+  await screen.tick();
+  expect(treePaths()).toEqual([`repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`]);
+  expect(screen.store.getCommitTree("acme/busy", CODE_SHA)).not.toBeNull();
+});
+
+test("the Files tree read waits for the README read to settle", async () => {
+  const requests: GhRequest[] = [];
+  const gate = deferred<GhResponse>();
+  const cachedReadme = readmeOf("# README\n\nBody.");
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    trees: { [CODE_SHA]: rawTree(["README.md", "src/", "src/app.ts"]) },
+    onRequest: (request) => (request.path.includes(`/readme?ref=${CODE_SHA}`) ? gate.promise : undefined),
+  });
+  const screen = await openCode(transport, { columns: 150, rows: 24 });
+  const pending = (await screen.tick()).join("\n");
+  const treePaths = (): string[] => requests.filter((request) => request.path.includes("/git/trees/")).map((request) => request.path);
+  expect(pending).not.toContain("Body.");
+  expect(treePaths()).toEqual([]);
+
+  gate.resolve(readmeAnswer(cachedReadme));
+  const landed = (await screen.tick()).join("\n");
+  expect(landed).toContain("Body.");
+  expect(treePaths()).toEqual([`repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`]);
 });
 
 test("Code's pane fills the body under the tabs at every width", async () => {
