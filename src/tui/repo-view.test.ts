@@ -32,6 +32,7 @@ import { NF } from "./icons.ts";
 import { LIGHT } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import { repoScreen } from "./repo-view.ts";
+import { searchScreen } from "./search-screen.ts";
 import type { ItemOpener, LocalBranchOpener } from "./screen.ts";
 
 interface Screen {
@@ -137,6 +138,20 @@ const show = (
     quit: () => {},
     clock,
     mouse: (on) => mouse.push(on),
+    search: (under) =>
+      searchScreen(
+        {
+          store,
+          poller,
+          clock,
+          open,
+          redraw: () => redraw(),
+          item: openItem,
+          localBranch: localBranchStub,
+          githubTransport: options.githubTransport ?? NO_COMMITS,
+        },
+        under,
+      ),
     ...(options.debug === true
       ? { debug: { sink: (fileName: string, text: string) => written.push({ fileName, text }), settings: () => tuiSettings(store) } }
       : {}),
@@ -2731,6 +2746,34 @@ test("a drag on Code's divider sets the width, and ends when the divider goes aw
   expect(codeDivider(screen)).toBe(edge);
   screen.app.input(`\x1b[<0;${edge + 10};10m`);
   expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("48");
+});
+
+test("a key that opens Help or Search ends a drag on Code's divider", async () => {
+  const readme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["src/", "src/app.ts", "README.md"]);
+  const store = openStore(":memory:", fakeClock());
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: tree } },
+  });
+  const start = codeDivider(screen);
+  expect(start).toBe(46);
+
+  for (const key of ["?", "/"]) {
+    // A press holds the divider, then a key opens Help or Search over Code and closes it again.
+    screen.app.input(`\x1b[<0;${start};10M`);
+    screen.app.press(key);
+    screen.app.press("escape");
+    screen.screen();
+    // The drag ended with that key: a later drag moves nothing and a release stores no width.
+    screen.app.input(`\x1b[<32;${start + 4};10M`);
+    screen.screen();
+    expect(codeDivider(screen)).toBe(start);
+    screen.app.input(`\x1b[<0;${start + 4};10m`);
+    expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBeNull();
+  }
 });
 
 test("Code asks for the mouse only while its divider shows, at 150 columns on Code", async () => {

@@ -279,6 +279,9 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     alignRegime(wide);
     if (wide) column.settleFocus();
     if (input.name === "mouse") return wide && column.mouseKey(input, frame);
+    // Any key that is not the mouse ends a divider drag, so a key like `?` or `/` opening its box
+    // over Code and closing again cannot leave the drag waiting for a release.
+    column.endDrag();
     const answer = chord.feed(input);
     if (answer === "held") return true;
     if (answer === "gg") {
