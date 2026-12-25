@@ -1,0 +1,216 @@
+// The Repository view's Code tab Files pane: one commit's whole file tree, read from the cache
+// first and from GitHub only on a miss, after the README of the same commit has settled.
+
+import { text, wrap, type Frame, type Rect } from "tui";
+
+import type { Clock } from "../clock.ts";
+import { commitTree } from "../commit-tree.ts";
+import type { CommitTree, GhTransport, TreeEntry } from "../github/index.ts";
+import { RateLimited } from "../github/index.ts";
+import type { Store } from "../store/index.ts";
+import { drawPane, drawWord, paneTitleWords, type TabTitle } from "./chrome.ts";
+import type { PaneSink } from "./encode.ts";
+import { buildTree, drawTreeRows, treeRows, type TreeNode, type TreeRow, type TreeScroll } from "./file-tree.ts";
+import { palette } from "./palette.ts";
+import type { RefreshPoller } from "./screen.ts";
+
+/** The Files pane's title on the Code tab: `F` opens it on a wide page, as `4` opens the Item's. */
+export const FILES_TITLE: TabTitle = { number: "F", words: "Files" };
+
+const LOADING = "loading…";
+const SHORTENED = "GitHub shortened this list; some files are missing.";
+
+/** What the Files pane reads: the cache, the poller that takes a rate limit, and the transport and
+ * clock the tree read runs through. */
+export interface CodeFilesDeps {
+  store: Store;
+  repo: string;
+  poller: RefreshPoller;
+  clock: Clock;
+  redraw: () => void;
+  githubTransport?: GhTransport;
+}
+
+/** One commit's tree as the pane holds it, built once when the tree lands or the cache serves it. */
+interface LoadedTree {
+  sha: string;
+  tree: TreeNode<TreeEntry>[];
+  rows: TreeRow<TreeEntry>[];
+  closed: Set<string>;
+  scroll: TreeScroll;
+  truncated: boolean;
+}
+
+/** The Files pane's read state: the tree on screen, the read on its way, and the failure to retry. */
+export interface CodeFiles {
+  /** Reads the cache for the commit on screen and starts a miss's read when `ready` (the README has
+   * settled and no head read is in flight) and the page is wide; called on every draw so a width
+   * change picks up a cached tree at once. */
+  sync(headSha: string | null, wide: boolean, ready: boolean): void;
+  /** Starts the tree read for `sha` after its README landed, when the page is wide. */
+  readAfterReadme(sha: string): void;
+  /** Retries a failed tree read for `sha` on the next head check. */
+  retry(sha: string): void;
+  /** Drops the tree when the repository has no commits or is no longer tracked. */
+  clear(): void;
+  /** Draws the pane: the tree, or the word that stands in its place; `baseWord` overrides the tree
+   * when the page has no commit to show. */
+  draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null): void;
+}
+
+export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
+  let loaded: LoadedTree | null = null;
+  let failedFor: string | null = null;
+  let failedMessage: string | null = null;
+  let reading: string | null = null;
+  let wanted: string | null = null;
+  let wide = false;
+  let generation = 0;
+
+  const isTracked = (): boolean => deps.store.trackedRepositories().includes(deps.repo);
+
+  function foldAllFolders(nodes: readonly TreeNode<TreeEntry>[], closed: Set<string>): void {
+    for (const node of nodes) {
+      if (node.kind !== "folder") continue;
+      closed.add(node.path);
+      foldAllFolders(node.children, closed);
+    }
+  }
+
+  function adopt(sha: string, tree: CommitTree): void {
+    const closed = new Set<string>();
+    const leaves = tree.entries.filter((entry) => entry.kind !== "folder").map((entry) => ({ path: entry.path, entry }));
+    const nodes = buildTree(leaves);
+    foldAllFolders(nodes, closed);
+    loaded = { sha, tree: nodes, rows: treeRows(nodes, closed), closed, scroll: { cursor: 0, top: 0, page: 1 }, truncated: tree.truncated };
+    failedFor = null;
+    failedMessage = null;
+  }
+
+  /** Adopts the cached tree for `sha` when there is one; true when it did. */
+  function adoptCached(sha: string): boolean {
+    const cached = deps.store.getCommitTree(deps.repo, sha);
+    if (cached === null) return false;
+    adopt(sha, cached.value);
+    return true;
+  }
+
+  async function startRead(sha: string): Promise<void> {
+    if (deps.poller.status().backedOffUntil !== null) {
+      // No tree request leaves while the poller is backed off. Remember the tree wants a read so
+      // the first head check after the back-off retries it.
+      if (failedFor !== sha) {
+        failedFor = sha;
+        failedMessage = null;
+      }
+      return;
+    }
+    const mine = ++generation;
+    reading = sha;
+    failedFor = null;
+    failedMessage = null;
+    try {
+      const tree = await commitTree(deps.store, deps.repo, sha, deps.githubTransport, deps.clock);
+      if (mine !== generation || wanted !== sha || tree === null) return;
+      adopt(sha, tree);
+    } catch (failure) {
+      if (mine !== generation || wanted !== sha) return;
+      if (failure instanceof RateLimited) deps.poller.backOff(failure);
+      failedFor = sha;
+      failedMessage = failure instanceof Error ? failure.message : String(failure);
+    } finally {
+      if (mine === generation) {
+        reading = null;
+        deps.redraw();
+      }
+    }
+  }
+
+  function sync(headSha: string | null, nextWide: boolean, ready: boolean): void {
+    wide = nextWide;
+    wanted = headSha;
+    if (!wide || headSha === null || !isTracked()) return;
+    if (loaded?.sha === headSha || reading === headSha) return;
+    if (adoptCached(headSha)) return;
+    if (ready && failedFor !== headSha) void startRead(headSha);
+  }
+
+  function readAfterReadme(sha: string): void {
+    wanted = sha;
+    if (!wide || !isTracked()) return;
+    if (loaded?.sha === sha) {
+      failedFor = null;
+      failedMessage = null;
+      return;
+    }
+    if (adoptCached(sha)) return;
+    if (reading !== sha) void startRead(sha);
+  }
+
+  function retry(sha: string): void {
+    if (failedFor !== sha) return;
+    wanted = sha;
+    if (loaded?.sha === sha) {
+      failedFor = null;
+      failedMessage = null;
+      deps.redraw();
+      return;
+    }
+    if (adoptCached(sha)) {
+      deps.redraw();
+      return;
+    }
+    if (reading !== sha) void startRead(sha);
+  }
+
+  function clear(): void {
+    generation += 1;
+    loaded = null;
+    failedFor = null;
+    failedMessage = null;
+    reading = null;
+    wanted = null;
+  }
+
+  function draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null): void {
+    const border = paneTitleWords(FILES_TITLE);
+    const roomy = box.columns >= 3 && box.rows >= 3;
+    log.open("tree", box, roomy ? { bd: "s", t: border } : {});
+    const inner = roomy ? drawPane(frame, box, { title: FILES_TITLE, focused: false }) : box;
+    if (inner.rows <= 0 || inner.columns <= 0) return;
+    if (baseWord !== null) {
+      drawWord(frame, inner, baseWord, log);
+      return;
+    }
+    if (loaded === null) {
+      if (failedFor !== null && failedFor === wanted && failedMessage !== null) {
+        drawWord(frame, inner, `could not load the files: ${failedMessage}`, log, "bad");
+      } else {
+        drawWord(frame, inner, LOADING, log);
+      }
+      return;
+    }
+    const notes: { words: string; tone: "bad" | "wait" }[] = [];
+    if (failedFor !== null && failedFor === wanted && loaded.sha !== wanted && failedMessage !== null) {
+      notes.push({ words: `could not load the files: ${failedMessage}`, tone: "bad" });
+    }
+    if (loaded.truncated) notes.push({ words: SHORTENED, tone: "wait" });
+    const noteLines = notes
+      .flatMap((note) => wrap(note.words, inner.columns).map((line) => ({ line, tone: note.tone })))
+      .slice(0, inner.rows);
+    const rowsHeight = inner.rows - noteLines.length;
+    if (rowsHeight > 0) {
+      drawTreeRows(frame, inner, loaded.rows, loaded.closed, loaded.scroll, inner.y, rowsHeight, false, {
+        row: (node, folded) => log.line(node.kind === "folder" ? [`${node.label}/`, folded ? "folded" : "open"] : node.path),
+      });
+      log.at({ cur: loaded.scroll.cursor });
+    }
+    noteLines.forEach((note, offset) => {
+      const style = frame.styles.style({ fg: palette().tone[note.tone] });
+      text(frame, inner.x, inner.y + rowsHeight + offset, note.line, style, inner);
+      log.line(note.line);
+    });
+  }
+
+  return { sync, readAfterReadme, retry, clear, draw };
+}

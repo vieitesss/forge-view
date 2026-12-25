@@ -155,8 +155,9 @@ export interface WideColumnStore {
 /** What the wide column needs from its page. */
 export interface WideColumnOptions {
   store: WideColumnStore;
-  /** The store key History's shown or hidden choice is kept under. */
-  historySetting: string;
+  /** The store key History's shown or hidden choice is kept under; absent when the page has no
+   * History pane at all, as the Repository view's Code tab does. */
+  historySetting?: string;
   /** Whether this page has a Files pane: a PR's Diff, or a branch's files. */
   hasFiles: () => boolean;
   /** The page's current Diff view, if it has one: the keys on Files and the Diff are its own focus. */
@@ -219,9 +220,13 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
   /** The pane with the keys at 150 columns or wider. */
   let focus: WidePane = "diff";
 
+  /** Whether the page has a History pane at all. */
+  const hasHistory = (): boolean => options.historySetting !== undefined;
+
   /** Whether the left History pane shows at `WIDE_COLUMNS` or wider: the store's choice, read each
    * time, since a page pushed over this one can change it. */
-  const historyShown = (): boolean => options.store.setting(options.historySetting) !== "hidden";
+  const historyShown = (): boolean =>
+    options.historySetting !== undefined && options.store.setting(options.historySetting) !== "hidden";
 
   /** Whether the Files pane exists and shows: a page's, and the store's choice, which the Diff's own
    * tree shares. */
@@ -235,7 +240,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     const files = options.hasFiles() ? (filesShown() ? "shown" : "folded") : "absent";
     return leftColumn(area, {
       width: treeColumnsFor(area.columns, widthSetting()),
-      history: historyShown() ? "shown" : "folded",
+      history: !hasHistory() ? "absent" : historyShown() ? "shown" : "folded",
       files,
       focus,
     });
@@ -254,7 +259,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
   /** Shows or hides the left History pane, remembering the choice; hiding the pane with the keys
    * puts them on the right pane. */
   const setHistoryShown = (shown: boolean): void => {
-    if (historyShown() === shown) return;
+    if (options.historySetting === undefined || historyShown() === shown) return;
     options.store.putSetting(options.historySetting, shown ? "shown" : "hidden");
     if (!shown && focus === "history") setFocus("diff");
   };
@@ -272,6 +277,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
   /** Puts the keys on a left pane, showing it when hidden; the right pane does not move. */
   const focusLeft = (to: "history" | "files"): true => {
     if (to === "files" && !options.hasFiles()) return true;
+    if (to === "history" && !hasHistory()) return true;
     if (to === "history") setHistoryShown(true);
     else setFilesShown(true);
     setFocus(to);
@@ -281,7 +287,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
 
   /** Moves the keys off a left pane that is hidden or absent, onto the right pane. */
   const settleFocus = (filesExist: boolean = options.hasFiles()): void => {
-    if (!historyShown() && focus === "history") setFocus("diff");
+    if ((!hasHistory() || !historyShown()) && focus === "history") setFocus("diff");
     if ((!filesExist || !filesShown()) && focus === "files") setFocus("diff");
   };
 
@@ -344,7 +350,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
 
   const paneKey = (input: Key, frame: Frame): boolean => {
     const plain = !input.ctrl && !input.alt;
-    if (plain && input.alone && input.text === "H") {
+    if (plain && input.alone && input.text === "H" && hasHistory()) {
       setHistoryShown(!historyShown());
       return true;
     }

@@ -10,13 +10,15 @@ import { defaultBranchHead, readme as readReadme } from "../default-branch.ts";
 import { RateLimited, type DefaultBranchHead, type GhTransport, type Readme } from "../github/index.ts";
 import type { DefaultBranchCheck } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
-import { drawPane, drawPaneMarks } from "./chrome.ts";
+import { drawClosedTab, drawPane, drawPaneMarks, drawRail, drawWord, paneTitleWords } from "./chrome.ts";
 import { gChord } from "./chord.ts";
+import { createCodeFiles, FILES_TITLE } from "./code-files.ts";
 import type { PaneSink } from "./encode.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
 import { drawMarkdownBody, keyScrollBody, type ScrollBody } from "./scroll-body.ts";
 import type { Intent, RefreshPoller } from "./screen.ts";
+import { createWideColumn, isWide, pageRect } from "./wide-page.ts";
 import { keepWrap, wrapOf } from "./wrap.ts";
 
 /** What the Code tab reads and writes: the store it caches in, the poller that fills the repository
@@ -64,10 +66,27 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     leftmost: 0,
   };
   const chord = gChord();
+  const files = createCodeFiles({
+    store: deps.store,
+    repo: deps.repo,
+    poller: deps.poller,
+    clock: deps.clock,
+    redraw: deps.redraw,
+    githubTransport: deps.githubTransport,
+  });
+  const column = createWideColumn({
+    store: deps.store,
+    hasFiles: () => true,
+    diffView: () => null,
+    forgetChord: () => {},
+  });
   let view: CodeView = { kind: "loading" };
   let error: string | null = null;
   let cacheRead = false;
   let requested = false;
+  let refreshScheduled = false;
+  let readmeSettled = false;
+  let columns = 0;
   let reading = false;
   /** A read that failed retries on the next head check, even when the head has not moved. */
   let retryRead = false;
@@ -79,6 +98,8 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     view = { kind: "untracked" };
     error = null;
     retryRead = false;
+    readmeSettled = false;
+    files.clear();
   }
 
   /** Reads the cache once, on the first draw: the head's README if it was kept, else whatever the
@@ -105,9 +126,11 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     }
     if (cached.value === null) {
       view = { kind: "no-readme", head: head.value };
+      readmeSettled = true;
       return;
     }
     view = { kind: "readme", head: head.value, readme: cached.value };
+    readmeSettled = true;
   }
 
   /** Keeps the body's wrapping in step with the store's shared setting, as the Preview does. */
@@ -116,17 +139,6 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     if (wrap === scroll.wrap) return;
     scroll.wrap = wrap;
     scroll.left = 0;
-  }
-
-  /** One line in the pane's place: loading, no README, no commits, untracked or the README too
-   * large to inline. Wrapped to the pane and recorded as it is drawn. */
-  function drawState(frame: Frame, pane: Rect, message: string, log: PaneSink): void {
-    if (pane.rows <= 0 || pane.columns <= 0) return;
-    const muted = frame.styles.style(frame.theme.muted);
-    for (const [offset, line] of wrap(message, pane.columns).slice(0, pane.rows).entries()) {
-      text(frame, pane.x, pane.y + offset, line, muted, pane);
-      log.line(line);
-    }
   }
 
   /** The README on screen, as its path for the pane's title: the pane has no README yet to name. */
@@ -139,21 +151,56 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     return view.kind === "readme" ? view.readme.htmlUrl : null;
   }
 
+  /** Keeps the Files pane's tree in step with the commit on screen and the width drawn. */
+  function syncFiles(): void {
+    const head = shownHead();
+    files.sync(head?.sha ?? null, isWide(columns), readmeSettled && !(refreshScheduled || reading));
+  }
+
+  /** What the Files pane says when the repository has no commit's tree to show. */
+  function filesWord(): string | null {
+    if (view.kind === "untracked") return "not tracked";
+    return view.kind === "no-commits" ? NO_COMMITS : null;
+  }
+
+  /** Draws the page: the Files pane beside the README on a wide page, or the README alone. */
   function draw(frame: Frame, box: Rect, log: PaneSink): void {
     if (!cacheRead) readCache();
     // An untracked repository is drawn as untracked at once, even if it left the Allowlist after
     // this view opened, and no read is started for it.
-    if (!isTracked()) view = { kind: "untracked" };
+    if (!isTracked()) resetUntracked();
     if (!requested) {
       requested = true;
       // Entering the view draws the cached content first; the read starts after this frame's turn,
       // as the poller's own missing-repository fetch does.
-      if (isTracked()) setImmediate(() => void refresh());
+      if (isTracked()) {
+        refreshScheduled = true;
+        setImmediate(() => {
+          refreshScheduled = false;
+          void refresh();
+        });
+      }
     }
+    columns = frame.rect.columns;
     syncWrap();
+    syncFiles();
+    let readmeBox = box;
+    if (isWide(columns)) {
+      const layout = column.columnOf(pageRect(frame, box));
+      if (layout.rail !== null) drawRail(frame, layout.rail, ["F"]);
+      if (layout.files !== null) {
+        if (layout.filesFolded) {
+          drawClosedTab(frame, layout.files, FILES_TITLE);
+          log.open("tree", layout.files, { t: paneTitleWords(FILES_TITLE) });
+        } else {
+          files.draw(frame, layout.files, log, filesWord());
+        }
+      }
+      readmeBox = layout.right;
+    }
     const title = titleOf();
-    log.open("code", box, { bd: "s", t: title });
-    const inner = drawPane(frame, box, { title, focused: true });
+    log.open("code", readmeBox, { bd: "s", t: title });
+    const inner = drawPane(frame, readmeBox, { title, focused: true });
     const failure =
       error === null || inner.rows <= 0
         ? []
@@ -162,7 +209,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
 
     if (view.kind === "readme" && view.readme.text !== null) {
       drawMarkdownBody(scroll, frame, body, view.readme.text, lines, log);
-      drawPaneMarks(frame, box, { title, above: scroll.top, below: scroll.max - scroll.top });
+      drawPaneMarks(frame, readmeBox, { title, above: scroll.top, below: scroll.max - scroll.top });
     } else {
       const message =
         view.kind === "readme"
@@ -174,7 +221,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
               : view.kind === "untracked"
                 ? "not tracked"
                 : LOADING;
-      drawState(frame, body, message, log);
+      drawWord(frame, body, message, log);
     }
     if (failure.length > 0) {
       const bad = frame.styles.style({ fg: palette().tone.bad });
@@ -241,6 +288,8 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       error = null;
       deps.redraw();
     }
+    const head = shownHead();
+    if (head !== null && isWide(columns)) files.retry(head.sha);
   }
 
   async function refresh(): Promise<void> {
@@ -264,6 +313,8 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         view = { kind: "no-commits" };
         error = null;
         retryRead = false;
+        readmeSettled = false;
+        files.clear();
         return;
       }
       const next = await readReadme(deps.store, deps.repo, head.sha, deps.githubTransport, deps.clock);
@@ -277,6 +328,8 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       view = next === null ? { kind: "no-readme", head } : { kind: "readme", head, readme: next };
       error = null;
       retryRead = false;
+      readmeSettled = true;
+      files.readAfterReadme(head.sha);
     } catch (failure) {
       if (failure instanceof RateLimited) deps.poller.backOff(failure);
       error = failure instanceof Error ? failure.message : String(failure);

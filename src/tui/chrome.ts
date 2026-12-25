@@ -8,6 +8,7 @@ import type { Clock } from "../clock.ts";
 import { ago } from "../home.ts";
 import type { Tone } from "../marks.ts";
 import type { PollerStatus } from "../poller/index.ts";
+import type { PaneSink } from "./encode.ts";
 import { palette } from "./palette.ts";
 import type { HelpSection } from "./screen.ts";
 
@@ -216,6 +217,18 @@ export function drawPane(frame: Frame, rect: Rect, pane: Pane): Rect {
     }
   }
   return inner;
+}
+
+/** One wrapped message in a pane's body, in `tone`'s ink when given and muted otherwise, recorded as
+ * it is drawn. */
+export function drawWord(frame: Frame, rect: Rect, words: string, log: PaneSink, tone: "muted" | "bad" | "wait" = "muted"): void {
+  if (rect.rows <= 0 || rect.columns <= 0) return;
+  const style = tone === "muted" ? frame.theme.muted : { fg: palette().tone[tone] };
+  const ink = frame.styles.style(style);
+  for (const [offset, line] of wrap(words, rect.columns).slice(0, rect.rows).entries()) {
+    text(frame, rect.x, rect.y + offset, line, ink, rect);
+    log.line(line);
+  }
 }
 
 /** A tab's title, as its open pane and the closed line in its place both draw it: the number that
