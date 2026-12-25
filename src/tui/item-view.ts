@@ -9,18 +9,14 @@ import { text, truncate, widthOf, wrap, type Frame, type Key, type Rect } from "
 import type { Clock } from "../clock.ts";
 import {
   behindBase,
-  defaultTransport,
   GHOST_AUTHOR,
   type BranchUpdateResult,
   type ChangedFile,
-  type Commit,
-  type CommitFiles,
   type GhTransport,
   type Item,
   type ItemDetail,
   type MergeState,
 } from "../github/index.ts";
-import { commitFiles } from "../commit-files.ts";
 import { ago } from "../home.ts";
 import type { Tone } from "../marks.ts";
 import { BASE_ANCHOR, commentsOn, commentsOnCommit, notesOn, openNote, type DiffComment } from "../notes.ts";
@@ -64,6 +60,7 @@ import {
 } from "./diff-view.ts";
 import { boxesOf } from "./diff-notes.ts";
 import { ALL_CHANGES, scopeKey, scopeWords, type DiffScope } from "./diff-scope.ts";
+import { createCommitDiffs } from "./commit-diff.ts";
 import { paneLog, type PaneRow, type PaneSink } from "./encode.ts";
 import type { FloatingWindow } from "./floating-window.ts";
 import {
@@ -285,9 +282,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     wide: null as boolean | null,
     /** Which changes the Diff shows: the whole pull request, or one commit. */
     scope: ALL_CHANGES as DiffScope,
-    /** Why the commit the Diff asked for did not arrive, by the sha it was asked for: the body says so
-     * until another scope or another `enter` asks again. */
-    commitError: null as { sha: string; message: string } | null,
     /** The Overview body's first line on screen, and how far it can go. */
     top: 0,
     max: 0,
@@ -332,9 +326,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   /** The store's revision when the view's boxes were read (`Store.revision`): a Note or a reply another
    * caller wrote moves it, so the next draw reads the boxes again. */
   let boxesRevision = "";
-  /** The commit reads in flight, by sha: a second `enter` on the same commit waits for the first
-   * instead of asking GitHub for it twice. */
-  const pendingCommits = new Map<string, Promise<void>>();
 
   const detailNow = (): ItemDetail | null => deps.store.getItem(repo, number)?.value ?? null;
   /** The Item the page draws: the detail's once it lands, else the one the repository's listing
@@ -344,22 +335,29 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   /** Whether the Allowlist holds this repository: one outside it is never fetched. */
   const isTracked = (): boolean => deps.store.trackedRepositories().includes(repo);
 
+  /** The page's commit reads: the cache, the reads in flight and the error each left behind. */
+  const commitDiffs = createCommitDiffs({
+    store: deps.store,
+    repo,
+    githubTransport: deps.githubTransport,
+    clock: deps.clock,
+    redraw: deps.redraw,
+    emitNotice,
+  });
+
   /** What the Diff's view was built from: the scope, the files it shows and the commit the links
    * point at. A refresh that says the same thing reuses the view, scroll and all. */
   const stampOf = (detail: ItemDetail, files: readonly ChangedFile[]): string => {
     const commit = state.scope.kind === "commit" ? state.scope.commit.oid : (detail.commits.at(-1)?.oid ?? "");
-    const parent = state.scope.kind === "commit" ? (commitReadOf(state.scope.commit.oid)?.parent ?? "") : "";
+    const parent = state.scope.kind === "commit" ? (commitDiffs.read(state.scope.commit)?.parent ?? "") : "";
     const listed = files.map((file) => `${file.path}\u0000${file.additions}\u0000${file.deletions}\u0000${file.patch ?? ""}`);
     return `${scopeKey(state.scope)}\u0000${commit}\u0000${parent}\u0000${listed.join("\u0001")}`;
   };
 
-  /** A cached commit read, or null while the commit's files have not been fetched. */
-  const commitReadOf = (sha: string): CommitFiles | null => deps.store.getCommitFiles(repo, sha)?.value ?? null;
-
   /** The files the scope's Diff shows: the pull request's own, or the commit's as the cache holds
    * them. Null while a commit's files have not arrived, or when they could not. */
   const scopeFilesOf = (detail: ItemDetail): readonly ChangedFile[] | null =>
-    state.scope.kind === "commit" ? (commitReadOf(state.scope.commit.oid)?.files ?? null) : detail.files;
+    state.scope.kind === "commit" ? (commitDiffs.read(state.scope.commit)?.files ?? null) : detail.files;
 
   /** Switches the page's tab, forgetting the chord and the Diff's half-key state. */
   function showTab(to: Tab): true {
@@ -393,8 +391,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * owner's last choices, made on this page or on another.
    */
   function diffFor(detail: ItemDetail, files: readonly ChangedFile[]): DiffView {
-    const commitSha = state.scope.kind === "commit" ? state.scope.commit.oid : null;
-    const parent = commitSha === null ? null : (commitReadOf(commitSha)?.parent ?? null);
+    const commit = state.scope.kind === "commit" ? state.scope.commit : null;
+    const commitSha = commit?.oid ?? null;
+    const parent = commit === null ? null : (commitDiffs.read(commit)?.parent ?? null);
     const oldAnchor = commitSha === null ? BASE_ANCHOR : parent;
     // The boxes are the store's Notes and the GitHub Comments the detail carries. The Notes are stamped
     // with the store's own revision, so a Note or a reply another caller wrote — this front end's or the
@@ -578,42 +577,11 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     return detail === null ? historyTab : refreshHistory(historyTab, detail, detail.item.kind === "pr");
   };
 
-  /** Asks for the commit's changed files through `commitFiles`, which reads the cache for a sha it
-   * already holds and only fetches a new one; the first request for a sha wins and a second `enter`
-   * waits for it. The cache answers the next draw; a failure is the body's to say. */
-  const loadCommit = (commit: Commit): void => {
-    const sha = commit.oid;
-    if (pendingCommits.has(sha)) return;
-    const leaving = (): void => {
-      pendingCommits.delete(sha);
-      if (state.scope.kind === "commit" && state.scope.commit.oid === sha) deps.redraw();
-    };
-    const work = commitFiles(deps.store, repo, sha, deps.githubTransport ?? defaultTransport, deps.clock)
-      .then((files) => {
-        if (files !== null) return;
-        if (state.scope.kind === "commit" && state.scope.commit.oid === sha) {
-          const message = `${repo} is ${NOT_TRACKED}`;
-          state.commitError = { sha, message };
-          emitNotice(errorNotice(deps.clock, `could not load commit: ${message}`));
-        }
-      })
-      .catch((error: unknown) => {
-        if (state.scope.kind === "commit" && state.scope.commit.oid === sha) {
-          const message = error instanceof Error ? error.message : String(error);
-          state.commitError = { sha, message };
-          emitNotice(errorNotice(deps.clock, `could not load commit: ${message}`));
-        }
-      })
-      .finally(leaving);
-    pendingCommits.set(sha, work);
-  };
-
   /** Picks what the Diff shows and, from the History, opens it: All changes or the commit's own files.
-   * A commit already cached draws at once; one not yet read says the page is loading while `loadCommit`
+   * A commit already cached draws at once; one not yet read says the page is loading while the read
    * asks. `enter` on the same commit again asks through `commitFiles` only when it fetched nothing
    * (an error), and otherwise finds the cache. */
   const chooseScope = (next: DiffScope, open: boolean): true => {
-    const sameScope = scopeKey(state.scope) === scopeKey(next);
     const openDiff = (): void => {
       // The two-column page shows the right pane; when the Diff is already there, the keys stay on
       // the History so the owner can pick the next commit without leaving the list.
@@ -629,14 +597,14 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     state.scope = next;
     historyTab.activeKey = scopeKey(next);
     if (next.kind === "commit") {
-      if (!sameScope || state.commitError?.sha === next.commit.oid) state.commitError = null;
+      commitDiffs.show(next.commit);
       if (open) openDiff();
-      loadCommit(next.commit);
+      commitDiffs.ask(next.commit);
       return true;
     }
     // All changes has no read to wait for: the detail already carries its files, and its view comes
     // back from the cache on the next draw.
-    state.commitError = null;
+    commitDiffs.show(null);
     if (open) openDiff();
     return true;
   };
@@ -816,8 +784,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     };
     /** The word a pane says while the Diff's files are not in the cache yet. */
     const diffUnready = (): string => {
-      const sha = state.scope.kind === "commit" ? state.scope.commit.oid : null;
-      const failed = sha !== null && state.commitError?.sha === sha ? state.commitError.message : null;
+      const commit = state.scope.kind === "commit" ? state.scope.commit : null;
+      const failed = commit === null ? null : commitDiffs.errorOf(commit);
       return failed !== null ? `could not load commit: ${failed}` : !isTracked() ? `could not load commit: ${repo} is ${NOT_TRACKED}` : LOADING;
     };
     /** Draws a box with a title and the one word it holds while its data is not there. */

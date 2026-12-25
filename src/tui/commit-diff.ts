@@ -1,0 +1,85 @@
+// A commit's Diff state: its changed files, read from the cache or GitHub, and the error a failed
+// read left behind. A page with a repository and a commit uses it; it knows nothing of an Item.
+
+import type { Clock } from "../clock.ts";
+import { commitFiles } from "../commit-files.ts";
+import { defaultTransport, type Commit, type CommitFiles, type GhTransport } from "../github/index.ts";
+import type { Store } from "../store/index.ts";
+import { errorNotice, type Notice } from "./chrome.ts";
+
+/** What a commit's read needs from the page: where it lives, and how the page hears it landed. */
+export interface CommitDiffDeps {
+  store: Store;
+  repo: string;
+  /** GitHub's transport for the read, and the page's clock for the error notice. */
+  githubTransport?: GhTransport;
+  clock: Clock;
+  /** Asks the page to draw again when a read lands while its commit is still the one shown. */
+  redraw: () => void;
+  /** Hands a timed notice to the app: the page's own, so an error clears a held footer line too. */
+  emitNotice: (notice: Notice) => void;
+}
+
+export interface CommitDiffs {
+  /** The commit's cached row, or null while its files have not been read. */
+  read(commit: Commit): CommitFiles | null;
+  /** Why the commit's read did not arrive, by sha, until the commit is asked for again. */
+  errorOf(commit: Commit): string | null;
+  /** Marks which commit the page shows: a read redraws only while its commit is still that one. */
+  show(commit: Commit | null): void;
+  /** Asks for the commit's changed files through `commitFiles`, which reads the cache for a sha it
+   * already holds and only fetches a new one; the first request for a sha wins and a second `enter`
+   * waits for it. The cache answers the next draw; a failure is the body's to say. */
+  ask(commit: Commit): void;
+}
+
+/** A repository's commit reads: the cache, the reads in flight, and the error each left behind. */
+export function createCommitDiffs(deps: CommitDiffDeps): CommitDiffs {
+  const { store, repo } = deps;
+  /** The reads in flight, by sha: a second `enter` on the same commit waits for the first instead
+   * of asking GitHub for it twice. */
+  const pending = new Map<string, Promise<void>>();
+  /** Why a read failed, by sha, until that commit is asked for again. */
+  const errors = new Map<string, string>();
+  /** The sha of the commit the page shows; a read only redraws the page while its commit is it. */
+  let shown: string | null = null;
+  const read = (commit: Commit): CommitFiles | null => store.getCommitFiles(repo, commit.oid)?.value ?? null;
+  const isShown = (sha: string): boolean => shown === sha;
+
+  const ask = (commit: Commit): void => {
+    const sha = commit.oid;
+    errors.delete(sha);
+    if (pending.has(sha)) return;
+    const leaving = (): void => {
+      pending.delete(sha);
+      if (isShown(sha)) deps.redraw();
+    };
+    const work = commitFiles(store, repo, sha, deps.githubTransport ?? defaultTransport, deps.clock)
+      .then((files) => {
+        if (files !== null) return;
+        if (isShown(sha)) {
+          const message = `${repo} is not tracked`;
+          errors.set(sha, message);
+          deps.emitNotice(errorNotice(deps.clock, `could not load commit: ${message}`));
+        }
+      })
+      .catch((error: unknown) => {
+        if (isShown(sha)) {
+          const message = error instanceof Error ? error.message : String(error);
+          errors.set(sha, message);
+          deps.emitNotice(errorNotice(deps.clock, `could not load commit: ${message}`));
+        }
+      })
+      .finally(leaving);
+    pending.set(sha, work);
+  };
+
+  return {
+    read,
+    errorOf: (commit) => errors.get(commit.oid) ?? null,
+    show: (commit) => {
+      shown = commit?.oid ?? null;
+    },
+    ask,
+  };
+}
