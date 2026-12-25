@@ -1102,6 +1102,35 @@ test("two views of one repository share one default branch check, and a 304 rest
   expect(github.headProbes).toHaveLength(2);
 });
 
+test("a default branch check still out is skipped, and the other watched repositories are checked on schedule", async () => {
+  const { poller, github, timer } = harness(["acme/hang", "acme/good"]);
+  poller.start();
+  github.headProbe = async (repo) =>
+    repo === "acme/hang"
+      ? await new Promise<DefaultBranchProbe>(() => {})
+      : { status: "head", sha: "good", etag: 'W/"good"' };
+  const goodChecks: DefaultBranchCheck[] = [];
+  poller.watchDefaultBranch("acme/hang", () => {});
+
+  timer.tick(PROBE_EVERY_MS);
+  await drain();
+  expect(github.headProbes).toEqual([{ repo: "acme/hang", etag: null }]);
+
+  poller.watchDefaultBranch("acme/good", (check) => goodChecks.push(check));
+  timer.tick(PROBE_EVERY_MS);
+  await drain();
+  expect(github.headProbes).toEqual([
+    { repo: "acme/hang", etag: null },
+    { repo: "acme/good", etag: null },
+  ]);
+  expect(goodChecks).toEqual([{ status: "head", sha: "good" }]);
+
+  timer.tick(PROBE_EVERY_MS);
+  await drain();
+  expect(github.headProbes.filter((probe) => probe.repo === "acme/hang")).toHaveLength(1);
+  expect(github.headProbes.filter((probe) => probe.repo === "acme/good")).toHaveLength(2);
+});
+
 test("a default branch check that meets a rate limit starts the back-off and runs again once it clears", async () => {
   const { poller, github, timer, clock } = harness(["acme/busy"]);
   poller.start();

@@ -615,24 +615,32 @@ export function createPoller(deps: PollerDeps): Poller {
     }
   };
 
-  let checkingBranches = false;
+  /** The repositories whose default branch check is still out, so the next round skips them. */
+  const checkingBranches = new Set<string>();
   const checkDefaultBranches = async (): Promise<void> => {
-    if (checkingBranches || backedOff()) return;
+    if (backedOff()) return;
     const byRepo = new Map<string, WatchedDefaultBranch[]>();
     const trackedRepos = new Set(tracked());
     for (const watch of branchWatches) {
-      if (!trackedRepos.has(watch.repo)) continue;
+      if (!trackedRepos.has(watch.repo) || checkingBranches.has(watch.repo)) continue;
       const watches = byRepo.get(watch.repo) ?? [];
       watches.push(watch);
       byRepo.set(watch.repo, watches);
     }
     if (byRepo.size === 0) return;
-    checkingBranches = true;
-    try {
-      await mapPool([...byRepo], ([repo, watches]) => checkOneDefaultBranch(repo, watches), POLL_CONCURRENCY);
-    } finally {
-      checkingBranches = false;
-    }
+    await mapPool(
+      [...byRepo],
+      async ([repo, watches]) => {
+        if (checkingBranches.has(repo)) return;
+        checkingBranches.add(repo);
+        try {
+          await checkOneDefaultBranch(repo, watches);
+        } finally {
+          checkingBranches.delete(repo);
+        }
+      },
+      POLL_CONCURRENCY,
+    );
   };
 
   /**
