@@ -69,6 +69,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   const files = createCodeFiles({
     store: deps.store,
     repo: deps.repo,
+    poller: deps.poller,
     clock: deps.clock,
     redraw: deps.redraw,
     githubTransport: deps.githubTransport,
@@ -269,6 +270,8 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       error = null;
       deps.redraw();
     }
+    const head = shownHead();
+    if (head !== null && isWide(columns)) files.retry(head.sha);
   }
 
   async function refresh(): Promise<void> {

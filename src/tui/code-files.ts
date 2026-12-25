@@ -4,12 +4,16 @@
 import type { Clock } from "../clock.ts";
 import { commitTree } from "../commit-tree.ts";
 import type { GhTransport } from "../github/index.ts";
+import { RateLimited } from "../github/index.ts";
 import type { Store } from "../store/index.ts";
+import type { RefreshPoller } from "./screen.ts";
 
-/** What the Files pane reads: the cache and the transport and clock the tree read runs through. */
+/** What the Files pane reads: the cache, the poller that takes a rate limit, and the transport and
+ * clock the tree read runs through. */
 export interface CodeFilesDeps {
   store: Store;
   repo: string;
+  poller: RefreshPoller;
   clock: Clock;
   redraw: () => void;
   githubTransport?: GhTransport;
@@ -22,10 +26,13 @@ export interface CodeFiles {
   sync(headSha: string | null, wide: boolean, settled: boolean, busy: boolean): void;
   /** Starts the tree read for `sha` after its README landed, when the page is wide. */
   readAfterReadme(sha: string): void;
+  /** Retries a failed tree read for `sha` on the next head check; true when it answered. */
+  retry(sha: string): boolean;
 }
 
 export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
   let loadedSha: string | null = null;
+  let failedFor: string | null = null;
   let reading: string | null = null;
   let wanted: string | null = null;
   let wide = false;
@@ -40,8 +47,11 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
       const tree = await commitTree(deps.store, deps.repo, sha, deps.githubTransport, deps.clock);
       if (mine !== generation || wanted !== sha || tree === null) return;
       loadedSha = sha;
-    } catch {
-      // A failed read stays out of the way until the Files pane draws its failure.
+      failedFor = null;
+    } catch (failure) {
+      if (mine !== generation || wanted !== sha) return;
+      if (failure instanceof RateLimited) deps.poller.backOff(failure);
+      failedFor = sha;
     } finally {
       if (mine === generation) {
         reading = null;
@@ -60,12 +70,13 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
       loadedSha = headSha;
       return;
     }
-    if (settled && !busy) void startRead(headSha);
+    if (settled && !busy && failedFor !== headSha) void startRead(headSha);
   }
 
   function readAfterReadme(sha: string): void {
     wanted = sha;
     if (!wide || !isTracked()) return;
+    failedFor = null;
     if (loadedSha === sha) return;
     const cached = deps.store.getCommitTree(deps.repo, sha);
     if (cached !== null) {
@@ -75,5 +86,23 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
     if (reading !== sha) void startRead(sha);
   }
 
-  return { sync, readAfterReadme };
+  function retry(sha: string): boolean {
+    if (failedFor !== sha) return false;
+    wanted = sha;
+    failedFor = null;
+    if (loadedSha === sha) {
+      deps.redraw();
+      return true;
+    }
+    const cached = deps.store.getCommitTree(deps.repo, sha);
+    if (cached !== null) {
+      loadedSha = sha;
+      deps.redraw();
+      return true;
+    }
+    if (reading !== sha) void startRead(sha);
+    return true;
+  }
+
+  return { sync, readAfterReadme, retry };
 }

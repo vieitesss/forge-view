@@ -319,6 +319,8 @@ const liveCode = async (
     cached?: { head: DefaultBranchHead | null; readme?: Readme | null };
     itemAsRepo?: boolean;
     backedOffFor?: number;
+    columns?: number;
+    rows?: number;
   } = {},
 ) => {
   const clock = fakeClock();
@@ -345,7 +347,7 @@ const liveCode = async (
     fetchDefaultBranchProbe: (repo, etag) => probeDefaultBranchHead(repo, etag, transport, clock),
   });
   livePollers.push(poller);
-  const screen = show({ githubTransport: transport, store, clock, poller, itemAsRepo: options.itemAsRepo });
+  const screen = show({ columns: options.columns, rows: options.rows, githubTransport: transport, store, clock, poller, itemAsRepo: options.itemAsRepo });
   poller.start();
   if (options.backedOffFor !== undefined) {
     poller.backOff(new RateLimited(new Date(clock() + options.backedOffFor), "GitHub rate limit: wait"));
@@ -1997,6 +1999,60 @@ test("the Files tree read waits for the README read to settle", async () => {
   const landed = (await screen.tick()).join("\n");
   expect(landed).toContain("Body.");
   expect(treePaths()).toEqual([`repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`]);
+});
+
+test("a failed tree read is tried again on the next head check and kept in the cache", async () => {
+  const requests: GhRequest[] = [];
+  let attempts = 0;
+  const cachedReadme = readmeOf("# README\n\nBody.");
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    trees: { [CODE_SHA]: rawTree(["README.md", "src/", "src/app.ts"]) },
+    onRequest: (request) => {
+      if (request.path === COMMITS_PATH) return jsonAnswer([{ sha: CODE_SHA }], 200, { etag: 'W/"head"' });
+      if (request.path.includes("/git/trees/")) {
+        attempts += 1;
+        if (attempts === 1) return jsonAnswer("tree boom", 500);
+      }
+      return undefined;
+    },
+  });
+  const screen = await liveCode(transport, { columns: 150, rows: 24, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+  const treePaths = (): string[] => requests.filter((request) => request.path.includes("/git/trees/")).map((request) => request.path);
+  expect(treePaths()).toEqual([`repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`]);
+  expect(screen.store.getCommitTree("acme/busy", CODE_SHA)).toBeNull();
+
+  // No redraw asks again: only the next head check retries the failed tree.
+  await screen.flush();
+  expect(treePaths()).toHaveLength(1);
+  await screen.poll();
+  expect(treePaths()).toHaveLength(2);
+  expect(screen.store.getCommitTree("acme/busy", CODE_SHA)).not.toBeNull();
+
+  await screen.poll();
+  expect(treePaths()).toHaveLength(2);
+});
+
+test("a rate-limited tree read backs off the poller and caches nothing", async () => {
+  const requests: GhRequest[] = [];
+  const cachedReadme = readmeOf("# README\n\nBody.");
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    trees: { [CODE_SHA]: rawTree(["README.md", "src/", "src/app.ts"]) },
+    onRequest: (request) =>
+      request.path.includes("/git/trees/")
+        ? jsonAnswer({ message: "API rate limit exceeded" }, 429, { "retry-after": "60" })
+        : undefined,
+  });
+  const screen = await liveCode(transport, { columns: 150, rows: 24, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+
+  expect(requests.filter((request) => request.path.includes("/git/trees/"))).toHaveLength(1);
+  expect(screen.poller.status().backedOffUntil).toEqual(new Date(screen.clock() + 60_000));
+  expect(screen.store.getCommitTree("acme/busy", CODE_SHA)).toBeNull();
 });
 
 test("Code's pane fills the body under the tabs at every width", async () => {
