@@ -802,12 +802,13 @@ test("a left-side Note written on a commit shows inline only on its commit", asy
   expect(lines[outdated + 1]).toContain("a1b2c3d");
 });
 
-test("a commit's files that fail to load say so, and enter asks again", async () => {
-  let fail = true;
+test("a commit's files that fail to load say so, and enter asks again after clearing the error", async () => {
+  const landing: Array<() => void> = [];
   let calls = 0;
   const transport: GhTransport = async (request) => {
     calls += 1;
-    if (fail) return { status: 500, body: "boom", stderr: "boom", headers: {} };
+    if (calls === 1) return { status: 500, body: "boom", stderr: "boom", headers: {} };
+    await new Promise<void>((resolve) => landing.push(resolve));
     const sha = /\/commits\/([^?]+)/.exec(request.path)?.[1] ?? "";
     return {
       status: 200,
@@ -816,7 +817,7 @@ test("a commit's files that fail to load say so, and enter asks again", async ()
       headers: {},
     };
   };
-  const page = show({ columns: 220, rows: 30, githubTransport: transport });
+  const page = show({ columns: 120, rows: 30, githubTransport: transport });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withSecondCommit());
 
@@ -829,11 +830,23 @@ test("a commit's files that fail to load say so, and enter asks again", async ()
   expect(page.text()).toContain("500");
   expect(page.screen().at(-1)).not.toContain("could not load commit");
 
-  // A failure wrote nothing to the cache, so the next `enter` on that commit asks again.
-  fail = false;
+  // The Diff pane itself says the error, not only the notice over it: changing tabs clears the
+  // notice, and the pane still names the failure.
+  page.app.press("2");
+  page.app.press("3");
+  expect(page.text()).toContain("could not load commit");
+  expect(page.text()).not.toContain("╭  Error  ");
+
+  // A failure wrote nothing to the cache, so the next `enter` on that commit asks again, clearing
+  // the error while the retry is in flight and drawing the Diff when it lands.
   page.app.press("2");
   page.app.press("enter");
+  expect(page.text()).toContain("loading…");
+  expect(page.text()).not.toContain("could not load commit");
+  expect(calls).toBe(2);
+  for (const land of landing) land();
   await flush();
   expect(calls).toBe(2);
   expect(page.text()).toContain("only in commit");
+  expect(page.text()).not.toContain("could not load commit");
 });
