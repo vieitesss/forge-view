@@ -17,6 +17,7 @@ interface RawDefaultBranch {
 interface RawReadme {
   path: string;
   content: string;
+  encoding: string;
   html_url: string;
 }
 
@@ -33,7 +34,7 @@ export async function fetchDefaultBranchHead(
   return { name: ref.name, sha: ref.target.oid };
 }
 
-/** The README GitHub picks for a commit, decoded as UTF-8, or null when the commit has none. */
+/** The README GitHub picks for a commit, or null when the commit has none. Its `text` is null when GitHub does not inline it. */
 export async function fetchReadme(
   repo: string,
   sha: string,
@@ -49,7 +50,8 @@ export async function fetchReadme(
   if (raw === null) return null;
   return {
     path: raw.path,
-    text: Buffer.from(raw.content, "base64").toString("utf8"),
+    // GitHub answers `encoding: "none"` with no content for a file over 1 MB; it is still a README.
+    text: raw.encoding === "none" ? null : Buffer.from(raw.content, "base64").toString("utf8"),
     htmlUrl: raw.html_url,
   };
 }

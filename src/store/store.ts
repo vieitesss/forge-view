@@ -90,10 +90,14 @@ export interface Store {
   putDefaultBranchHead(repo: string, head: DefaultBranchHead | null): boolean;
   /**
    * A commit's README, by repository and sha. `value` is null when GitHub answered that the commit
-   * has no README; null when no answer is cached yet.
+   * has no README; null when no answer is cached yet. A README's `text` is null when GitHub does
+   * not inline it (over 1 MB), keeping its path and htmlUrl.
    */
   getReadme(repo: string, sha: string): Cached<Readme | null> | null;
-  /** Stores a commit's README, or null for one GitHub found none; refused (false) outside the Allowlist. */
+  /**
+   * Stores a commit's README, or null for one GitHub found none; refused (false) outside the
+   * Allowlist. A README with null `text` is stored without its content.
+   */
   putReadme(repo: string, sha: string, readme: Readme | null): boolean;
   /** An Item's summary, from whichever of its cached detail and its cached repository listing was fetched last. */
   itemSummary(repo: string, number: number): Item | null;

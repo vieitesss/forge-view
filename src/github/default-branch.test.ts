@@ -44,6 +44,7 @@ test("the README GitHub picks for a commit is read at its sha and decoded as UTF
     requests.push(request);
     return answer({
       path: "docs/README.md",
+      encoding: "base64",
       content: base64,
       html_url: `https://github.com/acme/widgets/blob/${SHA}/docs/README.md`,
     });
@@ -63,6 +64,42 @@ test("a commit with no README answers null for its 404", async () => {
   const transport: GhTransport = async () => answer({ message: "Not Found" }, 404);
 
   expect(await fetchReadme("acme/widgets", SHA, transport)).toBeNull();
+});
+
+test("a README GitHub does not inline is kept with no text, from one request only", async () => {
+  const requests: GhRequest[] = [];
+  const transport: GhTransport = async (request) => {
+    requests.push(request);
+    return answer({
+      path: "README.md",
+      encoding: "none",
+      content: "",
+      html_url: `https://github.com/acme/widgets/blob/${SHA}/README.md`,
+    });
+  };
+
+  expect(await fetchReadme("acme/widgets", SHA, transport)).toEqual({
+    path: "README.md",
+    text: null,
+    htmlUrl: `https://github.com/acme/widgets/blob/${SHA}/README.md`,
+  });
+  expect(requests).toHaveLength(1);
+});
+
+test("an empty README keeps its empty text", async () => {
+  const transport: GhTransport = async () =>
+    answer({
+      path: "README.md",
+      encoding: "base64",
+      content: "",
+      html_url: `https://github.com/acme/widgets/blob/${SHA}/README.md`,
+    });
+
+  expect(await fetchReadme("acme/widgets", SHA, transport)).toEqual({
+    path: "README.md",
+    text: "",
+    htmlUrl: `https://github.com/acme/widgets/blob/${SHA}/README.md`,
+  });
 });
 
 test("any other README failure throws", async () => {
