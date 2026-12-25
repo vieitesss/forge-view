@@ -12,7 +12,7 @@ import type { DefaultBranchCheck } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import { drawClosedTab, drawPane, drawPaneMarks, drawRail, drawWord, paneTitleWords, type Notice, type PaneTitle } from "./chrome.ts";
 import { gChord } from "./chord.ts";
-import { createCodeCommit, commitRects } from "./code-commit.ts";
+import { createCodeCommit } from "./code-commit.ts";
 import { createCodeFile } from "./code-file.ts";
 import { createCodeFiles, FILES_TITLE } from "./code-files.ts";
 import { createCodeHistory, HISTORY_TITLE } from "./code-history.ts";
@@ -328,7 +328,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     }
     const readmeBox = layout.right;
     if (openCommit !== null) {
-      const { diff: diffBox } = commitRects(readmeBox);
+      const diffBox = readmeBox;
       const title = commit.title()!;
       if (commitView === null) {
         wordPane("patch", diffBox, title, commitWord(), column.focus === "diff", commit.error() !== null);

@@ -5593,6 +5593,10 @@ test("Code opens a History commit's Diff beside its files, and enter again reads
   expect(landed).toContain("only in second");
   expect(landed).not.toContain("Cached body.");
   expect(commitCalls).toBe(1);
+  const diffLines = screen.screen();
+  const historyRow = diffLines.findIndex((line) => line.includes("H History"));
+  expect(historyRow).toBeGreaterThanOrEqual(0);
+  expect(diffLines.findIndex((line) => line.includes("commit bbbbbbb"))).toBe(historyRow);
 
   // A second enter on the same commit reads the cache, not GitHub.
   screen.app.press("enter");

@@ -5,7 +5,6 @@
 import type { Clock } from "../clock.ts";
 import type { GhTransport, HistoryCommit } from "../github/index.ts";
 import type { Notice } from "./chrome.ts";
-import type { Rect } from "tui";
 import type { Store } from "../store/index.ts";
 import { createCommitDiffs } from "./commit-diff.ts";
 import type { DiffView } from "./diff-view.ts";
@@ -39,19 +38,6 @@ export interface CodeCommit {
   title(): string | null;
   /** Retries a failed read, unless backed off or already cached. */
   retry(): void;
-}
-
-/** The blank rows left above a commit's Diff for its message, author, age and pull request. */
-export const COMMIT_HEADER_ROWS = 3;
-
-/** The right pane's boxes while a commit is open: the blank header band the next build fills, and
- * the Diff under it. A short pane leaves the whole rect to the Diff. */
-export function commitRects(box: Rect): { header: Rect; diff: Rect } {
-  const rows = box.rows >= 6 ? Math.min(COMMIT_HEADER_ROWS, box.rows - 4) : 0;
-  return {
-    header: { ...box, rows },
-    diff: { ...box, y: box.y + rows, rows: box.rows - rows },
-  };
 }
 
 export function createCodeCommit(deps: CodeCommitDeps): CodeCommit {

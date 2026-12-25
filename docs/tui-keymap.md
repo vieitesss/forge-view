@@ -151,8 +151,7 @@ use the commit's GitHub page, and `esc`/`gr` close an open file or commit as fro
 History commit opens its Diff in the right pane with its changed files in the Files pane, closing an
 open file and keeping the keys in History; its cached files draw at once, otherwise it says
 `loading…`, and a failed read says why in the pane (a rate limit backs off). `R` retries a failed
-commit and a second `enter` on the same commit reads nothing more. The top of the right pane leaves
-room for the commit's message, author, age and Pull Request; the top-right corner names the open
+commit and a second `enter` on the same commit reads nothing more. The top-right corner names the open
 commit's sha, and the History keeps a marked row while the head of the keys is elsewhere. `esc`,
 `gr`, `a` and leaving the tab close the commit; the Files and Diff keys are the Diff's below, and
 without Notes or Comments their Note and box keys do nothing. The tree's width is the one the Item
