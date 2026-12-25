@@ -177,6 +177,7 @@ const build = async (columns: number): Promise<Tui> => {
     refreshItem: async (): Promise<boolean> => false,
     localStatus: () => (localOpen ? [] : [{ repo: "acme/busy", branches: [LOCAL_BRANCH], lastError: null }]),
     refreshLocal: async (): Promise<void> => {},
+    watchDefaultBranch: () => () => {},
     watchLocalBranch: (): (() => void) => {
       localOpen = true;
       return () => {

@@ -10,6 +10,7 @@ export {
   PROBE_EVERY_MS,
   createPoller,
   localRepoSnapshot,
+  type DefaultBranchCheck,
   type LocalCloneRead,
   type LocalRepoSnapshot,
   type LocalRepoStatus,

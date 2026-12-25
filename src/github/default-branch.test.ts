@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fetchDefaultBranchHead, fetchReadme } from "./default-branch.ts";
+import { fetchDefaultBranchHead, fetchReadme, probeDefaultBranchHead } from "./default-branch.ts";
 import { RateLimited, type GhRequest, type GhResponse, type GhTransport } from "./gh.ts";
 
 const SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
@@ -138,4 +138,39 @@ test("a rate-limited README read throws RateLimited unchanged", async () => {
     answer({ message: "API rate limit exceeded", type: "RATE_LIMITED" }, 403);
 
   await expect(fetchReadme("acme/widgets", SHA, transport)).rejects.toBeInstanceOf(RateLimited);
+});
+
+test("the default branch head probe is one conditional commits request, with no branch named", async () => {
+  const requests: GhRequest[] = [];
+  const transport: GhTransport = async (request) => {
+    requests.push(request);
+    return { ...answer([{ sha: SHA }]), headers: { etag: 'W/"head-1"' } };
+  };
+
+  expect(await probeDefaultBranchHead("acme/widgets", null, transport)).toEqual({
+    status: "head",
+    sha: SHA,
+    etag: 'W/"head-1"',
+  });
+  expect(requests).toEqual([{ method: "GET", path: "repos/acme/widgets/commits?per_page=1", headers: undefined }]);
+
+  const conditional: GhTransport = async (request) => {
+    requests.push(request);
+    return answer("", 304);
+  };
+  expect(await probeDefaultBranchHead("acme/widgets", 'W/"head-1"', conditional)).toEqual({
+    status: "unchanged",
+    etag: 'W/"head-1"',
+  });
+  expect(requests[1]?.headers).toEqual({ "If-None-Match": 'W/"head-1"' });
+});
+
+test("a 409 commits probe is empty, while a rate limit or failure throws", async () => {
+  const empty: GhTransport = async () => answer({ message: "Git Repository is empty." }, 409);
+  const limited: GhTransport = async () => answer({ message: "API rate limit exceeded", type: "RATE_LIMITED" }, 403);
+  const failed: GhTransport = async () => answer({ message: "Server Error" }, 500);
+
+  expect(await probeDefaultBranchHead("acme/widgets", null, empty)).toEqual({ status: "empty", etag: null });
+  await expect(probeDefaultBranchHead("acme/widgets", null, limited)).rejects.toBeInstanceOf(RateLimited);
+  await expect(probeDefaultBranchHead("acme/widgets", null, failed)).rejects.toThrow("commits?per_page=1");
 });

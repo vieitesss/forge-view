@@ -8,6 +8,7 @@ import { text, wrap, type Frame, type Key, type Rect } from "tui";
 import type { Clock } from "../clock.ts";
 import { defaultBranchHead, readme as readReadme } from "../default-branch.ts";
 import { RateLimited, type DefaultBranchHead, type GhTransport, type Readme } from "../github/index.ts";
+import type { DefaultBranchCheck } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import { drawPane, drawPaneMarks } from "./chrome.ts";
 import { gChord } from "./chord.ts";
@@ -35,6 +36,8 @@ export interface CodeTab {
   key(input: Key, frame: Frame, showTab: (tab: "prs" | "issues") => boolean): boolean | Intent;
   /** Reads the default branch head and then its README, unless already reading or backed off. */
   refresh(): Promise<void>;
+  /** Applies the scheduled default branch head check: reads only when the head moved or nothing is shown. */
+  checked(check: DefaultBranchCheck): void;
   /** The commit whose README is on screen, or null while none is. */
   shownHead(): DefaultBranchHead | null;
 }
@@ -66,9 +69,17 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   let cacheRead = false;
   let requested = false;
   let reading = false;
+  /** A read that failed retries on the next head check, even when the head has not moved. */
+  let retryRead = false;
 
   const isTracked = (): boolean => deps.store.trackedRepositories().includes(deps.repo);
   const rememberWrap = (wrap: boolean): void => keepWrap(deps.store, wrap);
+
+  function resetUntracked(): void {
+    view = { kind: "untracked" };
+    error = null;
+    retryRead = false;
+  }
 
   /** Reads the cache once, on the first draw: the head's README if it was kept, else whatever the
    * cache says about the head, else loading. */
@@ -201,40 +212,75 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     return false;
   }
 
+  const shownHead = (): DefaultBranchHead | null =>
+    view.kind === "readme" || view.kind === "no-readme" ? view.head : null;
+
+  function needsHeadRefresh(check: Exclude<DefaultBranchCheck, { status: "failed" }>): boolean {
+    if (check.status === "unchanged") return false;
+    if (check.status === "empty") return view.kind !== "no-commits";
+    const drawn = shownHead();
+    return drawn === null || drawn.sha !== check.sha;
+  }
+
+  function checked(check: DefaultBranchCheck): void {
+    if (!isTracked()) {
+      resetUntracked();
+      deps.redraw();
+      return;
+    }
+    if (check.status === "failed") {
+      error = check.error;
+      deps.redraw();
+      return;
+    }
+    if (retryRead || view.kind === "loading" || view.kind === "untracked" || needsHeadRefresh(check)) {
+      void refresh();
+      return;
+    }
+    if (error !== null) {
+      error = null;
+      deps.redraw();
+    }
+  }
+
   async function refresh(): Promise<void> {
     if (reading) return;
     if (!isTracked()) {
-      view = { kind: "untracked" };
+      resetUntracked();
       deps.redraw();
       return;
     }
     // No read starts while the poller is backed off: a rate limit already asked for quiet.
     if (deps.poller.status().backedOffUntil !== null) return;
     reading = true;
-    error = null;
     try {
       const head = await defaultBranchHead(deps.store, deps.repo, deps.githubTransport, deps.clock);
       if (!isTracked()) {
-        view = { kind: "untracked" };
+        resetUntracked();
         return;
       }
       if (head === null) {
         deps.store.putDefaultBranchHead(deps.repo, null);
         view = { kind: "no-commits" };
+        error = null;
+        retryRead = false;
         return;
       }
       const next = await readReadme(deps.store, deps.repo, head.sha, deps.githubTransport, deps.clock);
       if (!isTracked()) {
-        view = { kind: "untracked" };
+        resetUntracked();
         return;
       }
       // The head row follows its README: a failed or interrupted README read leaves the last
       // README's commit cached, so the next entry can draw that README at once.
       deps.store.putDefaultBranchHead(deps.repo, head);
       view = next === null ? { kind: "no-readme", head } : { kind: "readme", head, readme: next };
+      error = null;
+      retryRead = false;
     } catch (failure) {
       if (failure instanceof RateLimited) deps.poller.backOff(failure);
       error = failure instanceof Error ? failure.message : String(failure);
+      retryRead = true;
     } finally {
       reading = false;
       deps.redraw();
@@ -245,6 +291,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     draw,
     key,
     refresh,
-    shownHead: () => (view.kind === "readme" || view.kind === "no-readme" ? view.head : null),
+    checked,
+    shownHead,
   };
 }

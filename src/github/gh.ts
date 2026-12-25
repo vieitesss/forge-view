@@ -356,6 +356,37 @@ export interface ConditionalResponse {
   etag: string | null;
 }
 
+/** A conditional REST request's answer as GitHub sent it, before the caller reads the body. */
+export interface ConditionalAnswer {
+  status: number;
+  body: string;
+  /** The ETag to send next time, null when GitHub has never given one. */
+  etag: string | null;
+}
+
+/**
+ * One conditional REST GET, answering the response itself: `304`, every 2xx and the statuses
+ * `also` names are answers; any other status throws as `rest` does.
+ */
+export async function conditionalGet(
+  transport: GhTransport,
+  path: string,
+  etag: string | null,
+  clock: Clock = systemClock,
+  also: readonly number[] = [],
+): Promise<ConditionalAnswer> {
+  const headers = etag === null ? undefined : { "If-None-Match": etag };
+  const request: GhRequest = { method: "GET", path, headers };
+  const response = await transport(request);
+  // GitHub answers a 304 with the same ETag, sometimes in its strong form; either is sendable.
+  const next = response.headers.etag ?? (response.status === 304 ? etag : null);
+  if (response.status === 304 || also.includes(response.status)) {
+    return { status: response.status, body: response.body, etag: next };
+  }
+  failOn(request, response, clock);
+  return { status: response.status, body: response.body, etag: next };
+}
+
 /**
  * One REST request that asks only for what changed. GitHub answers `304 Not Modified` when the ETag
  * still holds, so the status is what decides. A 304 is an answer, not a failure, and costs no rate
@@ -367,14 +398,8 @@ export async function conditionalRest(
   etag: string | null,
   clock: Clock = systemClock,
 ): Promise<ConditionalResponse> {
-  const headers = etag === null ? undefined : { "If-None-Match": etag };
-  const request: GhRequest = { method: "GET", path, headers };
-  const response = await transport(request);
-  // GitHub answers a 304 with the same ETag, sometimes in its strong form; either is sendable.
-  const next = response.headers.etag ?? etag;
-  if (response.status === 304) return { changed: false, etag: next };
-  failOn(request, response, clock);
-  return { changed: true, etag: response.headers.etag ?? null };
+  const answer = await conditionalGet(transport, path, etag, clock);
+  return { changed: answer.status !== 304, etag: answer.etag };
 }
 
 /** The owner's login. In-flight PRs are the ones they authored. */

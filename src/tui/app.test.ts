@@ -44,6 +44,7 @@ const parts = (
       start: () => {},
       refreshLocal: async () => {},
       watchLocalBranch: () => () => {},
+      watchDefaultBranch: () => () => {},
       localStatus: () => options.local?.() ?? [],
       subscribeLocalChanges: options.subscribeLocalChanges ?? (() => () => {}),
     },

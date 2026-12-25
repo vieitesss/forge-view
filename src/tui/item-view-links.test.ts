@@ -37,6 +37,7 @@ const homeOn = (store: Store): { press: (key: string) => void; screen: () => str
       refreshRepo: async (): Promise<void> => {},
       refreshMissing: () => {},
       backOff: () => {},
+      watchDefaultBranch: () => () => {},
     },
     clock: fakeClock(),
     open: () => {},
