@@ -23,7 +23,7 @@ The Repository view opens on Code: the README of the default branch, drawn as Ma
 Preconditions: `prefapp/daggerverse` is tracked. As of 2026-12-12 it has 10 open PRs, 9 closed PRs and 26 open issues.
 
 1. `bun run fvv start --size 170x40 prefapp/daggerverse`, dismiss the first key, then `/`, `bun run fvv keys -l "prefapp/daggerverse"`, and `bun run fvv keys Enter` on the `Tracked Repositories` hit.
-2. `bun run fvv wait "1/2/3 gp/gi" 60` and snap: the Code tab, the cached README, the commit in the corner and the tab counts.
+2. `bun run fvv wait "j/k scroll" 60` and snap: the Code tab, the cached README, the commit in the corner and the tab counts.
 3. `bun run fvv keys 2` and snap (PRs, list and Preview); `c` and snap (`2 PRs · closed`); `c` back.
 4. `bun run fvv keys 3` and snap (Issues); `c` and snap (`3 Issues · closed`); `c` back.
 5. `bun run fvv keys 2`, then `bun run fvv keys Enter` on a row: the Item page opens with the repository in its header trail.
