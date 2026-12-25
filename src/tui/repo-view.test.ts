@@ -2293,10 +2293,17 @@ test("a tree of 50,000 entries is built once and a redraw builds no new tree", a
   expect(screen.text()).toContain("f00000.ts");
   expect(reads).toBe(50_000);
 
+  screen.app.press("g");
+  screen.app.press("f");
   screen.app.press("j");
   screen.text();
   expect(reads).toBe(50_000);
   expect(screen.text()).toContain("f00000.ts");
+
+  screen.app.press("space");
+  screen.app.press("enter");
+  screen.text();
+  expect(reads).toBe(50_000);
 });
 
 test("Code's pane fills the body under the tabs at every width", async () => {
@@ -2589,6 +2596,87 @@ test("1 2 3 gp gi R x and esc work on Code from both Files and the README", asyn
     screen.app.press("escape");
     expect(trail(screen)).not.toContain("acme/busy");
   }
+});
+
+test("Code's Files tree takes treeKey and gg, keeps its cursor in sight, and marks its border", async () => {
+  const body = Array.from({ length: 40 }, (_, i) => `README line ${i + 1}.`).join("\n\n");
+  const cachedReadme = readmeOf(body, "README.md");
+  const files = Array.from({ length: 30 }, (_, i) => `file${String(i).padStart(2, "0")}.ts`);
+  const tree = treeOf(["docs/", "docs/guide.md", "src/", "src/app.ts", ...files, "README.md"]);
+  const store = openStore(":memory:", fakeClock());
+  store.putSetting(DIFF_TREE_WIDTH_SETTING, "30");
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  const topBorder = (): string => (screen.screen().find((line) => line.includes(" F Files ")) ?? "").slice(0, 31);
+  const bottomBorder = (): string => {
+    const line = screen.screen().find((row) => /[└┗]/.test(row.slice(0, 31))) ?? "";
+    return line.slice(0, 31);
+  };
+  const cursorRow = (): string => {
+    const lines = screen.screen();
+    const y = lines.findIndex((_, index) => index > 2 && index < 21 && screen.app.cell(2, index).bg === LIGHT.focusBg);
+    return lines[y] ?? "";
+  };
+
+  expect(screen.text()).toContain("docs/");
+  expect(screen.text()).not.toContain("guide.md");
+  expect(cursorRow()).toContain("docs/");
+  expect(topBorder()).not.toContain("↑");
+  expect(bottomBorder()).toContain("↓");
+
+  screen.app.press("space");
+  expect(screen.text()).toContain("guide.md");
+  screen.app.press("space");
+  expect(screen.text()).not.toContain("guide.md");
+  screen.app.press("l");
+  expect(screen.text()).toContain("guide.md");
+  screen.app.press("h");
+  expect(screen.text()).not.toContain("guide.md");
+
+  screen.app.press("j");
+  expect(cursorRow()).toContain("src/");
+  screen.app.press("k");
+  expect(cursorRow()).toContain("docs/");
+  screen.app.press("j");
+  screen.app.press("j");
+  expect(cursorRow()).toContain("README.md");
+  const before = screen.text();
+  screen.app.press("enter");
+  expect(screen.text()).toBe(before);
+  screen.app.press("l");
+  expect(screen.text()).toBe(before);
+
+  screen.app.press("d");
+  expect(cursorRow()).not.toContain("README.md");
+  screen.app.press("u");
+  expect(cursorRow()).toContain("README.md");
+  screen.app.press("G");
+  expect(cursorRow()).toContain("file29.ts");
+  expect(topBorder()).toContain("↑");
+  expect(bottomBorder()).not.toContain("↓");
+  expect(screen.text()).toContain("file29.ts");
+  screen.app.press("g");
+  screen.app.press("g");
+  expect(cursorRow()).toContain("docs/");
+  expect(topBorder()).not.toContain("↑");
+  expect(bottomBorder()).toContain("↓");
+
+  // At 149 columns the tree is not drawn: its keys do nothing and the README keeps its own.
+  screen.app.resize(149, 24);
+  const narrow = screen.text();
+  expect(narrow).not.toContain("F Files");
+  screen.app.press("space");
+  screen.app.press("l");
+  screen.app.press("enter");
+  expect(screen.text()).toBe(narrow);
+  screen.app.press("j");
+  expect(screen.text()).not.toBe(narrow);
 });
 
 test("the Code tab draws the whole screen with Files beside the README at 150 columns", async () => {

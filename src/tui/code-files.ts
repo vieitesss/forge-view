@@ -1,16 +1,17 @@
 // The Repository view's Code tab Files pane: one commit's whole file tree, read from the cache
 // first and from GitHub only on a miss, after the README of the same commit has settled.
 
-import { text, wrap, type Frame, type Rect } from "tui";
+import { text, wrap, type Frame, type Key, type Rect } from "tui";
 
 import type { Clock } from "../clock.ts";
 import { commitTree } from "../commit-tree.ts";
 import type { CommitTree, GhTransport, TreeEntry } from "../github/index.ts";
 import { RateLimited } from "../github/index.ts";
 import type { Store } from "../store/index.ts";
-import { drawPane, drawWord, paneTitleWords, type TabTitle } from "./chrome.ts";
+import { drawPane, drawPaneMarks, drawWord, paneTitleWords, type TabTitle } from "./chrome.ts";
 import type { PaneSink } from "./encode.ts";
-import { buildTree, drawTreeRows, treeRows, type TreeNode, type TreeRow, type TreeScroll } from "./file-tree.ts";
+import { buildTree, clamp, drawTreeRows, treeKey, treeRows, type TreeNode, type TreeRow, type TreeScroll } from "./file-tree.ts";
+import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
 import type { RefreshPoller } from "./screen.ts";
 
@@ -56,6 +57,10 @@ export interface CodeFiles {
   /** Draws the pane: the tree, or the word that stands in its place; `baseWord` overrides the tree
    * when the page has no commit to show, and `focused` draws its heavy border and cursor band. */
   draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null, focused?: boolean): void;
+  /** Applies the tree's keys; false when the key is not one of them. */
+  key(input: Key): boolean;
+  /** `gg`: the cursor to the first row. */
+  top(): true;
 }
 
 export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
@@ -172,6 +177,32 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
     wanted = null;
   }
 
+  function key(input: Key): boolean {
+    if (loaded === null) return false;
+    const folded = loaded.closed.size;
+    const handled = treeKey(loaded.rows, loaded.scroll, loaded.closed, input);
+    if (handled && loaded.closed.size !== folded) loaded.rows = treeRows(loaded.tree, loaded.closed);
+    return handled;
+  }
+
+  function top(): true {
+    if (loaded !== null) {
+      loaded.scroll.cursor = 0;
+      loaded.scroll.top = 0;
+    }
+    return true;
+  }
+
+  /** Keeps the tree's cursor in sight and its page a half-screen of the rows drawn. */
+  function settleTree(loaded: LoadedTree, height: number): void {
+    const last = Math.max(0, loaded.rows.length - 1);
+    loaded.scroll.page = pageOf(height);
+    loaded.scroll.cursor = clamp(loaded.scroll.cursor, last);
+    if (loaded.scroll.cursor < loaded.scroll.top) loaded.scroll.top = loaded.scroll.cursor;
+    if (loaded.scroll.cursor >= loaded.scroll.top + height) loaded.scroll.top = loaded.scroll.cursor - height + 1;
+    loaded.scroll.top = clamp(loaded.scroll.top, Math.max(0, loaded.rows.length - height));
+  }
+
   function draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null, focused = false): void {
     const border = paneTitleWords(FILES_TITLE);
     const roomy = box.columns >= 3 && box.rows >= 3;
@@ -200,10 +231,18 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
       .slice(0, inner.rows);
     const rowsHeight = inner.rows - noteLines.length;
     if (rowsHeight > 0) {
+      settleTree(loaded, rowsHeight);
       drawTreeRows(frame, inner, loaded.rows, loaded.closed, loaded.scroll, inner.y, rowsHeight, focused, {
         row: (node, folded) => log.line(node.kind === "folder" ? [`${node.label}/`, folded ? "folded" : "open"] : node.path),
       });
       log.at({ cur: loaded.scroll.cursor });
+      if (roomy) {
+        drawPaneMarks(frame, box, {
+          title: border,
+          above: loaded.scroll.top,
+          below: Math.max(0, loaded.rows.length - loaded.scroll.top - rowsHeight),
+        });
+      }
     }
     noteLines.forEach((note, offset) => {
       const style = frame.styles.style({ fg: palette().tone[note.tone] });
@@ -212,5 +251,5 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
     });
   }
 
-  return { sync, readAfterReadme, retry, clear, draw };
+  return { sync, readAfterReadme, retry, clear, draw, key, top };
 }

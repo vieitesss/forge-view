@@ -269,6 +269,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     const answer = chord.feed(input);
     if (answer === "held") return true;
     if (answer === "gg") {
+      if (wide && filesFocused()) return files.top();
       scroll.top = 0;
       return true;
     }
@@ -292,7 +293,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       return true;
     }
     if (wide && input.name === "tab") return column.paneKey(input, frame);
-    if (wide && filesFocused()) return false;
+    if (wide && filesFocused()) return files.key(input);
     if (keyScrollBody(scroll, input, rememberWrap)) return true;
     if (plain && input.alone) {
       const url = urlOf();
