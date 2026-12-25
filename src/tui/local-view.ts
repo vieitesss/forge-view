@@ -365,6 +365,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
   const focusRight = (): true => {
     column.setFocus("diff");
     chord.forget();
+    forgetDiff(diffView);
     return true;
   };
 
@@ -606,6 +607,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       invalidate();
       void deps.poller.refreshLocal();
       deps.redraw();
+      forgetDiff(diffView);
       return true;
     }
 

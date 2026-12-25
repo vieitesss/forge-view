@@ -951,6 +951,34 @@ test("at 120 columns the Local branch page answers tab, 1-4, H, F, < > = and a d
   expect(tui.openBranch()).toBeNull();
 });
 
+test("every direct key the Local branch page answers spends the Diff's held z", async () => {
+  const cases: ReadonlyArray<readonly [string, readonly string[]]> = [
+    ["1", ["1"]],
+    ["2 and 3", ["2", "3"]],
+    ["3", ["3"]],
+    ["4 and 3", ["4", "3"]],
+    ["tab", ["tab", "tab", "tab"]],
+    ["H", ["H"]],
+    ["F", ["F"]],
+    ["<", ["<"]],
+    [">", [">"]],
+    ["=", ["="]],
+  ];
+  for (const [name, keys] of cases) {
+    const tui = show({ columns: 120, rows: 30 });
+    expect(await tui.waitFor("README.md")).toContain("▾ README.md");
+    tui.app.press("z");
+    for (const key of keys) tui.app.press(key);
+    tui.app.press("space");
+    const folded = await tui.text();
+    expect({ name, folded: folded.includes("▸ README.md"), body: folded.includes("+unstaged") }).toEqual({
+      name,
+      folded: true,
+      body: false,
+    });
+  }
+});
+
 test("the 120-column Local branch page's help names the panes and chords it answers", async () => {
   const tui = show({ columns: 120, rows: 30 });
   await tui.waitFor("README.md");

@@ -3,7 +3,7 @@
 
 import type { Frame, Key, Rect } from "tui";
 
-import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, treeColumnsFor, treeShownIn, treeWidthIn, type DiffView } from "./diff-view.ts";
+import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, forgetDiff, treeColumnsFor, treeShownIn, treeWidthIn, type DiffView } from "./diff-view.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerEdge } from "./divider.ts";
 
 /** The panes Tab walks, in the order it visits them forward. */
@@ -264,6 +264,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
 
   /** Puts the keys on a left pane, showing it when hidden; the right pane does not move. */
   const focusLeft = (to: "history" | "files"): true => {
+    forgetDiff(options.diffView());
     if (to === "files" && !options.hasFiles()) return true;
     if (to === "history" && !hasHistory()) return true;
     if (to === "history") setHistoryShown(true);
@@ -323,6 +324,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     );
     if (answer === null) return false;
     draggedWidth = answer.state.width;
+    forgetDiff(options.diffView());
     return true;
   };
 
@@ -333,6 +335,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     if (answer === null) return false;
     draggedWidth = answer.state.width;
     dragging = answer.state.dragging;
+    if (answer.answered) forgetDiff(options.diffView());
     return answer.answered;
   };
 
@@ -340,10 +343,12 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     const plain = !input.ctrl && !input.alt;
     if (plain && input.alone && input.text === "H" && hasHistory()) {
       setHistoryShown(!historyShown());
+      forgetDiff(options.diffView());
       return true;
     }
     if (plain && input.alone && input.text === "F") {
       setFilesShown(!filesShown());
+      forgetDiff(options.diffView());
       return true;
     }
     if (input.name === "tab") {
@@ -353,9 +358,11 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
         "diff",
       ];
       const next = nextPane(drawn, focus, input.shift);
-      if (next === focus) return true;
-      setFocus(next);
-      options.forgetChord();
+      if (next !== focus) {
+        setFocus(next);
+        options.forgetChord();
+      }
+      forgetDiff(options.diffView());
       return true;
     }
     return widthKey(input, frame);

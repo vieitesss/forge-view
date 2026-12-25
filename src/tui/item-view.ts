@@ -926,6 +926,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       state.right = to;
       column.setFocus("diff");
       state.chord.forget();
+      forgetDiff(diffView);
       return true;
     };
     // A held `g` waits for its chord; anything else forgets it. The page keeps the one `g` state:
@@ -1005,7 +1006,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       }
     }
     if (column.focus === "diff" && state.right === "overview" && keyScrollBody(state, input, rememberWrap)) return true;
-    return keyPage(input, frame, pageActions(detail));
+    const pageAnswer = keyPage(input, frame, pageActions(detail));
+    if (pageAnswer !== false) forgetDiff(diffView);
+    return pageAnswer;
   }
 
   /** Which pane the keys are in, named as its tab. */
