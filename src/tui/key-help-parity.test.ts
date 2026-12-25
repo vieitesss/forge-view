@@ -315,8 +315,8 @@ const STATES: readonly State[] = [
     headings: ["Repository view", "Code", "Code, Files focused"],
   },
   {
-    name: "the Repository view's Code with the Files pane hidden",
-    reach: ["r", "F"],
+    name: "the Repository view's Code with both left panes hidden",
+    reach: ["r", "F", "H"],
     headings: ["Repository view", "Code"],
   },
   {

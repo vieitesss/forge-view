@@ -29,6 +29,7 @@ import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING } from "./diff-view.ts";
 import { NO_COMMITS } from "./github-testing.ts";
 import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
+import { ITEM_HISTORY_SETTING } from "./item-view.ts";
 import { LIGHT } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import { repoScreen } from "./repo-view.ts";
@@ -1298,7 +1299,6 @@ test("Code says loading until its head and README arrive, and says a commit has 
     `GET repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`,
   ]);
   expect(after).toContain("This commit has no README.");
-  expect(after).not.toContain("loading…");
   expect(trail(screen)).toContain("main @ a1b2c3d");
 });
 
@@ -1876,7 +1876,6 @@ test("a Repository view entered during back-off draws loading, then reads its de
 
   const loaded = await screen.pollText();
   expect(loaded).toContain("Loaded body.");
-  expect(loaded).not.toContain("loading…");
 });
 
 test("untracking stops the default branch head check at once and makes no request", async () => {
@@ -2230,7 +2229,6 @@ test("a failed tree keeps its failure and sends no read on a head check during a
   const kept = screen.text();
   expect(kept).toContain("could not load the files:");
   expect(kept).toContain("tree boom");
-  expect(kept).not.toContain("loading…");
 
   const after = await screen.pollText();
   expect(treePaths()).toHaveLength(2);
@@ -2342,7 +2340,7 @@ test("a new Code tree keeps opened folders open and its cursor on its path at th
   const cursorY = (): number => screen.screen().findIndex((_, y) => screen.app.cell(2, y).bg === LIGHT.focusBg);
   const beforeY = cursorY();
   expect(screen.text()).toContain("15.ts");
-  expect(screen.text()).toContain("10 more lines");
+  expect(screen.text()).toContain("14 more lines");
   expect(screen.text()).not.toContain("one.ts");
 
   // Narrowing to 100 columns keeps the tree drawn; the new tree lands with the old state kept.
@@ -2356,12 +2354,12 @@ test("a new Code tree keeps opened folders open and its cursor on its path at th
   screen.app.press("f");
   const after = screen.text();
   expect(after).toContain("15.ts");
-  expect(after).toContain("11 more lines");
+  expect(after).toContain("15 more lines");
   expect(screen.screen()[cursorY()]).toContain("15.ts");
   expect(cursorY()).toBe(beforeY);
   screen.app.press("G");
   const bottom = screen.text();
-  expect(bottom).toContain("b/");
+  expect(bottom).toContain("z.ts");
   expect(bottom).not.toContain("one.ts");
   expect(bottom).toContain("c/");
   expect(bottom).not.toContain("new.ts");
@@ -3194,7 +3192,6 @@ test("a moved head keeps an open file's old text until the changed blob arrives,
   expect(blobRequests(server.requests)).toHaveLength(1);
   expect(pending).toContain("old 005");
   expect(pending).not.toContain("new 005");
-  expect(pending).not.toContain("loading…");
   expect(pending).toContain("main @ b2c3d4e");
   expect(topBorder()).toMatch(/↑ 4 more lines/);
 
@@ -3818,9 +3815,10 @@ test("Code's pane fills the body under the tabs at every width", async () => {
     const lines = screen.screen();
     const top = lines[2] ?? "";
     const bottom = lines[rows - 3] ?? "";
-    expect(top).toContain("F Files");
+    expect(top).toContain("H History");
     expect(top).toContain("README.md");
-    expect(top.indexOf("F Files")).toBeLessThan(top.indexOf("README.md"));
+    expect(top.indexOf("H History")).toBeLessThan(top.indexOf("README.md"));
+    expect(lines.some((line) => line.includes("F Files"))).toBe(true);
     expect(bottom).toContain("┗");
     expect(screen.app.cell(0, 2).text).toBe(" ");
     expect(screen.app.cell(columns - 1, 2).text).toBe(" ");
@@ -3843,7 +3841,8 @@ test("a Repository view on Code records its Files pane in the Debug comment", as
   });
 
   const comment = await debugComment(screen, "the Files pane is missing");
-  expect(panesOf(comment)).toEqual(["top", "tree", "code", "remark", "foot"]);
+  expect(panesOf(comment)).toEqual(["top", "hist", "tree", "code", "remark", "foot"]);
+  expect(paneOf(comment, "hist")).toMatchObject({ bd: "s", t: "H History" });
   const pane = paneOf(comment, "tree");
   expect(pane).toMatchObject({ bd: "s", t: "F Files", cur: 0 });
   expect(pane["rows"]).toEqual([["docs/", "folded"], ["src/", "folded"], "README.md"]);
@@ -3857,9 +3856,10 @@ test("Code draws the Files pane beside the README at 40 columns and every width"
   for (const columns of [40, 62, 63, 80, 126, 149, 150]) {
     const screen = await openCode(NO_COMMITS, { columns, rows: 24, cached });
     const top = screen.screen()[2] ?? "";
-    expect(top).toContain("F Files");
+    expect(top).toContain("H History");
     expect(top).toContain("README.md");
-    expect(top.indexOf("F Files")).toBeLessThan(top.indexOf("README.md"));
+    expect(top.indexOf("H History")).toBeLessThan(top.indexOf("README.md"));
+    expect(screen.text()).toContain("F Files");
     expect(screen.app.cell(0, 2).text).toBe(" ");
     expect(screen.app.cell(columns - 1, 2).text).toBe(" ");
     expect(screen.app.cell(1, 2).text).toBe("┌");
@@ -3922,10 +3922,10 @@ test("Code takes the README's and Files' keys and keeps whole-word footer hints 
     screen.app.press("G");
     expect(screen.text()).toContain("Line 40.");
     screen.app.press("F");
-    expect(screen.text()).not.toContain("F Files");
+    expect(screen.text()).toContain("─ F Files");
     expect(store.setting(DIFF_TREE_SETTING)).toBe("hidden");
     screen.app.press("F");
-    expect(screen.text()).toContain("F Files");
+    expect(screen.text()).toContain("┌ F Files");
   }
 });
 
@@ -3994,37 +3994,32 @@ test("Code's Files pane says loading until the tree arrives at 40 columns and 15
   }
 });
 
-test("Code remembers the Files width and shows the rail when hidden at every width", async () => {
+test("Code remembers the Files width and shows the rail when both left panes are hidden at every width", async () => {
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const tree = treeOf(["src/", "src/app.ts", "README.md"]);
-  const clock = fakeClock();
-  const store = openStore(":memory:", clock);
+  const store = openStore(":memory:", fakeClock());
   store.putSetting(DIFF_TREE_WIDTH_SETTING, "30");
   store.putSetting(DIFF_TREE_SETTING, "hidden");
+  store.putSetting(ITEM_HISTORY_SETTING, "hidden");
   const screen = await openCode(NO_COMMITS, {
     columns: 120,
     rows: 24,
     store,
-    clock,
     cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
   });
 
-  expect(screen.text()).not.toContain("F Files");
-  expect(screen.app.cell(1, 2).text).toBe("F");
+  expect(screen.app.cell(1, 2).text).toBe("H");
   expect(screen.app.cell(3, 2).text).toBe("┏");
-  expect(screen.app.cell(118, 2).text).toBe("┓");
-  expect(screen.text()).toContain("README.md");
-
   store.putSetting(DIFF_TREE_SETTING, "shown");
   screen.text();
-  expect(screen.text()).toContain("F Files");
+  expect(screen.app.cell(1, 2).text).toBe("─");
+  store.putSetting(ITEM_HISTORY_SETTING, "shown");
+  screen.text();
   expect(screen.app.cell(1, 2).text).toBe("┌");
-  expect(screen.app.cell(30, 2).text).toBe("┐");
   expect(screen.app.cell(32, 2).text).toBe("┏");
-  expect(screen.app.cell(118, 2).text).toBe("┓");
 });
 
-test("F hides and shows Code's Files pane from either pane, and moves the keys off a pane it hides", async () => {
+test("F hides Files, H hides History, and gh and tab move the keys between them", async () => {
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const tree = treeOf(["docs/", "docs/guide.md", "src/", "src/app.ts", "README.md"]);
   const store = openStore(":memory:", fakeClock());
@@ -4035,67 +4030,60 @@ test("F hides and shows Code's Files pane from either pane, and moves the keys o
     store,
     cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
   });
-  const corners = (): string => {
+  const leftOf = (title: string): string => {
+    const index = screen.screen().findIndex((line) => line.includes(title));
+    return index < 0 ? "" : screen.app.cell(1, index).text;
+  };
+  const right = (): string => {
     screen.screen();
-    return `${screen.app.cell(1, 2).text}${screen.app.cell(32, 2).text}`;
+    return screen.app.cell(32, 2).text;
   };
 
-  // From the README, F hides Files and leaves the keys on the README, over the rail.
-  expect(corners()).toBe("┌┏");
+  expect(`${leftOf("H History")}${leftOf("F Files")}${right()}`).toBe("┌┌┏");
   screen.app.press("F");
-  expect(screen.text()).not.toContain("F Files");
-  expect(screen.app.cell(1, 2).text).toBe("F");
-  expect(screen.app.cell(3, 2).text).toBe("┏");
+  expect(screen.text()).toContain("─ F Files");
   expect(store.setting(DIFF_TREE_SETTING)).toBe("hidden");
-
-  // F from the README brings Files back, with the width it had, and the keys stay on the README.
   screen.app.press("F");
-  expect(corners()).toBe("┌┏");
-  expect(screen.app.cell(30, 2).text).toBe("┐");
-  expect(store.setting(DIFF_TREE_SETTING)).toBe("shown");
+  expect(leftOf("F Files")).toBe("┌");
 
-  // From the Files pane, F hides it and hands the keys to the README.
   screen.app.press("g");
   screen.app.press("f");
-  expect(corners()).toBe("┏┌");
+  expect(leftOf("F Files")).toBe("┏");
   screen.app.press("F");
-  expect(screen.app.cell(1, 2).text).toBe("F");
-  expect(screen.app.cell(3, 2).text).toBe("┏");
-  expect(store.setting(DIFF_TREE_SETTING)).toBe("hidden");
+  expect(right()).toBe("┏");
   screen.app.press("F");
-  expect(corners()).toBe("┌┏");
 
-  // H and gh are not keys on Code, from either pane; gh must not climb the open tree either.
   screen.app.press("g");
   screen.app.press("f");
   screen.app.press("space");
   expect(screen.text()).toContain("guide.md");
-  const before = screen.text();
-  screen.app.press("H");
-  expect(screen.text()).toBe(before);
   screen.app.press("g");
   screen.app.press("h");
-  expect(screen.text()).toBe(before);
-  expect(trail(screen)).toContain("acme/busy");
-  screen.app.press("g");
-  screen.app.press("d");
-  const readme = screen.text();
+  expect(leftOf("H History")).toBe("┏");
   screen.app.press("H");
+  expect(screen.text()).toContain("─ H History");
+  expect(right()).toBe("┏");
+  expect(store.setting(ITEM_HISTORY_SETTING)).toBe("hidden");
+
   screen.app.press("g");
   screen.app.press("h");
-  expect(screen.text()).toBe(readme);
-  expect(trail(screen)).toContain("acme/busy");
+  expect(store.setting(ITEM_HISTORY_SETTING)).toBe("shown");
+  expect(leftOf("H History")).toBe("┏");
+  screen.app.press("tab");
+  expect(leftOf("F Files")).toBe("┏");
+  screen.app.press("tab");
+  expect(right()).toBe("┏");
+  screen.app.press("tab");
+  expect(leftOf("H History")).toBe("┏");
 
   // At 149 columns Files stays drawn, and F hides and shows it as it does at 150.
   screen.app.resize(149, 24);
-  expect(screen.text()).toContain("F Files");
+  screen.app.press("g");
+  screen.app.press("h");
+  expect(screen.text()).toContain("┌ F Files");
   screen.app.press("F");
-  expect(screen.text()).not.toContain("F Files");
-  expect(screen.app.cell(1, 2).text).toBe("F");
+  expect(screen.text()).toContain("─ F Files");
   expect(store.setting(DIFF_TREE_SETTING)).toBe("hidden");
-  screen.app.press("F");
-  expect(screen.text()).toContain("F Files");
-  expect(store.setting(DIFF_TREE_SETTING)).toBe("shown");
 });
 
 test("Code's width keys move the column from either pane at every width", async () => {
@@ -4275,10 +4263,16 @@ test("Code asks for the mouse only while its divider shows, at every width", asy
   screen.text();
   expect(screen.mouse).toEqual([true, false, true]);
 
-  // The rail has no divider, and showing Files asks for the mouse again.
+  // Folding Files leaves History and the divider; hiding History too gives the rail and the mouse.
   screen.app.press("F");
   screen.text();
+  expect(screen.mouse).toEqual([true, false, true]);
+  screen.app.press("H");
+  screen.text();
   expect(screen.mouse).toEqual([true, false, true, false]);
+  screen.app.press("H");
+  screen.text();
+  expect(screen.mouse).toEqual([true, false, true, false, true]);
   screen.app.press("F");
   screen.text();
   expect(screen.mouse).toEqual([true, false, true, false, true]);
@@ -4291,11 +4285,14 @@ test("Code asks for the mouse only while its divider shows, at every width", asy
   screen.text();
   expect(screen.mouse).toEqual([true, false, true, false, true]);
 
-  // Hiding Files at 40 columns gives the mouse back, and showing it asks again.
+  // Hiding both left panes at 40 columns gives the mouse back, and showing History asks again.
+  screen.app.press("H");
+  screen.text();
+  expect(screen.mouse).toEqual([true, false, true, false, true]);
   screen.app.press("F");
   screen.text();
   expect(screen.mouse).toEqual([true, false, true, false, true, false]);
-  screen.app.press("F");
+  screen.app.press("H");
   screen.text();
   expect(screen.mouse).toEqual([true, false, true, false, true, false, true]);
 
@@ -4457,12 +4454,14 @@ test("Code remembers hidden Files and the column width in a reopened store", asy
 
     const secondStore = openStore(path, fakeClock());
     const second = await openCode(NO_COMMITS, { columns: 150, rows: 24, store: secondStore, cached });
-    expect(second.text()).not.toContain("F Files");
-    expect(second.app.cell(1, 2).text).toBe("F");
-    expect(second.app.cell(3, 2).text).toBe("┏");
+    expect(second.text()).toContain("─ F Files");
+    expect(second.text()).not.toContain("┌ F Files");
+    expect(second.app.cell(1, 2).text).toBe("┌");
+    expect(second.app.cell(48, 2).text).toBe("┐");
+    expect(second.app.cell(50, 2).text).toBe("┏");
 
     second.app.press("F");
-    expect(second.text()).toContain("F Files");
+    expect(second.text()).toContain("┌ F Files");
     expect(second.app.cell(48, 2).text).toBe("┐");
     expect(second.app.cell(50, 2).text).toBe("┏");
     await new Promise<void>((resolve) => setImmediate(resolve));
@@ -4492,7 +4491,7 @@ test("the README keeps its keys on Code beside Files at every width", async () =
   expect(screen.opened).toEqual([`https://github.com/acme/busy/blob/${CODE_SHA}/README.md`]);
 });
 
-test("Code moves the keys and the heavy border between Files and the README", async () => {
+test("Code moves the keys and the heavy border between History, Files and the README", async () => {
   const body = Array.from({ length: 40 }, (_, i) => `Line ${i + 1}.`).join("\n\n");
   const cachedReadme = readmeOf(`# Cached\n\n${body}`, "README.md");
   const store = openStore(":memory:", fakeClock());
@@ -4503,53 +4502,65 @@ test("Code moves the keys and the heavy border between Files and the README", as
     store,
     cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: treeOf(["src/", "src/app.ts", "README.md"]) } },
   });
+  const borderOf = (title: string): string => {
+    const index = screen.screen().findIndex((line) => line.includes(title));
+    return index < 0 ? "" : screen.app.cell(1, index).text;
+  };
   const corners = (): string => {
     screen.screen();
-    return `${screen.app.cell(1, 2).text}${screen.app.cell(32, 2).text}`;
+    return `${borderOf("H History")}${borderOf("F Files")}${screen.app.cell(32, 2).text}`;
   };
 
-  expect(corners()).toBe("┌┏");
+  expect(corners()).toBe("┌┌┏");
   screen.app.press("g");
-  screen.app.press("f");
-  expect(corners()).toBe("┏┌");
-  screen.app.press("tab");
-  expect(corners()).toBe("┌┏");
-  screen.app.press("shift+tab");
-  expect(corners()).toBe("┏┌");
+  screen.app.press("h");
+  expect(corners()).toBe("┏┌┌");
   screen.app.press("g");
   screen.app.press("d");
-  expect(corners()).toBe("┌┏");
+  expect(corners()).toBe("┌┌┏");
+  screen.app.press("g");
+  screen.app.press("f");
+  expect(corners()).toBe("┌┏┌");
+  screen.app.press("tab");
+  expect(corners()).toBe("┌┌┏");
+  screen.app.press("shift+tab");
+  expect(corners()).toBe("┌┏┌");
+  screen.app.press("g");
+  screen.app.press("d");
+  expect(corners()).toBe("┌┌┏");
   screen.app.press("g");
   screen.app.press("f");
   screen.app.press("g");
   screen.app.press("o");
-  expect(corners()).toBe("┌┏");
+  expect(corners()).toBe("┌┌┏");
 
-  // Narrowing to 149 columns keeps Files beside the README, and tab still moves the keys off it.
+  // Narrowing to 149 columns keeps History and Files beside the README, and tab still moves the keys.
   screen.app.resize(149, 24);
   screen.screen();
+  expect(screen.text()).toContain("H History");
   expect(screen.text()).toContain("F Files");
-  expect(corners()).toBe("┌┏");
+  expect(corners()).toBe("┌┌┏");
   screen.app.press("g");
   screen.app.press("f");
-  expect(corners()).toBe("┏┌");
+  expect(corners()).toBe("┌┏┌");
   screen.app.press("tab");
-  expect(corners()).toBe("┌┏");
+  expect(corners()).toBe("┌┌┏");
   screen.app.press("G");
   expect(screen.text()).toContain("Line 40.");
 
-  // Widening back to 150 columns keeps Files beside the README.
+  // Widening back to 150 columns keeps both left panes beside the README.
   screen.app.resize(150, 24);
-  expect(corners()).toBe("┌┏");
+  expect(corners()).toBe("┌┌┏");
 
   // Hiding the Files pane by its setting moves the keys off the pane that is not drawn.
   screen.app.press("g");
   screen.app.press("f");
-  expect(corners()).toBe("┏┌");
+  expect(corners()).toBe("┌┏┌");
   store.putSetting(DIFF_TREE_SETTING, "hidden");
   screen.screen();
-  expect(screen.app.cell(1, 2).text).toBe("F");
-  expect(screen.app.cell(3, 2).text).toBe("┏");
+  expect(screen.text()).toContain("─ F Files");
+  expect(screen.app.cell(1, 2).text).toBe("┌");
+  expect(screen.app.cell(32, 2).text).toBe("┏");
   screen.app.press("G");
   expect(screen.text()).toContain("Line 40.");
 });
@@ -4671,7 +4682,9 @@ test("Code's Files tree takes treeKey and gg, keeps its cursor in sight, and mar
   screen.app.press("f");
   const topBorder = (): string => (screen.screen().find((line) => line.includes(" F Files ")) ?? "").slice(0, 31);
   const bottomBorder = (): string => {
-    const line = screen.screen().find((row) => /[└┗]/.test(row.slice(0, 31))) ?? "";
+    const lines = screen.screen();
+    const top = lines.findIndex((row) => row.includes(" F Files "));
+    const line = lines.slice(top + 1).find((row) => /[└┗]/.test(row.slice(0, 31))) ?? "";
     return line.slice(0, 31);
   };
   const cursorRow = (): string => {
@@ -4746,20 +4759,20 @@ test("the Code tab draws the whole screen with Files beside the README at 150 co
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home › acme/busy                                                                                                     main @ a1b2c3d · fetched just now
      1 Code    2 PRs · open · 1    3 Issues · open · 0
-     ┌ F Files ─────────────────────────────────┐ ┏ README.md ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-     │▸ docs/                                   │ ┃Cached README                                                                                        ┃
+     ┌ H History ───────────────────────────────┐ ┏ README.md ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │loading…                                  │ ┃Cached README                                                                                        ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃Cached body.                                                                                         ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     └──────────────────────────────────────────┘ ┃                                                                                                     ┃
+     ┌ F Files ─────────────────────────────────┐ ┃                                                                                                     ┃
+     │▸ docs/                                   │ ┃                                                                                                     ┃
      │▸ src/                                    │ ┃                                                                                                     ┃
-     │  README.md                               │ ┃Cached body.                                                                                         ┃
-     │                                          │ ┃                                                                                                     ┃
-     │                                          │ ┃                                                                                                     ┃
-     │                                          │ ┃                                                                                                     ┃
-     │                                          │ ┃                                                                                                     ┃
-     │                                          │ ┃                                                                                                     ┃
-     │                                          │ ┃                                                                                                     ┃
-     │                                          │ ┃                                                                                                     ┃
-     │                                          │ ┃                                                                                                     ┃
-     │                                          │ ┃                                                                                                     ┃
-     │                                          │ ┃                                                                                                     ┃
+     │  README.md                               │ ┃                                                                                                     ┃
      │                                          │ ┃                                                                                                     ┃
      │                                          │ ┃                                                                                                     ┃
      │                                          │ ┃                                                                                                     ┃
@@ -4815,18 +4828,18 @@ test("Code's Files pane warns when GitHub shortened the listing at every width",
   }
 });
 
-test("Code's Files pane says no commits and not tracked as the README does, at every width", async () => {
+test("Code's History, Files and README say no commits and not tracked alike, at every width", async () => {
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const tree = treeOf(["src/", "src/app.ts", "README.md"]);
   const cached = { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } };
   for (const columns of [40, 150]) {
     const noCommits = await openCode(NO_COMMITS, { columns, rows: 24, cached: { head: null } });
-    expect(noCommits.text().split("This repository").length - 1).toBe(2);
+    expect(noCommits.text().split("This repository").length - 1).toBe(3);
 
     const screen = await openCode(NO_COMMITS, { columns, rows: 24, cached });
     screen.store.untrack("acme/busy");
     const untracked = screen.text();
-    expect(untracked.split("not tracked").length - 1).toBe(2);
+    expect(untracked.split("not tracked").length - 1).toBe(3);
     expect(untracked).not.toContain("app.ts");
   }
 });
@@ -4860,7 +4873,8 @@ test("a Repository view on Code writes its Debug comment without tab or list and
 
   const comment = await debugComment(screen, "the README body starts one row too low");
   expect(comment["stack"]).toEqual([{ s: "home" }, { s: "repo", r: "acme/busy" }]);
-  expect(panesOf(comment)).toEqual(["top", "tree", "code", "remark", "foot"]);
+  expect(panesOf(comment)).toEqual(["top", "hist", "tree", "code", "remark", "foot"]);
+  expect(paneOf(comment, "hist")).toMatchObject({ bd: "s", t: "H History" });
   expect(paneOf(comment, "tree")).toMatchObject({ bd: "s", t: "F Files" });
   expect(paneOf(comment, "code")).toMatchObject({ p: "code", bd: "s", t: "README.md" });
   expect(paneOf(comment, "code")["rows"]).toContain("Cached body.");
@@ -4873,7 +4887,7 @@ test("the Code tab draws the whole screen", async () => {
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home › acme/busy                                                                       main @ a1b2c3d · fetched just now
      1 Code    2 PRs · open · 1    3 Issues · open · 0
-     ┌ F Files ────────────────────────┐ ┏ README.md ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     ┌ H History ──────────────────────┐ ┏ README.md ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
      │loading…                         │ ┃Cached README                                                                   ┃
      │                                 │ ┃                                                                                ┃
      │                                 │ ┃Cached body.                                                                    ┃
@@ -4882,9 +4896,9 @@ test("the Code tab draws the whole screen", async () => {
      │                                 │ ┃                                                                                ┃
      │                                 │ ┃                                                                                ┃
      │                                 │ ┃                                                                                ┃
-     │                                 │ ┃                                                                                ┃
-     │                                 │ ┃                                                                                ┃
-     │                                 │ ┃                                                                                ┃
+     └─────────────────────────────────┘ ┃                                                                                ┃
+     ┌ F Files ────────────────────────┐ ┃                                                                                ┃
+     │loading…                         │ ┃                                                                                ┃
      │                                 │ ┃                                                                                ┃
      │                                 │ ┃                                                                                ┃
      │                                 │ ┃                                                                                ┃

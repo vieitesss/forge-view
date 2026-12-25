@@ -13,9 +13,11 @@ import type { Store } from "../store/index.ts";
 import { drawClosedTab, drawPane, drawPaneMarks, drawRail, drawWord, paneTitleWords } from "./chrome.ts";
 import { gChord } from "./chord.ts";
 import { createCodeFile } from "./code-file.ts";
-import { encodeSegments } from "./diff-view.ts";
 import { createCodeFiles, FILES_TITLE } from "./code-files.ts";
+import { createCodeHistory, HISTORY_TITLE } from "./code-history.ts";
+import { encodeSegments } from "./diff-view.ts";
 import type { PaneSink } from "./encode.ts";
+import { ITEM_HISTORY_SETTING } from "./item-view.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
 import { drawMarkdownBody, keyScrollBody, type ScrollBody } from "./scroll-body.ts";
@@ -97,8 +99,10 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     redraw: deps.redraw,
     githubTransport: deps.githubTransport,
   });
+  const history = createCodeHistory(deps);
   const column = createWideColumn({
     store: deps.store,
+    historySetting: ITEM_HISTORY_SETTING,
     hasFiles: () => true,
     diffView: () => null,
     forgetChord: () => chord.forget(),
@@ -122,6 +126,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     retryRead = false;
     readmeSettled = false;
     files.clear();
+    history.clear();
     file.close();
   }
 
@@ -189,6 +194,11 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     files.sync(head?.sha ?? null, readmeSettled && !(refreshScheduled || reading));
   }
 
+  /** Keeps the History pane's cached first page in step with the commit on screen. */
+  function syncHistory(): void {
+    history.sync(viewHead()?.sha ?? null);
+  }
+
   /** Follows an open file's path into the commit the README now shows, once its tree is loaded. */
   function syncFile(): void {
     const head = viewHead();
@@ -224,6 +234,11 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     return column.focus === "files" && column.filesShown();
   }
 
+  /** The pane with the keys is the History list, drawn above the Files tree. */
+  function historyFocused(): boolean {
+    return column.focus === "history" && column.historyShown();
+  }
+
   /** Whether the Files pane is drawn beside the README. */
   function filesShown(): boolean {
     return column.filesShown();
@@ -252,11 +267,20 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     syncWrap();
     syncFiles();
     syncFile();
+    syncHistory();
     const before = column.focus;
     column.settleFocus();
     if (column.focus !== before) chord.forget();
     const layout = column.columnOf(pageRect(frame, box));
-    if (layout.rail !== null) drawRail(frame, layout.rail, ["F"]);
+    if (layout.rail !== null) drawRail(frame, layout.rail, ["H", "F"]);
+    if (layout.history !== null) {
+      if (layout.historyFolded) {
+        drawClosedTab(frame, layout.history, HISTORY_TITLE);
+        log.open("hist", layout.history, { t: paneTitleWords(HISTORY_TITLE) });
+      } else {
+        history.draw(frame, layout.history, log, filesWord(), column.focus === "history");
+      }
+    }
     if (layout.files !== null) {
       if (layout.filesFolded) {
         drawClosedTab(frame, layout.files, FILES_TITLE);
@@ -268,7 +292,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     const readmeBox = layout.right;
     const title = titleOf();
     log.open("code", readmeBox, { bd: "s", t: title });
-    const inner = drawPane(frame, readmeBox, { title, focused: !filesFocused() });
+    const inner = drawPane(frame, readmeBox, { title, focused: column.focus === "diff" });
     const failure =
       error === null || inner.rows <= 0
         ? []
@@ -315,15 +339,14 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     const answer = chord.feed(input);
     if (answer === "held") return true;
     if (answer === "gg") {
+      if (historyFocused()) return history.top();
       if (filesFocused()) return files.top();
       if (file.isOpen()) return file.top();
       scroll.top = 0;
       return true;
     }
     if (answer === "second" && plain) {
-      // Code has no History pane, so `gh` is consumed here rather than reaching the app's `h` or
-      // the tree below it.
-      if (input.text === "h") return true;
+      if (input.text === "h") return column.focusLeft("history");
       if (input.text === "r" && file.isOpen()) return showReadme();
       if (input.text === "p") return showTab("prs");
       if (input.text === "i") return showTab("issues");
@@ -339,7 +362,9 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     }
     // The column answers F, tab and the width keys wherever the keys sit.
     if (column.paneKey(input, frame)) return true;
-    if (filesFocused()) {
+    if (historyFocused()) {
+      if (history.key(input)) return true;
+    } else if (filesFocused()) {
       if (
         files.key(input, (entry, path) => {
           const head = viewHead();
@@ -441,6 +466,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         retryRead = false;
         readmeSettled = false;
         files.clear();
+        history.clear();
         file.close();
         return;
       }
