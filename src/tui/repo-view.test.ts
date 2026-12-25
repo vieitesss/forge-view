@@ -3032,6 +3032,78 @@ test("an open file says when it is empty, binary, too large, a symlink or a subm
   expect(blobRequests(requests)).toHaveLength(1);
 });
 
+test("a failed file read says why and rereads on enter in Files or R", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const cachedReadme = readmeOf("Cached README", "README.md");
+  const tree = fileTree([
+    { path: "README.md", kind: "file", sha: "readme-sha", size: 14 },
+    { path: "app.ts", kind: "file", sha: "app-sha", size: 10 },
+    { path: "other.ts", kind: "file", sha: "other-sha", size: 12 },
+  ]);
+  let appReads = 0;
+  let otherReads = 0;
+  const requests: GhRequest[] = [];
+  const transport = branchTransport({
+    requests,
+    readmes: { [CODE_SHA]: cachedReadme },
+    onRequest: (request) => {
+      if (request.path === "repos/acme/busy/git/blobs/app-sha") {
+        appReads += 1;
+        return appReads === 1 ? jsonAnswer({ message: "blob boom" }, 500) : blobAnswer("app file");
+      }
+      if (request.path === "repos/acme/busy/git/blobs/other-sha") {
+        otherReads += 1;
+        return otherReads === 1 ? jsonAnswer({ message: "other boom" }, 500) : blobAnswer("other file");
+      }
+      return undefined;
+    },
+  });
+  const screen = await openCode(transport, {
+    columns: 160,
+    rows: 24,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("loading…");
+  await screen.tick();
+  expect(screen.text()).toContain("could not load the file:");
+  expect(screen.text()).toContain("blob boom");
+  expect(blobRequests(requests)).toEqual(["repos/acme/busy/git/blobs/app-sha"]);
+  expect(store.getBlobContents("acme/busy", "app-sha")).toBeNull();
+
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("loading…");
+  await screen.tick();
+  expect(screen.text()).toMatch(/1\s+app file/);
+  expect(blobRequests(requests)).toEqual(["repos/acme/busy/git/blobs/app-sha", "repos/acme/busy/git/blobs/app-sha"]);
+  expect(store.getBlobContents("acme/busy", "app-sha")?.value).toEqual({ kind: "text", text: "app file" });
+
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  await screen.tick();
+  expect(screen.text()).toContain("could not load the file:");
+  expect(screen.text()).toContain("other boom");
+  expect(blobRequests(requests)).toHaveLength(3);
+
+  screen.app.press("R");
+  expect(screen.text()).toContain("loading…");
+  await screen.tick();
+  expect(screen.text()).toMatch(/1\s+other file/);
+  expect(blobRequests(requests)).toHaveLength(4);
+});
+
 test("a file miss reads GitHub once, caches the answer, and opening another replaces it", async () => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);

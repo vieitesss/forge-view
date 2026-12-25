@@ -330,6 +330,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         return { kind: "copied", url };
       }
     }
+    if (plain && input.alone && input.text === "R") file.reread();
     return false;
   }
 

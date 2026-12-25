@@ -103,7 +103,7 @@ interface OpenFile {
 }
 
 export interface CodeFile {
-  /** Opens `entry` at `commit`; opening the same file again leaves it alone. */
+  /** Opens `entry` at `commit`; opening the same file again leaves it alone, or retries a failed read. */
   open(entry: TreeEntry, path: string, commit: string): void;
   /** Whether a file is open. */
   isOpen(): boolean;
@@ -111,6 +111,8 @@ export interface CodeFile {
   path(): string | null;
   /** Starts a waiting read once the poller's back-off has cleared. */
   retry(): void;
+  /** Rereads a failed open file, as Enter in Files or `R` asks. */
+  reread(): void;
   /** Applies the file's keys; false when the key is not one of them. */
   key(input: Key): boolean;
   /** `gg`: the first row. */
@@ -265,8 +267,17 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     void startFetch(open.entry);
   }
 
+  function reread(): void {
+    if (open === null || open.state.kind !== "failed") return;
+    if (deps.poller.status().backedOffUntil !== null) return;
+    void startFetch(open.entry);
+  }
+
   function openFile(entry: TreeEntry, path: string, commit: string): void {
-    if (open !== null && open.path === path && open.commit === commit) return;
+    if (open !== null && open.path === path && open.commit === commit) {
+      reread();
+      return;
+    }
     generation += 1;
     reading = false;
     open = { path, commit, entry, state: { kind: "loading", waiting: true } };
@@ -361,6 +372,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     isOpen: () => open !== null,
     path: () => open?.path ?? null,
     retry,
+    reread,
     key: (input) => {
       if (open === null) return false;
       syncWrap();
