@@ -229,6 +229,7 @@ const KEPT_FOR_TESTS: ReadonlyArray<{ path: string; name: string }> = [
   { path: "src/tui/markdown.ts", name: "fencedLinesRead" },
   // These wait for the Repository view's History pane (#82) to use them; remove each when it does.
   { path: "src/commit-history.ts", name: "commitHistory" },
+  { path: "src/tui/code-history.ts", name: "createCodeHistory" },
 ];
 
 /** What an export the app never uses is told. */
