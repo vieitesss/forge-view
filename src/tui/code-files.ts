@@ -32,16 +32,6 @@ export interface CodeFilesDeps {
   githubTransport?: GhTransport;
 }
 
-/** The folders in `nodes` whose fold is open: their rows are not in `closed`. */
-function openedFolders(nodes: readonly TreeNode<TreeEntry>[], closed: ReadonlySet<string>, open = new Set<string>()): Set<string> {
-  for (const node of nodes) {
-    if (node.kind !== "folder") continue;
-    if (!closed.has(node.path)) open.add(node.path);
-    openedFolders(node.children, closed, open);
-  }
-  return open;
-}
-
 /** The folder paths a merged row under `parentPath` stands for, from its first segment to its path. */
 function mergedPaths(parentPath: string, path: string): string[] {
   const parts = path.split("/");
@@ -109,17 +99,30 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
     const before = loaded;
     const oldRow = before === null ? null : before.rows[clamp(before.scroll.cursor, before.rows.length - 1)];
     const oldPath = oldRow?.node.path ?? null;
-    const oldOpen = before === null ? new Set<string>() : openedFolders(before.tree, before.closed);
+    // Every folder the old tree held, including those under a closed row, mapped to the open state
+    // of the row it stood in. Each folder is visited once, so this grows with the folder count.
+    const oldOpen = new Map<string, boolean>();
+    if (before !== null) {
+      const record = (list: readonly TreeNode<TreeEntry>[], parentPath: string): void => {
+        for (const node of list) {
+          if (node.kind !== "folder") continue;
+          const open = !before.closed.has(node.path);
+          for (const path of mergedPaths(parentPath, node.path)) oldOpen.set(path, open);
+          record(node.children, node.path);
+        }
+      };
+      record(before.tree, "");
+    }
     const leaves = tree.entries.filter((entry) => entry.kind !== "folder").map((entry) => ({ path: entry.path, entry }));
     const nodes = buildTree(leaves);
     const closed = new Set<string>();
+    // A row keeps what its folders had before; a merged row is open only when every folder chain it
+    // came from was open, and a row with a new folder folds.
     const foldNew = (list: readonly TreeNode<TreeEntry>[], parentPath: string): void => {
       for (const node of list) {
         if (node.kind !== "folder") continue;
-        const reopened =
-          mergedPaths(parentPath, node.path).some((path) => oldOpen.has(path)) ||
-          [...oldOpen].some((path) => path.startsWith(`${node.path}/`));
-        if (!reopened) closed.add(node.path);
+        const open = mergedPaths(parentPath, node.path).every((path) => oldOpen.get(path) === true);
+        if (!open) closed.add(node.path);
         foldNew(node.children, node.path);
       }
     };

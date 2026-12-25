@@ -2375,6 +2375,130 @@ test("a new Code tree whose opened merged row splits keeps what was open under i
   expect(screen.screen()[y]).toContain("b/");
 });
 
+test("a new Code tree keeps a folder the owner closed closed, with an open folder inside it kept open", async () => {
+  const current = { sha: CODE_SHA };
+  const server = headServer(current);
+  const readme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const screen = await liveCode(branchTransport(server), {
+    columns: 150,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: treeOf(["a/b/c.txt", "a/x.txt"]) } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  for (const key of ["l", "j", "l", "k", "h"]) screen.app.press(key);
+  const before = screen.text();
+  expect(before).toContain("a/");
+  expect(before).not.toContain("b/");
+  expect(before).not.toContain("c.txt");
+  expect(before).not.toContain("x.txt");
+
+  const after = await advanceHead(screen, server, current, ["a/b/c.txt", "a/b/d.txt", "a/x.txt"]);
+  expect(after).toContain("a/");
+  expect(after).not.toContain("b/");
+  expect(after).not.toContain("c.txt");
+  expect(after).not.toContain("d.txt");
+  expect(after).not.toContain("x.txt");
+
+  // Opening the outer folder shows its inner folder still open, with the new tree's files under it.
+  screen.app.press("space");
+  const opened = screen.text();
+  expect(opened).toContain("b/");
+  expect(opened).toContain("c.txt");
+  expect(opened).toContain("d.txt");
+  expect(opened).toContain("x.txt");
+});
+
+test("a new Code tree keeps split and merged rows' folds, and starts new folders folded", async () => {
+  const openTree = async (paths: readonly string[]) => {
+    const current = { sha: CODE_SHA };
+    const server = headServer(current);
+    const readme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+    const screen = await liveCode(branchTransport(server), {
+      columns: 150,
+      rows: 24,
+      cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: treeOf(paths) } },
+    });
+    screen.app.press("g");
+    screen.app.press("f");
+    return { screen, server, current };
+  };
+  const merged = ["a/b/x.ts", "a/b/y.ts"] as const;
+  const split = ["a/b/x.ts", "a/b/y.ts", "a/sibling.ts"] as const;
+
+  // An open merged row splits in two open rows.
+  {
+    const { screen, server, current } = await openTree(merged);
+    screen.app.press("space");
+    expect(screen.text()).toContain("x.ts");
+    const after = await advanceHead(screen, server, current, split);
+    expect(after).toContain("a/");
+    expect(after).toContain("b/");
+    expect(after).toContain("x.ts");
+    expect(after).toContain("y.ts");
+    expect(after).toContain("sibling.ts");
+  }
+
+  // A closed merged row splits in two closed rows: opening the outer one leaves the inner folded.
+  {
+    const { screen, server, current } = await openTree(merged);
+    expect(screen.text()).not.toContain("x.ts");
+    const after = await advanceHead(screen, server, current, split);
+    expect(after).toContain("a/");
+    expect(after).not.toContain("b/");
+    expect(after).not.toContain("x.ts");
+    expect(after).not.toContain("sibling.ts");
+    screen.app.press("space");
+    const opened = screen.text();
+    expect(opened).toContain("b/");
+    expect(opened).toContain("sibling.ts");
+    expect(opened).not.toContain("x.ts");
+    expect(opened).not.toContain("y.ts");
+  }
+
+  const twoRows = ["a/x.ts", "a/b/y.ts"] as const;
+  const oneRow = ["a/b/y.ts", "a/b/z.ts"] as const;
+
+  // Two open rows merge into one open row.
+  {
+    const { screen, server, current } = await openTree(twoRows);
+    screen.app.press("space");
+    screen.app.press("j");
+    screen.app.press("space");
+    expect(screen.text()).toContain("y.ts");
+    const after = await advanceHead(screen, server, current, oneRow);
+    expect(after).toContain("a/b/");
+    expect(after).toContain("y.ts");
+    expect(after).toContain("z.ts");
+  }
+
+  // Two closed rows merge into one closed row.
+  {
+    const { screen, server, current } = await openTree(twoRows);
+    const after = await advanceHead(screen, server, current, oneRow);
+    expect(after).toContain("a/b/");
+    expect(after).not.toContain("y.ts");
+    expect(after).not.toContain("z.ts");
+    screen.app.press("space");
+    expect(screen.text()).toContain("y.ts");
+    expect(screen.text()).toContain("z.ts");
+  }
+
+  // A new top-level folder and one under an open folder both start folded.
+  {
+    const { screen, server, current } = await openTree(["a/x.ts"]);
+    screen.app.press("space");
+    expect(screen.text()).toContain("x.ts");
+    const after = await advanceHead(screen, server, current, ["a/x.ts", "a/b/y.ts", "n/f.ts"]);
+    expect(after).toContain("a/");
+    expect(after).toContain("x.ts");
+    expect(after).toContain("b/");
+    expect(after).toContain("n/");
+    expect(after).not.toContain("y.ts");
+    expect(after).not.toContain("f.ts");
+  }
+});
+
 test("a new Code tree moves the cursor to the nearest folder that still holds a gone file", async () => {
   const current = { sha: CODE_SHA };
   const server = headServer(current);
