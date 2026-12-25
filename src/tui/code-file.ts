@@ -1,13 +1,13 @@
 // The Repository view's open file: one file at the shown commit, read through fileContents and drawn
 // as plain text with line numbers in the right pane.
 
-import { text, type Frame, type Key, type Rect } from "tui";
+import { text, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import type { Clock } from "../clock.ts";
 import { fileContentsNow } from "../file-contents.ts";
 import type { FileContents, GhTransport, TreeEntry } from "../github/index.ts";
 import type { Store } from "../store/index.ts";
-import { cutCells } from "./cells.ts";
+import { TAB_MARK, TAB_WIDTH, cutCells, unitAt, type Cut } from "./cells.ts";
 import { drawWord } from "./chrome.ts";
 import type { PaneSink } from "./encode.ts";
 import type { RefreshPoller } from "./screen.ts";
@@ -49,6 +49,52 @@ export interface CodeFile {
   top(): true;
   /** Draws the body into `rect`. */
   draw(frame: Frame, rect: Rect, log: PaneSink): void;
+}
+
+/** A tab and the characters after it, as the Diff draws them: the tab mark and three spaces, cut
+ * inside the tab as the pane's edge asks. */
+function drawPlainCode(
+  frame: Frame,
+  x: number,
+  y: number,
+  slice: Cut,
+  muted: StyleInput,
+  clip: Rect,
+): void {
+  const { text: value } = slice;
+  const width = slice.width;
+  if (value === "" || width <= 0) return;
+  const base = frame.styles.style({});
+  const arrow = frame.styles.style(muted);
+  let offset = 0;
+  let remaining = width;
+  let first = true;
+  while (offset < value.length && remaining > 0) {
+    const unit = unitAt(value, offset);
+    if (unit.tab) {
+      const head = first ? slice.skip : 0;
+      let show = Math.min(TAB_WIDTH - head, remaining);
+      if (show <= 0) break;
+      if (head === 0) {
+        text(frame, x, y, TAB_MARK, arrow, clip);
+        x += 1;
+        show -= 1;
+        remaining -= 1;
+      }
+      if (show > 0) {
+        text(frame, x, y, " ".repeat(show), base, clip);
+        x += show;
+        remaining -= show;
+      }
+    } else {
+      if (unit.width > remaining) break;
+      text(frame, x, y, value.slice(offset, unit.end), base, clip);
+      x += unit.width;
+      remaining -= unit.width;
+    }
+    offset = unit.end;
+    first = false;
+  }
 }
 
 export function createCodeFile(deps: CodeFileDeps): CodeFile {
@@ -97,15 +143,15 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     const numberColumns = Math.max(NUMBER_COLUMNS, String(state.lines.length).length);
     const codeX = rect.x + numberColumns + 1;
     const columns = Math.max(0, rect.columns - numberColumns - 1);
-    const gutter = frame.styles.style(frame.theme.muted);
-    const code = frame.styles.style({});
+    const muted = frame.theme.muted;
+    const gutter = frame.styles.style(muted);
     const lines = state.lines;
     const visible = Math.min(rect.rows, lines.length);
     for (let at = 0; at < visible; at++) {
       const source = lines[at]!;
       const y = rect.y + at;
       text(frame, rect.x, y, String(at + 1).padStart(numberColumns), gutter, rect);
-      if (columns > 0) text(frame, codeX, y, cutCells(source, 0, columns).text, code, rect);
+      if (columns > 0) drawPlainCode(frame, codeX, y, cutCells(source, 0, columns), muted, rect);
       log.line(source);
     }
   }

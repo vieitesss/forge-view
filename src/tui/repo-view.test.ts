@@ -229,12 +229,6 @@ const jsonAnswer = (body: unknown, status = 200, headers: Record<string, string>
 const headAnswer = (head: DefaultBranchHead | null): GhResponse =>
   jsonAnswer({ data: { repository: { defaultBranchRef: head === null ? null : { name: head.name, target: { oid: head.sha } } } } });
 
-const blobAnswer = (text: string | null, size?: number): GhResponse => {
-  if (text === null) return jsonAnswer("not found", 404);
-  const bytes = Buffer.from(text, "utf8");
-  return jsonAnswer({ size: size ?? bytes.length, content: bytes.toString("base64"), encoding: "base64" });
-};
-
 const readmeAnswer = (readme: Readme | null): GhResponse =>
   readme === null
     ? jsonAnswer("not found", 404)
@@ -2632,7 +2626,10 @@ test("enter and l on a file open it from the cache in the right pane, with line 
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   store.track("acme/busy");
-  store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: "first line\nsecond line\n" });
+  store.putBlobContents("acme/busy", "app-sha", {
+    kind: "text",
+    text: "first line\n\ttab 漢字 \u0001end\n",
+  });
   store.putBlobContents("acme/busy", "readme-sha", { kind: "text", text: "# Cached README\n\nCached body.\n" });
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const tree = fileTree([
@@ -2657,7 +2654,7 @@ test("enter and l on a file open it from the cache in the right pane, with line 
   const opened = screen.text();
   expect(opened).toContain("┏ app.ts ━");
   expect(opened).toMatch(/1\s+first line/);
-  expect(opened).toMatch(/2\s+second line/);
+  expect(opened).toContain(`${NF.tab}   tab 漢字 ␁end`);
   expect(blobRequests(requests)).toEqual([]);
 
   screen.app.press("g");
