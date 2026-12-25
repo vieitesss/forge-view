@@ -2704,6 +2704,131 @@ test("an open file logs the text it shows, with the cut line capped", async () =
   expect(cut["1"]).not.toContain("TAIL");
 });
 
+test("an open file scrolls with the README's keys, clamped at both ends, and marks its border", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const body = `${Array.from({ length: 60 }, (_, i) => `row ${String(i + 1).padStart(3, "0")}`).join("\n")}\n`;
+  store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: body });
+  const cachedReadme = readmeOf("# Cached README", "README.md");
+  const tree = fileTree([
+    { path: "app.ts", kind: "file", sha: "app-sha", size: body.length },
+    { path: "README.md", kind: "file", sha: "readme-sha", size: 16 },
+  ]);
+  const requests: GhRequest[] = [];
+  const transport = branchTransport({ requests, readmes: { [CODE_SHA]: cachedReadme } });
+  const screen = await openCode(transport, {
+    columns: 100,
+    rows: 18,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+
+  const topBorder = (): string => screen.screen().find((line) => line.includes("app.ts") && line.includes("┏")) ?? "";
+  const bottomBorder = (): string => screen.screen().find((line) => line.includes("┗")) ?? "";
+  const above = (): number => Number(/↑ (\d+)/.exec(topBorder())?.[1] ?? 0);
+  const below = (): number => Number(/↓ (\d+)/.exec(bottomBorder())?.[1] ?? 0);
+
+  expect(screen.text()).toContain("row 001");
+  expect(screen.text()).not.toContain("row 060");
+  expect(topBorder()).not.toContain("↑");
+  const bottom = below();
+  expect(bottom).toBeGreaterThan(0);
+
+  screen.app.press("j");
+  expect(above()).toBe(1);
+  expect(below()).toBe(bottom - 1);
+  expect(screen.text()).toContain("row 002");
+  expect(screen.text()).not.toContain("row 001");
+
+  screen.app.press("k");
+  expect(above()).toBe(0);
+  screen.app.press("k");
+  expect(above()).toBe(0);
+  expect(screen.text()).toContain("row 001");
+
+  screen.app.press("d");
+  expect(above()).toBeGreaterThan(1);
+  screen.app.press("u");
+  expect(above()).toBe(0);
+  screen.app.press("down");
+  expect(above()).toBe(1);
+  screen.app.press("up");
+  expect(above()).toBe(0);
+
+  screen.app.press("G");
+  expect(topBorder()).toContain("↑");
+  expect(bottomBorder()).not.toContain("↓");
+  expect(screen.text()).toContain("row 060");
+  const atBottom = screen.text();
+  screen.app.press("j");
+  expect(screen.text()).toBe(atBottom);
+  screen.app.press("k");
+  expect(above()).toBe(bottom - 1);
+
+  screen.app.press("g");
+  screen.app.press("g");
+  expect(above()).toBe(0);
+  expect(screen.text()).toContain("row 001");
+  screen.app.press("up");
+  expect(above()).toBe(0);
+});
+
+test("opening another file starts at its top, with the README scrolled as it was", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const bodyOf = (name: string): string => `${Array.from({ length: 40 }, (_, i) => `${name} ${String(i + 1).padStart(3, "0")}`).join("\n")}\n`;
+  const appBody = bodyOf("app");
+  const otherBody = bodyOf("other");
+  store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: appBody });
+  store.putBlobContents("acme/busy", "other-sha", { kind: "text", text: otherBody });
+  const paragraphs = Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n");
+  const cachedReadme = readmeOf(paragraphs, "README.md");
+  const tree = fileTree([
+    { path: "app.ts", kind: "file", sha: "app-sha", size: appBody.length },
+    { path: "other.ts", kind: "file", sha: "other-sha", size: otherBody.length },
+    { path: "README.md", kind: "file", sha: "readme-sha", size: paragraphs.length },
+  ]);
+  const requests: GhRequest[] = [];
+  const transport = branchTransport({ requests, readmes: { [CODE_SHA]: cachedReadme } });
+  const screen = await openCode(transport, {
+    columns: 100,
+    rows: 18,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  const readmeBorder = (): string => screen.screen().find((line) => line.includes("README.md") && line.includes("┏")) ?? "";
+
+  for (let i = 0; i < 3; i += 1) screen.app.press("j");
+  expect(readmeBorder()).toMatch(/↑ 3 more lines/);
+
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  const appTop = (): string => screen.screen().find((line) => line.includes("app.ts") && line.includes("┏")) ?? "";
+  expect(screen.text()).toContain("app 001");
+  expect(appTop()).not.toContain("↑");
+  screen.app.press("G");
+  expect(screen.text()).toContain("app 040");
+
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  const otherTop = (): string => screen.screen().find((line) => line.includes("other.ts") && line.includes("┏")) ?? "";
+  expect(screen.text()).toContain("other 001");
+  expect(screen.text()).not.toContain("app 040");
+  expect(otherTop()).not.toContain("↑");
+});
+
 const blobAnswer = (text: string | null, size?: number): GhResponse => {
   if (text === null) return jsonAnswer("not found", 404);
   const bytes = Buffer.from(text, "utf8");

@@ -243,7 +243,8 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     const body: Rect = { ...inner, rows: Math.max(0, inner.rows - failure.length) };
 
     if (file.isOpen()) {
-      file.draw(frame, body, log);
+      const marks = file.draw(frame, body, log);
+      drawPaneMarks(frame, readmeBox, { title, ...marks });
     } else if (view.kind === "readme" && view.readme.text !== null) {
       drawMarkdownBody(scroll, frame, body, view.readme.text, lines, log);
       drawPaneMarks(frame, readmeBox, { title, above: scroll.top, below: scroll.max - scroll.top });

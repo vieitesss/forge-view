@@ -10,7 +10,10 @@ import type { Store } from "../store/index.ts";
 import { TAB_MARK, TAB_WIDTH, cutCells, unitAt, type Cut } from "./cells.ts";
 import { drawWord } from "./chrome.ts";
 import type { PaneSink } from "./encode.ts";
+import { pageOf } from "./page.ts";
+import { keyScrollBody, type ScrollBody } from "./scroll-body.ts";
 import type { RefreshPoller } from "./screen.ts";
+import { keepWrap, wrapOf } from "./wrap.ts";
 
 const LOADING = "loading…";
 const NUMBER_COLUMNS = 4;
@@ -51,8 +54,8 @@ export interface CodeFile {
   key(input: Key): boolean;
   /** `gg`: the first row. */
   top(): true;
-  /** Draws the body into `rect`. */
-  draw(frame: Frame, rect: Rect, log: PaneSink): void;
+  /** Draws the body into `rect`, and says how many rows its scroll leaves above and below. */
+  draw(frame: Frame, rect: Rect, log: PaneSink): { above: number; below: number };
 }
 
 /** A tab and the characters after it, as the Diff draws them: the tab mark and three spaces, cut
@@ -105,6 +108,15 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
   let open: OpenFile | null = null;
   let generation = 0;
   let reading = false;
+  const scroll: ScrollBody = { top: 0, max: 0, page: 1, wrap: wrapOf(deps.store), left: 0, leftmost: 0 };
+  const rememberWrap = (wrap: boolean): void => keepWrap(deps.store, wrap);
+
+  const syncWrap = (): void => {
+    const wrap = wrapOf(deps.store);
+    if (wrap === scroll.wrap) return;
+    scroll.wrap = wrap;
+    scroll.left = 0;
+  };
 
   const setState = (state: FileState): void => {
     if (open !== null) open.state = state;
@@ -158,6 +170,10 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     generation += 1;
     reading = false;
     open = { path, commit, entry, state: { kind: "loading", waiting: true } };
+    scroll.top = 0;
+    scroll.left = 0;
+    scroll.leftmost = 0;
+    scroll.max = 0;
     let now;
     try {
       now = fileContentsNow(deps.store, deps.repo, entry);
@@ -172,16 +188,17 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     if (deps.poller.status().backedOffUntil === null) void startFetch(entry);
   }
 
-  function draw(frame: Frame, rect: Rect, log: PaneSink): void {
-    if (open === null || rect.rows <= 0 || rect.columns <= 0) return;
+  function draw(frame: Frame, rect: Rect, log: PaneSink): { above: number; below: number } {
+    if (open === null || rect.rows <= 0 || rect.columns <= 0) return { above: 0, below: 0 };
+    syncWrap();
     const state = open.state;
     if (state.kind === "loading") {
       drawWord(frame, rect, LOADING, log);
-      return;
+      return { above: 0, below: 0 };
     }
     if (state.kind === "failed") {
       drawWord(frame, rect, `could not load the file: ${state.message}`, log, "bad");
-      return;
+      return { above: 0, below: 0 };
     }
     const numberColumns = Math.max(NUMBER_COLUMNS, String(state.lines.length).length);
     const codeX = rect.x + numberColumns + 1;
@@ -189,16 +206,21 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     const muted = frame.theme.muted;
     const gutter = frame.styles.style(muted);
     const lines = state.lines;
-    const visible = Math.min(rect.rows, lines.length);
-    for (let at = 0; at < visible; at++) {
+    scroll.page = pageOf(rect.rows);
+    scroll.max = Math.max(0, lines.length - rect.rows);
+    if (scroll.top > scroll.max) scroll.top = scroll.max;
+    const visible = Math.min(rect.rows, lines.length - scroll.top);
+    for (let offset = 0; offset < visible; offset++) {
+      const at = scroll.top + offset;
       const source = lines[at]!;
-      const y = rect.y + at;
+      const y = rect.y + offset;
       text(frame, rect.x, y, String(at + 1).padStart(numberColumns), gutter, rect);
       const cut = cutCells(source, 0, columns);
       if (columns > 0) drawPlainCode(frame, codeX, y, cut, muted, rect);
       const whole = source.length > LOG_LINE_CAP ? truncate(source, LOG_LINE_CAP) : source;
       log.line(cut.text, cut.text === source ? undefined : whole);
     }
+    return { above: scroll.top, below: scroll.max - scroll.top };
   }
 
   return {
@@ -206,8 +228,16 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     isOpen: () => open !== null,
     path: () => open?.path ?? null,
     retry,
-    key: () => false,
-    top: () => true,
+    key: (input) => {
+      if (open === null) return false;
+      syncWrap();
+      if (open.state.kind !== "text") return false;
+      return keyScrollBody(scroll, input, rememberWrap);
+    },
+    top: () => {
+      scroll.top = 0;
+      return true;
+    },
     draw,
   };
 }
