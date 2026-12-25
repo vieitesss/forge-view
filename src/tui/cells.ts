@@ -51,12 +51,6 @@ export function cellsWidth(text: string): number {
   return cells;
 }
 
-/**
- * `text` as the rows it wraps into at `columns` cells, with a tab taking its four cells and a row
- * allowed to break after one. Each row keeps the line's own characters (tabs included) and the
- * character it starts at, so the Diff can draw its tokens in their own colours. A space the break
- * drops is left off both rows, and trailing spaces are trimmed, as `wrap` does.
- */
 /** One wrapped row of a line, where it starts and where the next one starts: `done` says it is the
  * line's last row, which may be empty after a dropped space. */
 export interface WrapStep {
@@ -107,6 +101,12 @@ export function nextWrapRow(line: string, from: number, columns: number): WrapSt
   return row(line.length, line.length, true, true);
 }
 
+/**
+ * `text` as the rows it wraps into at `columns` cells, with a tab taking its four cells and a row
+ * allowed to break after one. Each row keeps the line's own characters (tabs included) and the
+ * character it starts at, so the Diff can draw its tokens in their own colours. A space the break
+ * drops is left off both rows, and trailing spaces are trimmed, as `wrap` does.
+ */
 export function wrapCells(text: string, columns: number): Stretch[] {
   if (text === "") return [];
   const out: Stretch[] = [];
