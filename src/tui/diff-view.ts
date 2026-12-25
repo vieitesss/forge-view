@@ -285,12 +285,6 @@ export interface DiffOptions {
   notes?: NoteActions | null;
 }
 
-/** Shows the tree, remembering the choice, and gives it the keys. */
-export function showTree(view: DiffView): void {
-  if (!view.treeShown) remember(view, DIFF_TREE_SETTING, "shown");
-  view.focus = "tree";
-}
-
 /** The choices that say which rows the patch draws and how many each takes. */
 const rowChoices = (view: DiffView): string => `${view.showsSplit} ${view.wrap}`;
 
