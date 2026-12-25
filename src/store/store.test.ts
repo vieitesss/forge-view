@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 
 import { fakeClock } from "../fake-clock.ts";
-import { CACHE_SCHEMA_VERSION, type CommitFiles, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
+import { CACHE_SCHEMA_VERSION, type CommitFiles, type CommitTree, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
 import { BASE_ANCHOR, WORKING_TREE_ANCHOR, type NewNote } from "../notes.ts";
 import { localBranchSubject, pullRequestSubject } from "../repo-id.ts";
 import { openStore } from "./store.ts";
@@ -60,6 +60,14 @@ const commitFiles: CommitFiles = {
     { path: "assets/logo.png", additions: 0, deletions: 0, patch: null },
   ],
   parent: "parent-sha",
+};
+
+const commitTree: CommitTree = {
+  entries: [
+    { path: "src", kind: "folder", sha: null, size: null },
+    { path: "src/a.ts", kind: "file", sha: "blob-sha", size: 12 },
+  ],
+  truncated: false,
 };
 
 const defaultBranchHead = { name: "main", sha: "abc123" };
@@ -165,11 +173,13 @@ test("untrack drops that repository's cache rows and no others", async () => {
   await store.putRepo("prefapp/claims", repoItems("prefapp/claims"));
   store.putItem("prefapp/claims", 1, itemDetail("prefapp/claims", 1));
   store.putCommitFiles("prefapp/claims", "abc123", commitFiles);
+  store.putCommitTree("prefapp/claims", "abc123", commitTree);
   store.putDefaultBranchHead("prefapp/claims", defaultBranchHead);
   store.putReadme("prefapp/claims", "abc123", readme);
   await store.putRepo("prefapp/claims-v2", repoItems("prefapp/claims-v2"));
   store.putItem("prefapp/claims-v2", 3, itemDetail("prefapp/claims-v2", 3));
   store.putCommitFiles("prefapp/claims-v2", "abc123", commitFiles);
+  store.putCommitTree("prefapp/claims-v2", "abc123", commitTree);
   store.putDefaultBranchHead("prefapp/claims-v2", defaultBranchHead);
   store.putReadme("prefapp/claims-v2", "abc123", readme);
 
@@ -178,11 +188,13 @@ test("untrack drops that repository's cache rows and no others", async () => {
   expect(store.getRepo("prefapp/claims")).toBeNull();
   expect(store.getItem("prefapp/claims", 1)).toBeNull();
   expect(store.getCommitFiles("prefapp/claims", "abc123")).toBeNull();
+  expect(store.getCommitTree("prefapp/claims", "abc123")).toBeNull();
   expect(store.getDefaultBranchHead("prefapp/claims")).toBeNull();
   expect(store.getReadme("prefapp/claims", "abc123")).toBeNull();
   expect(store.getRepo("prefapp/claims-v2")).not.toBeNull();
   expect(store.getItem("prefapp/claims-v2", 3)).not.toBeNull();
   expect(store.getCommitFiles("prefapp/claims-v2", "abc123")).not.toBeNull();
+  expect(store.getCommitTree("prefapp/claims-v2", "abc123")?.value).toEqual(commitTree);
   expect(store.getDefaultBranchHead("prefapp/claims-v2")?.value).toEqual(defaultBranchHead);
   expect(store.getReadme("prefapp/claims-v2", "abc123")?.value).toEqual(readme);
 });
@@ -220,6 +232,31 @@ test("a default branch head and README round trip, are refused outside the Allow
   expect(second.getDefaultBranchHead("prefapp/claims")).toBeNull();
   expect(second.getReadme("prefapp/claims", "abc123")).toBeNull();
   expect(second.getReadme("prefapp/claims", "def456")).toBeNull();
+  second.close();
+});
+
+test("a commit's file tree round trips, is refused outside the Allowlist, and drops on a schema bump", () => {
+  const path = storePath();
+  const first = openStore(path, fakeClock(Date.parse("2026-03-04T05:06:07.000Z")));
+
+  expect(first.putCommitTree("prefapp/claims", "abc123", commitTree)).toBe(false);
+  expect(first.getCommitTree("prefapp/claims", "abc123")).toBeNull();
+
+  first.track("prefapp/claims");
+  expect(first.putCommitTree("Prefapp/Claims", "abc123", commitTree)).toBe(true);
+  const cached = first.getCommitTree("prefapp/claims", "abc123");
+  expect(cached?.value).toEqual(commitTree);
+  expect(cached?.fetchedAt.getTime()).toBe(new Date("2026-03-04T05:06:07.000Z").getTime());
+  expect(first.getCommitTree("prefapp/claims", "def456")).toBeNull();
+  first.close();
+
+  const raw = new Database(path);
+  raw.run("PRAGMA user_version = 999");
+  raw.close();
+
+  const second = openStore(path);
+  expect(second.trackedRepositories()).toEqual(["prefapp/claims"]);
+  expect(second.getCommitTree("prefapp/claims", "abc123")).toBeNull();
   second.close();
 });
 

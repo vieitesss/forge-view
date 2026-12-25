@@ -231,7 +231,7 @@ const KEPT_FOR_TESTS: ReadonlyArray<{ path: string; name: string }> = [
   { path: "src/default-branch.ts", name: "defaultBranchHead" },
   { path: "src/default-branch.ts", name: "readme" },
   // This waits for the Repository view's Files pane (#82) to use it; remove it when it does.
-  { path: "src/github/tree.ts", name: "fetchCommitTree" },
+  { path: "src/commit-tree.ts", name: "commitTree" },
 ];
 
 /** What an export the app never uses is told. */
