@@ -1051,6 +1051,35 @@ test("Code opens on the cached README at once, then reads the head once after th
   expect(requests).toHaveLength(1);
 });
 
+test("R twice while a Code read is in flight makes one head request", async () => {
+  const requests: GhRequest[] = [];
+  const gate = deferred<GhResponse>();
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.");
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    onRequest: (request) => (request.path === "graphql" ? gate.promise : undefined),
+  });
+  const screen = await openCode(transport, { columns: 120, rows: 30, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+
+  // The first frame's read reaches the head request and waits there.
+  await screen.tick();
+  const headRequests = (): number => requests.filter((request) => request.path === "graphql").length;
+  expect(headRequests()).toBe(1);
+
+  // Each R asks to reload while that read is in flight; both must wait for it, not start another.
+  screen.app.press("R");
+  screen.app.press("R");
+  expect(headRequests()).toBe(1);
+
+  gate.resolve(headAnswer(BRANCH_HEAD));
+  const after = (await screen.tick()).join("\n");
+  expect(headRequests()).toBe(1);
+  expect(after).toContain("Cached body.");
+  expect(after).not.toContain("could not refresh");
+});
+
 test("Code says loading until its head and README arrive, and says a commit has no README", async () => {
   const requests: GhRequest[] = [];
   const screen = await openCode(branchTransport({ requests, head: BRANCH_HEAD }), { columns: 120, rows: 30 });
