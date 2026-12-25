@@ -1757,9 +1757,8 @@ export function keepPlace(view: DiffView, last: DiffView): void {
     if (was !== undefined && was.comment.resolved === box.comment.resolved) box.folded = was.folded;
   }
 
-  const rowPath = ({ node }: TreeRow<DiffFile>): string => (node.kind === "folder" ? node.path : node.entry.file.path);
   const wasRow = treeRows(last)[last.tree.cursor];
-  const row = wasRow === undefined ? -1 : treeRows(view).findIndex((each) => rowPath(each) === rowPath(wasRow));
+  const row = wasRow === undefined ? -1 : treeRows(view).findIndex((each) => each.node.path === wasRow.node.path);
   view.tree = { ...last.tree, cursor: row < 0 ? last.tree.cursor : row };
   view.tree.top = Math.max(0, last.tree.top + view.tree.cursor - last.tree.cursor);
 

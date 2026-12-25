@@ -140,10 +140,8 @@ export function buildTree<T>(leaves: readonly TreeLeaf<T>[]): TreeNode<T>[] {
         folder = { kind: "folder", label: part, path: at, children: [] };
         folders.set(at, folder);
         children.push(folder);
-        children = folder.children;
-      } else {
-        children = folder.children;
       }
+      children = folder.children;
     }
     children.push({ kind: "file", name: parts[parts.length - 1]!, path, entry: leaf.entry });
   }
@@ -258,7 +256,7 @@ export function treeKey<T>(
 /** The drawn folder row that holds `path`: the deepest one whose own path is a prefix of it on a
  * segment boundary, so `a/b` never holds `a/bc/x.ts`. A file inside a closed folder has no row of
  * its own, so this is its row; null when no drawn folder holds it. */
-export function holdingRow<T>(rows: readonly TreeRow<T>[], path: string): number | null {
+function holdingRow<T>(rows: readonly TreeRow<T>[], path: string): number | null {
   let held: number | null = null;
   rows.forEach((row, at) => {
     if (row.node.kind === "folder" && path.startsWith(`${row.node.path}/`)) held = at;
