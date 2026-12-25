@@ -2070,6 +2070,21 @@ test("a rate-limited tree read backs off the poller and caches nothing", async (
   expect(screen.store.getCommitTree("acme/busy", CODE_SHA)).toBeNull();
 });
 
+test("Code below 150 columns shows no Files failure and asks for no tree", async () => {
+  const requests: GhRequest[] = [];
+  const cachedReadme = readmeOf("# README\n\nBody.");
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    onRequest: (request) => (request.path.includes("/git/trees/") ? jsonAnswer("tree boom", 500) : undefined),
+  });
+  const screen = await openCode(transport, { columns: 149, rows: 24, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
+  await screen.tick();
+  expect(requests.filter((request) => request.path.includes("/git/trees/"))).toEqual([]);
+  expect(screen.text()).not.toContain("could not load the files:");
+});
+
 test("a moved head keeps the old tree until the new head's tree lands", async () => {
   const oldReadme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
   const newReadme = readmeOf("# New\n\nNew body.", "README.md", NEXT_SHA);
@@ -2135,14 +2150,17 @@ test("a tree of 50,000 entries is built once and a redraw builds no new tree", a
   };
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const screen = await openCode(NO_COMMITS, {
-    columns: 150,
+    columns: 149,
     rows: 24,
     store,
     clock,
     cached: { head: BRANCH_HEAD, readme: cachedReadme },
   });
-  expect(reads).toBe(50_000);
+  expect(reads).toBe(0);
+
+  screen.app.resize(150, 24);
   expect(screen.text()).toContain("f00000.ts");
+  expect(reads).toBe(50_000);
 
   screen.app.press("j");
   screen.text();
@@ -2367,6 +2385,8 @@ test("Code's Files pane says no commits and not tracked as the README does, only
   const cached = { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } };
   const noCommits = await openCode(NO_COMMITS, { columns: 150, rows: 24, cached: { head: null } });
   expect(noCommits.text().split("This repository has no commits.").length - 1).toBe(2);
+  const narrowCommits = await openCode(NO_COMMITS, { columns: 149, rows: 24, cached: { head: null } });
+  expect(narrowCommits.text().split("This repository has no commits.").length - 1).toBe(1);
 
   const narrow = await openCode(NO_COMMITS, { columns: 149, rows: 24, cached });
   narrow.store.untrack("acme/busy");
