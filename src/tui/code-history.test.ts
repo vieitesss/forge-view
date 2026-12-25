@@ -20,6 +20,12 @@ const commitOf = (oid: string, headline: string, author: string | null, committe
   pullRequest: null,
 });
 
+const manyCommits = (count: number, from = 1): HistoryCommit[] =>
+  Array.from({ length: count }, (_, index) => {
+    const at = from + index;
+    return commitOf(at.toString(16).padStart(40, "a"), `Commit ${at}`, "ada", "2026-11-30T22:00:00.000Z");
+  });
+
 test("the History pane draws a cached page, moves its cursor with keys and marks its borders", () => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
@@ -86,12 +92,26 @@ const rawNode = (commit: HistoryCommit): unknown => ({
   associatedPullRequests: { nodes: [] },
 });
 
-const pageAnswer = (commits: readonly HistoryCommit[]): GhResponse => ({
+const rateLimitAnswer = (): GhResponse => ({
+  status: 429,
+  body: JSON.stringify({ message: "API rate limit exceeded" }),
+  stderr: "",
+  headers: { "retry-after": "60" },
+});
+
+const pageAnswer = (commits: readonly HistoryCommit[], nextCursor: string | null = null): GhResponse => ({
   status: 200,
   stderr: "",
   headers: {},
   body: JSON.stringify({
-    data: { repository: { nameWithOwner: "acme/busy", object: { history: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: commits.map(rawNode) } } } },
+    data: {
+      repository: {
+        nameWithOwner: "acme/busy",
+        object: {
+          history: { pageInfo: { hasNextPage: nextCursor !== null, endCursor: nextCursor }, nodes: commits.map(rawNode) },
+        },
+      },
+    },
   }),
 });
 
@@ -232,12 +252,7 @@ test("a rate-limited first page backs off the poller, says why, and retries once
   store.track("acme/busy");
   const sha = "a".repeat(40);
   let calls = 0;
-  let response: GhResponse = {
-    status: 429,
-    body: JSON.stringify({ message: "API rate limit exceeded" }),
-    stderr: "",
-    headers: { "retry-after": "60" },
-  };
+  let response: GhResponse = rateLimitAnswer();
   const transport: GhTransport = async () => {
     calls += 1;
     return response;
@@ -293,4 +308,120 @@ test("a first page sends no request while the poller is backed off", async () =>
   app.resize(60, 5);
   expect(calls).toBe(1);
   expect(app.screen().join("\n")).toContain("After the back-off");
+});
+
+test("a next page is read once near the end, shows loading, and stops at the end", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const sha = "1".repeat(40);
+  store.putCommitHistory("acme/busy", { sha, nextCursor: "page-2", commits: manyCommits(12) });
+  const requests: GhRequest[] = [];
+  const pending: Array<(response: GhResponse) => void> = [];
+  const transport: GhTransport = async (request) => {
+    requests.push(request);
+    return new Promise<GhResponse>((resolve) => pending.push(resolve));
+  };
+  const history = createCodeHistory({ store, repo: "acme/busy", poller, clock, redraw: () => {}, githubTransport: transport });
+  history.sync(sha);
+  const app = paneApp(history);
+  app.settle();
+  expect(app.screen().join("\n")).toContain("Commit 1");
+  app.press("j");
+  await flush();
+  expect(requests).toHaveLength(0);
+  expect(app.screen().join("\n")).not.toContain("loading…");
+  app.press("j");
+  await flush();
+  expect(requests).toHaveLength(1);
+  expect((JSON.parse(requests[0]!.body ?? "") as { variables: { sha: string; after: string | null } }).variables).toMatchObject({ sha, after: "page-2" });
+  expect(app.screen().join("\n")).toContain("loading…");
+  pending.shift()!(pageAnswer(manyCommits(1, 13)));
+  await flush();
+  app.resize(60, 5);
+  app.press("G");
+  expect(app.screen().join("\n")).toContain("Commit 13");
+  expect(app.screen().join("\n")).not.toContain("loading…");
+  app.press("G");
+  await flush();
+  expect(requests).toHaveLength(1);
+});
+
+test("a failed next page says why, and moving onto the end again or R retries it", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const sha = "1".repeat(40);
+  store.putCommitHistory("acme/busy", { sha, nextCursor: "page-2", commits: manyCommits(12) });
+  let calls = 0;
+  let fail = true;
+  const transport: GhTransport = async () => {
+    calls += 1;
+    if (fail) throw new Error("boom");
+    return pageAnswer(manyCommits(1, 13));
+  };
+  const history = createCodeHistory({ store, repo: "acme/busy", poller, clock, redraw: () => {}, githubTransport: transport });
+  history.sync(sha);
+  const app = paneApp(history);
+  app.settle();
+  app.press("G");
+  await flush();
+  app.resize(60, 5);
+  expect(calls).toBe(1);
+  expect(app.screen().join("\n")).toContain("could not load the history:");
+  expect(app.screen().join("\n")).toContain("boom");
+  history.readAfterTree(sha);
+  await flush();
+  app.resize(60, 5);
+  expect(calls).toBe(2);
+  expect(app.screen().join("\n")).toContain("boom");
+  fail = false;
+  app.press("k");
+  await flush();
+  expect(calls).toBe(2);
+  app.press("j");
+  await flush();
+  app.resize(60, 5);
+  expect(calls).toBe(3);
+  app.press("G");
+  expect(app.screen().join("\n")).toContain("Commit 13");
+  expect(app.screen().join("\n")).not.toContain("could not load the history:");
+});
+
+test("a next page sends no request during a back-off, and a rate limit starts it", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const sha = "1".repeat(40);
+  store.putCommitHistory("acme/busy", { sha, nextCursor: "page-2", commits: manyCommits(12) });
+  let calls = 0;
+  let response: GhResponse = rateLimitAnswer();
+  const transport: GhTransport = async () => {
+    calls += 1;
+    return response;
+  };
+  const { state, poller: backing } = fakePoller();
+  const history = createCodeHistory({ store, repo: "acme/busy", poller: backing, clock, redraw: () => {}, githubTransport: transport });
+  history.sync(sha);
+  const app = paneApp(history);
+  app.settle();
+  app.press("G");
+  await flush();
+  app.resize(60, 5);
+  expect(calls).toBe(1);
+  expect(state.backOffs).toHaveLength(1);
+  expect(state.backedOffUntil).not.toBeNull();
+  expect(app.screen().join("\n")).toContain("could not load the history:");
+  app.press("j");
+  await flush();
+  expect(calls).toBe(1);
+  state.backedOffUntil = null;
+  response = pageAnswer(manyCommits(1, 13));
+  history.readAfterTree(sha);
+  await flush();
+  expect(calls).toBe(2);
+  app.resize(60, 5);
+  app.press("G");
+  expect(app.screen().join("\n")).toContain("Commit 13");
+  expect(app.screen().join("\n")).not.toContain("could not load the history:");
 });

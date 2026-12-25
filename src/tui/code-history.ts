@@ -22,6 +22,7 @@ export const HISTORY_TITLE: TabTitle = { number: "H", words: "History" };
 
 const LOADING = "loading…";
 const SUBJECT_MIN = 20;
+const NEAR_END = 10;
 
 /** What the History pane reads: the cache and the transport and clock its reads run through. */
 interface CodeHistoryDeps {
@@ -68,6 +69,8 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
   let wanted: string | null = null;
   let failedFor: string | null = null;
   let failedMessage: string | null = null;
+  let nextReading: { at: LoadedHistory; cursor: string } | null = null;
+  let nextFailed: { sha: string; cursor: string; message: string | null } | null = null;
 
   const isTracked = (): boolean => deps.store.trackedRepositories().includes(deps.repo);
 
@@ -89,6 +92,8 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
       top,
       page: before?.page ?? 1,
     };
+    nextReading = null;
+    nextFailed = null;
   }
 
   function sync(headSha: string | null): void {
@@ -137,12 +142,60 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
     }
   }
 
+  function hasNextFailure(at: LoadedHistory): boolean {
+    return nextFailed !== null && nextFailed.sha === at.sha && nextFailed.cursor === at.nextCursor;
+  }
+
+  function startNext(at: LoadedHistory): void {
+    if (at.nextCursor === null || nextReading !== null) return;
+    if (wanted !== at.sha || !isTracked()) return;
+    const cursor = at.nextCursor;
+    if (deps.poller.status().backedOffUntil !== null) {
+      nextFailed = { sha: at.sha, cursor, message: null };
+      return;
+    }
+    const readingNext = { at, cursor };
+    nextReading = readingNext;
+    nextFailed = null;
+    void loadNext(at, cursor, readingNext);
+  }
+
+  async function loadNext(at: LoadedHistory, cursor: string, readingNext: { at: LoadedHistory; cursor: string }): Promise<void> {
+    try {
+      const page = await commitHistory(
+        deps.store,
+        deps.repo,
+        at.sha,
+        cursor,
+        deps.githubTransport,
+        deps.clock,
+        () => loaded === at && wanted === at.sha && at.nextCursor === cursor && isTracked(),
+      );
+      if (loaded !== at || wanted !== at.sha || at.nextCursor !== cursor || page === null) return;
+      at.commits = [...at.commits, ...page.commits];
+      at.nextCursor = page.nextCursor;
+      nextFailed = null;
+    } catch (failure) {
+      if (loaded !== at || wanted !== at.sha || at.nextCursor !== cursor) return;
+      const message = failure instanceof Error ? failure.message : String(failure);
+      if (failure instanceof RateLimited) deps.poller.backOff(failure);
+      nextFailed = { sha: at.sha, cursor, message };
+    } finally {
+      if (nextReading === readingNext) nextReading = null;
+      deps.redraw();
+    }
+  }
+
   function readAfterTree(sha: string): void {
     wanted = sha;
     if (!isTracked()) return;
     if (loaded?.sha === sha) {
       failedFor = null;
       failedMessage = null;
+      if (nextFailed !== null && nextFailed.sha === sha && nextFailed.cursor === loaded.nextCursor && nextReading === null) {
+        nextFailed = null;
+        startNext(loaded);
+      }
       return;
     }
     const cached = deps.store.getCommitHistory(deps.repo);
@@ -182,6 +235,8 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
     failedMessage = null;
     reading = null;
     wanted = null;
+    nextReading = null;
+    nextFailed = null;
   }
 
   function key(input: Key): boolean {
@@ -190,6 +245,16 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
     const moved = movedTo(loaded.cursor, loaded.page, input, last);
     if (moved === null) return false;
     loaded.cursor = moved === "last" ? last : moved;
+    const at = loaded;
+    if (at.nextCursor !== null && nextReading === null) {
+      const failure = hasNextFailure(at);
+      if (at.cursor === last && failure) {
+        nextFailed = null;
+        startNext(at);
+      } else if (!failure && at.cursor >= at.commits.length - NEAR_END) {
+        startNext(at);
+      }
+    }
     return true;
   }
 
@@ -254,7 +319,19 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
       return;
     }
     const failure = failed && loaded.sha !== wanted ? failureWord : null;
-    const rowsHeight = inner.rows - (failure === null ? 0 : 1);
+    const nextFailedHere = loaded.nextCursor !== null && hasNextFailure(loaded);
+    const nextLoading = loaded.nextCursor !== null && nextReading !== null && nextReading.at === loaded;
+    const nextWord =
+      loaded.nextCursor === null
+        ? null
+        : nextLoading || (nextFailedHere && nextFailed?.message === null)
+          ? LOADING
+          : nextFailedHere
+            ? `could not load the history: ${nextFailed?.message}`
+            : null;
+    const bottom = failure ?? nextWord;
+    const bad = failure !== null || (nextFailedHere && nextFailed?.message !== null);
+    const rowsHeight = inner.rows - (bottom === null ? 0 : 1);
     if (rowsHeight > 0) {
       settle(loaded, rowsHeight);
       const now = deps.clock();
@@ -271,8 +348,8 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
         });
       }
     }
-    if (failure !== null) {
-      drawWord(frame, { x: inner.x, y: inner.y + rowsHeight, columns: inner.columns, rows: 1 }, failure, log, "bad");
+    if (bottom !== null) {
+      drawWord(frame, { x: inner.x, y: inner.y + rowsHeight, columns: inner.columns, rows: 1 }, bottom, log, bad ? "bad" : "muted");
     }
   }
 
