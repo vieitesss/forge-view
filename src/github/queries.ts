@@ -284,3 +284,28 @@ query DefaultBranch($owner: String!, $name: String!) {
     defaultBranchRef { name target { oid } }
   }
 }`;
+
+/** A page of 50 commits from one commit, newest first; each carries the pull requests it is in. */
+export const COMMIT_HISTORY_QUERY = `
+query CommitHistory($owner: String!, $name: String!, $sha: GitObjectID!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    object(oid: $sha) {
+      ... on Commit {
+        history(first: 50, after: $after) {
+          pageInfo { hasNextPage endCursor }
+          nodes {
+            oid
+            abbreviatedOid
+            message
+            committedDate
+            url
+            author { name user { login } }
+            associatedPullRequests(first: 10) {
+              nodes { number title merged repository { nameWithOwner } }
+            }
+          }
+        }
+      }
+    }
+  }
+}`;
