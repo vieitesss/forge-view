@@ -186,6 +186,13 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     chord.forget();
   };
 
+  /** Closes the open file, if any, and returns to the README with its own scroll. */
+  const showReadme = (): true => {
+    file.close();
+    focusReadme();
+    return true;
+  };
+
   /** The pane with the keys is the Files tree, drawn beside the README. */
   function filesFocused(): boolean {
     return column.focus === "files" && column.filesShown();
@@ -276,6 +283,8 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     // Any key that is not the mouse ends a divider drag, so a key like `?` or `/` opening its box
     // over Code and closing again cannot leave the drag waiting for a release.
     column.endDrag();
+    // `esc` closes an open file from either pane; with no file open it reaches the app's way back.
+    if (input.name === "escape" && file.isOpen()) return showReadme();
     const answer = chord.feed(input);
     if (answer === "held") return true;
     if (answer === "gg") {
@@ -288,6 +297,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       // Code has no History pane, so `gh` is consumed here rather than reaching the app's `h` or
       // the tree below it.
       if (input.text === "h") return true;
+      if (input.text === "r") return showReadme();
       if (input.text === "p") return showTab("prs");
       if (input.text === "i") return showTab("issues");
       if (input.text === "o" || input.text === "d") {

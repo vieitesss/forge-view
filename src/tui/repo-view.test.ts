@@ -2830,6 +2830,154 @@ test("opening another file starts at its top after the README has scrolled", asy
   expect(otherTop()).not.toContain("↑");
 });
 
+test("gr and esc close an open file and show the README with its scroll kept", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const appBody = `${Array.from({ length: 40 }, (_, i) => `app ${String(i + 1).padStart(3, "0")}`).join("\n")}\n`;
+  store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: appBody });
+  const paragraphs = Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n");
+  const cachedReadme = readmeOf(paragraphs, "README.md");
+  const tree = fileTree([
+    { path: "app.ts", kind: "file", sha: "app-sha", size: appBody.length },
+    { path: "README.md", kind: "file", sha: "readme-sha", size: paragraphs.length },
+  ]);
+  const requests: GhRequest[] = [];
+  const transport = branchTransport({ requests, readmes: { [CODE_SHA]: cachedReadme } });
+  const screen = await openCode(transport, {
+    columns: 100,
+    rows: 18,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  const readmeBorder = (): string => screen.screen().find((line) => line.includes("README.md") && line.includes("┏")) ?? "";
+  const focusFiles = (): void => {
+    screen.app.press("g");
+    screen.app.press("f");
+  };
+  const openApp = (): void => {
+    focusFiles();
+    screen.app.press("j");
+    screen.app.press("enter");
+  };
+  const closeWith = (shortcut: readonly string[]): void => {
+    for (const key of shortcut) screen.app.press(key);
+    expect(screen.text()).toMatch(/┏ README\.md ━/);
+    expect(readmeBorder()).toMatch(/↑ 3 more lines/);
+  };
+
+  for (let i = 0; i < 3; i += 1) screen.app.press("j");
+  expect(readmeBorder()).toMatch(/↑ 3 more lines/);
+
+  openApp();
+  expect(screen.text()).toContain("app 001");
+  screen.app.press("G");
+  closeWith(["escape"]);
+
+  openApp();
+  closeWith(["g", "r"]);
+
+  openApp();
+  focusFiles();
+  closeWith(["escape"]);
+
+  openApp();
+  focusFiles();
+  closeWith(["g", "r"]);
+});
+
+test("go, gd and 1 focus the README without closing the file, and enter or l on it in Files focuses it", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: "app line\n" });
+  const cachedReadme = readmeOf("# Cached README\n\nBody.", "README.md");
+  const tree = fileTree([
+    { path: "app.ts", kind: "file", sha: "app-sha", size: 9 },
+    { path: "README.md", kind: "file", sha: "readme-sha", size: 20 },
+  ]);
+  const requests: GhRequest[] = [];
+  const transport = branchTransport({ requests, readmes: { [CODE_SHA]: cachedReadme } });
+  const screen = await openCode(transport, {
+    columns: 120,
+    rows: 24,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  const focusFiles = (): void => {
+    screen.app.press("g");
+    screen.app.press("f");
+  };
+  const focusFile = (): void => {
+    for (const key of ["g", "o"]) screen.app.press(key);
+    expect(screen.text()).toMatch(/┏ app\.ts/);
+  };
+
+  focusFiles();
+  screen.app.press("j");
+  screen.app.press("enter");
+  expect(screen.text()).toMatch(/┏ app\.ts ━/);
+  expect(screen.text()).toContain("app line");
+
+  focusFiles();
+  expect(screen.text()).toMatch(/┌ app\.ts ─/);
+  focusFile();
+  focusFiles();
+  for (const key of ["g", "d"]) screen.app.press(key);
+  expect(screen.text()).toMatch(/┏ app\.ts ━/);
+
+  focusFiles();
+  screen.app.press("1");
+  expect(screen.text()).toMatch(/┏ app\.ts ━/);
+  expect(screen.text()).toContain("app line");
+
+  focusFiles();
+  screen.app.press("enter");
+  expect(screen.text()).toMatch(/┏ app\.ts ━/);
+  focusFiles();
+  expect(screen.text()).toMatch(/┌ app\.ts ─/);
+  screen.app.press("l");
+  expect(screen.text()).toMatch(/┏ app\.ts ━/);
+});
+
+test("esc with no file open leaves Code, and q and h still leave it with a file open", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: "app line\n" });
+  const cachedReadme = readmeOf("# Cached README\n\nBody.", "README.md");
+  const tree = fileTree([
+    { path: "app.ts", kind: "file", sha: "app-sha", size: 9 },
+    { path: "README.md", kind: "file", sha: "readme-sha", size: 20 },
+  ]);
+  const transport = branchTransport({ requests: [], readmes: { [CODE_SHA]: cachedReadme } });
+  const open = async (): Promise<Screen> =>
+    openCode(transport, {
+      columns: 120,
+      rows: 24,
+      store,
+      clock,
+      cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+    });
+
+  const readme = await open();
+  readme.app.press("escape");
+  expect(trail(readme)).not.toContain("acme/busy");
+
+  for (const key of ["q", "h"] as const) {
+    const screen = await open();
+    screen.app.press("g");
+    screen.app.press("f");
+    screen.app.press("j");
+    screen.app.press("enter");
+    expect(screen.text()).toContain("app line");
+    screen.app.press(key);
+    expect(trail(screen)).not.toContain("acme/busy");
+  }
+});
+
 test("an open file wraps with blank gutters, shares the README's wrap setting, and steps sideways unwrapped", async () => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);

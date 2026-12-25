@@ -107,6 +107,8 @@ export interface CodeFile {
   open(entry: TreeEntry, path: string, commit: string): void;
   /** Whether a file is open. */
   isOpen(): boolean;
+  /** Closes the open file; a read still on its way draws nothing. */
+  close(): void;
   /** The open file's path, or null. */
   path(): string | null;
   /** Starts a waiting read once the poller's back-off has cleared. */
@@ -273,6 +275,15 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     void startFetch(open.entry);
   }
 
+  function close(): void {
+    if (open === null) return;
+    generation += 1;
+    reading = false;
+    open = null;
+    layout = null;
+    widest = null;
+  }
+
   function openFile(entry: TreeEntry, path: string, commit: string): void {
     if (open !== null && open.path === path && open.commit === commit) {
       reread();
@@ -370,6 +381,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
   return {
     open: openFile,
     isOpen: () => open !== null,
+    close,
     path: () => open?.path ?? null,
     retry,
     reread,
