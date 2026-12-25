@@ -18,6 +18,7 @@ import {
   type RepoItems,
   type TreeEntry,
 } from "../github/index.ts";
+import { whenHighlighted } from "../highlight.ts";
 import { PROBE_EVERY_MS, createPoller, type Poller } from "../poller/index.ts";
 import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
 import { openStore } from "../store/index.ts";
@@ -3545,6 +3546,86 @@ test("an open file wraps with blank gutters, shares the README's wrap setting, a
   const back = paneRows();
   expect(back[0]).toMatch(/^┃\s+1 A{5}/);
   expect(back[1]).toMatch(/^┃\s+2 SECOND/);
+});
+
+/** A promise that settles once the highlighter has landed, whether it already had or not. */
+const highlighted = (): Promise<void> =>
+  new Promise((resolve) => {
+    if (!whenHighlighted(resolve)) resolve();
+  });
+
+const KEYWORD = "#cf222e";
+const COMMENT = "#6e7781";
+const PLAIN = "default";
+
+/** A Repository view with a cached `app.ts` holding `text`, opened in the Code tab. */
+const openApp = async (
+  text: string,
+  options: { name?: string; rows?: number; columns?: number; wrap?: boolean } = {},
+): Promise<Screen> => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  store.putSetting("tui.overview.wrap", options.wrap === false ? "off" : "on");
+  store.putBlobContents("acme/busy", "app-sha", { kind: "text", text });
+  const name = options.name ?? "app.ts";
+  const cachedReadme = readmeOf("# Cached README", "README.md");
+  const tree = fileTree([
+    { path: name, kind: "file", sha: "app-sha", size: text.length },
+    { path: "README.md", kind: "file", sha: "readme-sha", size: 16 },
+  ]);
+  const screen = await openCode(branchTransport({ requests: [], readmes: { [CODE_SHA]: cachedReadme } }), {
+    columns: options.columns ?? 120,
+    rows: options.rows ?? 24,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  screen.text();
+  return screen;
+};
+
+const fgOf = (screen: Screen, text: string): string | number | undefined => {
+  const lines = screen.app.screen();
+  for (let y = 0; y < lines.length; y += 1) {
+    const x = lines[y]!.indexOf(text);
+    if (x >= 0) return screen.app.cell(x, y).fg;
+  }
+  return undefined;
+};
+
+test("an open file draws a keyword in the Diff's colour", async () => {
+  await highlighted();
+  const screen = await openApp("const count = 1;\n", { wrap: false });
+  expect(fgOf(screen, "const count")).toBe(KEYWORD);
+});
+
+test("an open file of an unknown language stays plain", async () => {
+  await highlighted();
+  const screen = await openApp("const count = 1;\n", { name: "app.zzz", wrap: false });
+  expect(fgOf(screen, "const count")).toBe(PLAIN);
+});
+
+test("an open file carries a block comment's grammar state from above the screen", async () => {
+  await highlighted();
+  const body = ["const start = 1;", "/*", ...Array.from({ length: 30 }, (_, i) => `comment ${i + 1}`), "*/", ""].join("\n");
+  const screen = await openApp(body, { rows: 16, wrap: false });
+  screen.app.press("G");
+  screen.text();
+  expect(fgOf(screen, "comment 30")).toBe(COMMENT);
+});
+
+test("an open file cut sideways keeps a keyword's colour on the row it is on", async () => {
+  await highlighted();
+  const line = `const alpha = 1; ${"x".repeat(80)} const beta = 2;`;
+  const screen = await openApp(`${line}\n`, { columns: 80, wrap: false });
+  for (let i = 0; i < 24; i += 1) screen.app.press("right");
+  screen.text();
+  expect(fgOf(screen, "const beta")).toBe(KEYWORD);
 });
 
 test("resizing an open file keeps the first line on screen", async () => {

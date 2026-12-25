@@ -6,6 +6,7 @@ import { text, truncate, type Frame, type Key, type Rect, type StyleInput } from
 import type { Clock } from "../clock.ts";
 import { fileContents, fileContentsNow } from "../file-contents.ts";
 import { RateLimited, type FileContents, type GhTransport, type TreeEntry } from "../github/index.ts";
+import { highlightChunk, languageOf, whenHighlighted, type Token } from "../highlight.ts";
 import type { Store } from "../store/index.ts";
 import { cellsWidth, cutCells, nextWrapRow } from "./cells.ts";
 import { drawWord } from "./chrome.ts";
@@ -24,6 +25,25 @@ const NOT_IN_SENT_TREE = "not in the part of the tree GitHub sent";
 const NUMBER_COLUMNS = 4;
 /** How much of a cut line a Debug comment keeps: enough to name it, never a whole huge line. */
 const LOG_LINE_CAP = 1000;
+/** How many lines one frame reads for the open file's colours. */
+const FRAME_LINES = 120;
+/** How many of those a piece holds: the grammar state carries between pieces. */
+const PIECE = 24;
+/** How long a frame's reading may take before the rest waits for the next frame. */
+const FRAME_MS = 20;
+
+type Continuation = Parameters<typeof highlightChunk>[2];
+
+/** The tokens of an open file read so far, and where the reading goes on. */
+interface FileInk {
+  readonly path: string;
+  readonly lines: readonly string[];
+  readonly tokens: (readonly Token[] | null)[];
+  done: number;
+  state: Continuation;
+  /** True when the language would not load: the file stays plain and asks for no frame. */
+  stopped: boolean;
+}
 
 interface TextLayout {
   lines: readonly string[];
@@ -143,6 +163,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
   let reading = false;
   let layout: TextLayout | null = null;
   let widest: Widest | null = null;
+  let ink: FileInk | null = null;
   const scroll: ScrollBody = { top: 0, max: 0, page: 1, wrap: wrapOf(deps.store), left: 0, leftmost: 0 };
   const rememberWrap = (wrap: boolean): void => keepWrap(deps.store, wrap);
 
@@ -176,6 +197,51 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     if (wrap === scroll.wrap) return;
     scroll.wrap = wrap;
     scroll.left = 0;
+  };
+
+  /** The open file's tokens read so far, reading a bounded piece of the next lines when there are
+   * lines left, and asking for another frame only while there are. Null when the path or language
+   * stays plain. */
+  const inkedOf = (frame: Frame, path: string, lines: readonly string[]): (readonly Token[] | null)[] | null => {
+    if (languageOf(path) === null) {
+      ink = null;
+      return null;
+    }
+    if (ink === null || ink.path !== path || ink.lines !== lines) {
+      ink = { path, lines, tokens: lines.map(() => null), done: 0, state: null, stopped: false };
+    }
+    const current = ink;
+    if (current.stopped) return null;
+    let left = FRAME_LINES;
+    const started = performance.now();
+    while (current.done < lines.length && left > 0) {
+      if (current.done > 0 && performance.now() - started >= FRAME_MS) break;
+      const take = Math.min(left, PIECE, lines.length - current.done);
+      const piece = lines.slice(current.done, current.done + take);
+      const text = piece.join("\n");
+      const before = current.state;
+      let chunk = highlightChunk(path, text, before);
+      if (chunk === null) {
+        if (!whenHighlighted(() => frame.redraw())) current.stopped = true;
+        return current.stopped ? null : current.tokens;
+      }
+      if (chunk.tokens.length < piece.length && before !== null) {
+        chunk = highlightChunk(path, text, null) ?? { tokens: [], state: null };
+      }
+      const read = chunk.tokens.length === piece.length;
+      if (read) {
+        for (let at = 0; at < piece.length; at += 1) {
+          current.tokens[current.done + at] = chunk.tokens[at] ?? [];
+        }
+        current.state = chunk.state;
+      } else {
+        current.state = null;
+      }
+      current.done += take;
+      left -= take;
+    }
+    if (current.done < lines.length) frame.redraw();
+    return current.tokens;
   };
 
   const setState = (state: FileState): void => {
@@ -332,6 +398,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     if (open === null || rect.rows <= 0 || rect.columns <= 0) return { above: 0, below: 0 };
     syncWrap();
     const state = open.state;
+    const path = open.path;
     if (state.kind === "loading") {
       drawWord(frame, rect, LOADING, log);
       return { above: 0, below: 0 };
@@ -352,6 +419,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     const tone = (input: StyleInput): number => frame.styles.style(input);
     const gutter = frame.styles.style(muted);
     const lines = state.lines;
+    const inked = inkedOf(frame, path, lines);
     const laid = layoutOf(lines, columns);
     scroll.leftmost = laid.wrap ? 0 : Math.max(0, laid.wide - columns);
     if (scroll.left > scroll.leftmost) scroll.left = scroll.leftmost;
@@ -385,7 +453,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
         const source = lines[row]!;
         text(frame, rect.x, y, String(row + 1).padStart(numberColumns), gutter, rect);
         const cut = cutCells(source, scroll.left, columns);
-        if (columns > 0) drawInked(frame, codeX, y, cut, null, tone, base, muted, rect);
+        if (columns > 0) drawInked(frame, codeX, y, cut, inked?.[row] ?? null, tone, base, muted, rect);
         const whole = source.length > LOG_LINE_CAP ? truncate(source, LOG_LINE_CAP) : source;
         log.line(cut.text, cut.text === source ? undefined : whole);
       }
