@@ -439,7 +439,10 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       deps.redraw();
     }
     const head = viewHead();
-    if (head !== null) files.retry(head.sha);
+    if (head !== null) {
+      files.retry(head.sha);
+      history.retry(head.sha);
+    }
     file.retry();
   }
 
@@ -482,7 +485,10 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       error = null;
       retryRead = false;
       readmeSettled = true;
-      files.readAfterReadme(head.sha);
+      void files.readAfterReadme(head.sha).then(() => {
+        const shown = viewHead();
+        if (shown !== null && shown.sha === head.sha && isTracked()) history.readAfterTree(head.sha);
+      });
     } catch (failure) {
       if (failure instanceof RateLimited) deps.poller.backOff(failure);
       error = failure instanceof Error ? failure.message : String(failure);

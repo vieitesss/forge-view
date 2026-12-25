@@ -230,6 +230,31 @@ const jsonAnswer = (body: unknown, status = 200, headers: Record<string, string>
 const headAnswer = (head: DefaultBranchHead | null): GhResponse =>
   jsonAnswer({ data: { repository: { defaultBranchRef: head === null ? null : { name: head.name, target: { oid: head.sha } } } } });
 
+const historyAnswer = (sha: string): GhResponse =>
+  jsonAnswer({
+    data: {
+      repository: {
+        nameWithOwner: "acme/busy",
+        object: {
+          history: {
+            pageInfo: { hasNextPage: false, endCursor: null },
+            nodes: [
+              {
+                oid: sha,
+                abbreviatedOid: sha.slice(0, 7),
+                message: "A commit",
+                committedDate: "2026-11-30T23:00:00.000Z",
+                url: `https://github.com/acme/busy/commit/${sha}`,
+                author: { name: "owner", user: { login: "owner" } },
+                associatedPullRequests: { nodes: [] },
+              },
+            ],
+          },
+        },
+      },
+    },
+  });
+
 const readmeAnswer = (readme: Readme | null): GhResponse =>
   readme === null
     ? jsonAnswer("not found", 404)
@@ -268,7 +293,13 @@ const branchTransport = (options: {
     options.requests.push(request);
     const override = await options.onRequest?.(request);
     if (override !== undefined) return override;
-    if (request.path === "graphql") return headAnswer(options.head === undefined ? BRANCH_HEAD : options.head);
+    if (request.path === "graphql") {
+      const body = request.body ?? "";
+      if (body.includes("query CommitHistory")) {
+        return historyAnswer((JSON.parse(body) as { variables: { sha: string } }).variables.sha);
+      }
+      return headAnswer(options.head === undefined ? BRANCH_HEAD : options.head);
+    }
     const ref = /^repos\/acme\/busy\/readme\?ref=(.+)$/.exec(request.path)?.[1];
     if (ref !== undefined) return readmeAnswer(options.readmes?.[ref] ?? null);
     const treeRef = /^repos\/acme\/busy\/git\/trees\/([^?]+)\?recursive=1$/.exec(request.path)?.[1];
@@ -1237,6 +1268,7 @@ test("Code opens on the cached README at once, then reads the head once after th
   expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
     "POST graphql",
     `GET repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`,
+    "POST graphql",
   ]);
   expect(after).toContain("Cached body.");
   expect(after).toContain("main @ a1b2c3d · fetched just now");
@@ -1246,7 +1278,7 @@ test("Code opens on the cached README at once, then reads the head once after th
   screen.app.press("2");
   screen.app.press("1");
   await screen.tick();
-  expect(requests).toHaveLength(2);
+  expect(requests).toHaveLength(3);
 });
 
 test("R twice while a Code read is in flight makes one head request", async () => {
@@ -1257,13 +1289,15 @@ test("R twice while a Code read is in flight makes one head request", async () =
     requests,
     head: BRANCH_HEAD,
     readmes: { [CODE_SHA]: cachedReadme },
-    onRequest: (request) => (request.path === "graphql" ? gate.promise : undefined),
+    onRequest: (request) =>
+      request.path === "graphql" && !(request.body ?? "").includes("query CommitHistory") ? gate.promise : undefined,
   });
   const screen = await openCode(transport, { columns: 120, rows: 30, cached: { head: BRANCH_HEAD, readme: cachedReadme } });
 
   // The first frame's read reaches the head request and waits there.
   await screen.tick();
-  const headRequests = (): number => requests.filter((request) => request.path === "graphql").length;
+  const headRequests = (): number =>
+    requests.filter((request) => request.path === "graphql" && !(request.body ?? "").includes("query CommitHistory")).length;
   expect(headRequests()).toBe(1);
 
   // Each R asks to reload while that read is in flight; both must wait for it, not start another.
@@ -1297,6 +1331,7 @@ test("Code says loading until its head and README arrive, and says a commit has 
     `GET repos/acme/busy/readme?ref=${CODE_SHA}`,
     `GET repos/acme/busy/commits/${CODE_SHA}`,
     `GET repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`,
+    "POST graphql",
   ]);
   expect(after).toContain("This commit has no README.");
   expect(trail(screen)).toContain("main @ a1b2c3d");
@@ -1334,6 +1369,7 @@ test("Code says a cached commit has no README at once and only checks its head",
   expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
     "POST graphql",
     `GET repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`,
+    "POST graphql",
   ]);
   expect(after).toContain("This commit has no README.");
   expect(trail(screen)).toContain("main @ a1b2c3d");
@@ -1549,6 +1585,7 @@ test("a rate-limited read backs off, keeps the README, and starts no read until 
     "POST graphql",
     `GET repos/acme/busy/readme?ref=${NEXT_SHA}`,
     `GET repos/acme/busy/git/trees/${NEXT_SHA}?recursive=1`,
+    "POST graphql",
   ]);
   expect(after).toContain("New body.");
   expect(after).not.toContain("Old body.");
@@ -2007,7 +2044,7 @@ test("a failed head read retries on the next check even when the head has not mo
   server.requests.length = 0;
 
   const retried = await screen.pollText();
-  expect(server.requests.map((request) => request.path)).toEqual([COMMITS_PATH, "graphql"]);
+  expect(server.requests.map((request) => request.path)).toEqual([COMMITS_PATH, "graphql", "graphql"]);
   expect(retried).toContain("Old body.");
   expect(retried).not.toContain("could not refresh");
 });
@@ -2029,12 +2066,45 @@ test("Code reads the commit's tree after its README at 40 columns, then from the
     "POST graphql",
     `GET repos/acme/busy/readme?ref=${CODE_SHA}`,
     `GET repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`,
+    "POST graphql",
   ]);
   expect(screen.store.getCommitTree("acme/busy", CODE_SHA)?.value.entries.map((entry) => entry.path)).toEqual(["README.md", "src", "src/app.ts"]);
 
   const second = await openCode(transport, { columns: 150, rows: 24, store: screen.store, clock: screen.clock });
   await second.tick();
   expect(treePaths()).toHaveLength(1);
+});
+
+test("Code reads the History pane after its tree, says a failure, and retries on R", async () => {
+  const requests: GhRequest[] = [];
+  let historyFails = true;
+  const transport = branchTransport({
+    requests,
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: readmeOf("# README\n\nBody.") },
+    trees: { [CODE_SHA]: rawTree(["README.md"]) },
+    onRequest: (request) =>
+      historyFails && request.path === "graphql" && (request.body ?? "").includes("query CommitHistory")
+        ? jsonAnswer({ message: "history boom" }, 500)
+        : undefined,
+  });
+  const screen = await openCode(transport, { columns: 150, rows: 30 });
+  await screen.tick();
+  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+    "POST graphql",
+    `GET repos/acme/busy/readme?ref=${CODE_SHA}`,
+    `GET repos/acme/busy/git/trees/${CODE_SHA}?recursive=1`,
+    "POST graphql",
+  ]);
+  expect(screen.text()).toContain("could not load the history:");
+  expect(screen.text()).toContain("history boom");
+  expect(screen.text()).toContain("Body.");
+
+  historyFails = false;
+  screen.app.press("R");
+  await screen.tick();
+  expect(screen.text()).toContain("A commit");
+  expect(screen.text()).not.toContain("could not load the history:");
 });
 
 test("Code requests its tree at 40 columns and reads it once from the cache", async () => {
@@ -3109,7 +3179,8 @@ test("a moved head keeps an open file on the same blob with no read and no movem
   const after = await screen.pollText();
   await screen.flush();
   expect(after).toContain("main @ b2c3d4e");
-  expect(after.split("\n").slice(1)).toEqual(before.split("\n").slice(1));
+  const steady = (lines: string[]): string[] => lines.map((line) => line.replace(/[ab]1b2c3d|[ab]2c3d4e/g, "head"));
+  expect(steady(after.split("\n").slice(1))).toEqual(steady(before.split("\n").slice(1)));
   expect(blobRequests(server.requests)).toEqual([]);
 });
 
