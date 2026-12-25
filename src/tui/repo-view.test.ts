@@ -2665,6 +2665,45 @@ test("enter and l on a file open it from the cache in the right pane, with line 
   expect(screen.text()).toContain("Cached body.");
 });
 
+test("an open file logs the text it shows, with the cut line capped", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const long = `${"a".repeat(5000)}TAIL`;
+  store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: `short line\n${long}\n` });
+  store.putBlobContents("acme/busy", "readme-sha", { kind: "text", text: "# Cached README\n" });
+  const cachedReadme = readmeOf("# Cached README", "README.md");
+  const tree = fileTree([
+    { path: "app.ts", kind: "file", sha: "app-sha", size: long.length },
+    { path: "README.md", kind: "file", sha: "readme-sha", size: 16 },
+  ]);
+  const requests: GhRequest[] = [];
+  const transport = branchTransport({ requests, readmes: { [CODE_SHA]: cachedReadme } });
+  const screen = await openCode(transport, {
+    columns: 80,
+    rows: 24,
+    debug: true,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+
+  const pane = paneOf(await debugComment(screen, "check the file's logged rows"), "code");
+  const rows = pane["rows"] as string[];
+  expect(rows[0]).toBe("short line");
+  expect(rows[1]).toMatch(/^a+$/);
+  expect(rows[1]!.length).toBeLessThan(long.length);
+  expect(rows.join("\n")).not.toContain("TAIL");
+  const cut = pane["cut"] as Record<string, string>;
+  expect(cut["1"]).toStartWith("a".repeat(10));
+  expect(cut["1"]!.length).toBeLessThanOrEqual(1000);
+  expect(cut["1"]).not.toContain("TAIL");
+});
+
 const blobAnswer = (text: string | null, size?: number): GhResponse => {
   if (text === null) return jsonAnswer("not found", 404);
   const bytes = Buffer.from(text, "utf8");

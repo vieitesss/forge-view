@@ -1,7 +1,7 @@
 // The Repository view's open file: one file at the shown commit, read through fileContents and drawn
 // as plain text with line numbers in the right pane.
 
-import { text, type Frame, type Key, type Rect, type StyleInput } from "tui";
+import { text, truncate, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import type { Clock } from "../clock.ts";
 import { fileContents, fileContentsNow } from "../file-contents.ts";
@@ -14,6 +14,8 @@ import type { RefreshPoller } from "./screen.ts";
 
 const LOADING = "loading…";
 const NUMBER_COLUMNS = 4;
+/** How much of a cut line a Debug comment keeps: enough to name it, never a whole huge line. */
+const LOG_LINE_CAP = 1000;
 
 export interface CodeFileDeps {
   store: Store;
@@ -192,8 +194,10 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
       const source = lines[at]!;
       const y = rect.y + at;
       text(frame, rect.x, y, String(at + 1).padStart(numberColumns), gutter, rect);
-      if (columns > 0) drawPlainCode(frame, codeX, y, cutCells(source, 0, columns), muted, rect);
-      log.line(source);
+      const cut = cutCells(source, 0, columns);
+      if (columns > 0) drawPlainCode(frame, codeX, y, cut, muted, rect);
+      const whole = source.length > LOG_LINE_CAP ? truncate(source, LOG_LINE_CAP) : source;
+      log.line(cut.text, cut.text === source ? undefined : whole);
     }
   }
 
