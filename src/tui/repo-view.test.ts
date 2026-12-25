@@ -4037,6 +4037,71 @@ test("an open file of an unknown language stays plain", async () => {
   expect(fgOf(screen, "const count")).toBe(PLAIN);
 });
 
+/** A script in a process of its own, as `mock.module` leaves an entry in the registry for the whole
+ * process: it asks a language that will not load how the open file draws and how often it asks. */
+const UNLOADABLE_LANGUAGE = `
+import { mock } from "bun:test";
+const highlight = await import("./src/highlight.ts");
+let asked = 0;
+mock.module("./src/highlight.ts", () => ({
+  ...highlight,
+  highlightChunk: () => null,
+  whenHighlighted: () => { asked += 1; return false; },
+}));
+const { createTestApp } = await import("tui");
+const { openStore } = await import("./src/store/index.ts");
+const { fakeClock } = await import("./src/fake-clock.ts");
+const { createCodeFile } = await import("./src/tui/code-file.ts");
+const clock = fakeClock();
+const store = openStore(":memory:", clock);
+store.track("o/r");
+const body = "const count = 1;\\n";
+store.putBlobContents("o/r", "app-sha", { kind: "text", text: body }, clock());
+const sink = { line() {}, row() {}, title() {}, kind() {} };
+let file;
+let redraw = null;
+const app = createTestApp({
+  columns: 80,
+  rows: 20,
+  view(frame) {
+    redraw = () => frame.redraw();
+    file?.draw(frame, { x: 0, y: 0, columns: 80, rows: 20 }, sink);
+  },
+});
+file = createCodeFile({
+  store,
+  repo: "o/r",
+  clock,
+  redraw: () => redraw?.(),
+  poller: { status: () => ({ backedOffUntil: null, lastError: null, polling: false }), backOff() {}, wake() {} },
+  githubTransport: async () => ({ exitCode: 0, stdout: "{}", stderr: "" }),
+});
+file.open({ path: "a.ts", kind: "file", sha: "app-sha", size: body.length }, "a.ts", "c1");
+redraw();
+await app.settle();
+const rows = app.screen();
+const y = rows.findIndex((row) => row.includes("const count"));
+const fg = y < 0 ? null : app.cell(rows[y].indexOf("const count"), y).fg;
+const askedAtFirstDraw = asked;
+for (let i = 0; i < 3; i += 1) {
+  redraw();
+  await app.settle();
+}
+console.log(JSON.stringify({ fg, askedAtFirstDraw, asked }));
+store.close();
+`;
+
+test("an open file whose language will not load stays plain and asks for no more frames", () => {
+  const run = Bun.spawnSync({
+    cmd: [process.execPath, "-e", UNLOADABLE_LANGUAGE],
+    cwd: `${import.meta.dir}/../..`,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expect(run.stderr.toString()).toBe("");
+  expect(JSON.parse(run.stdout.toString())).toEqual({ fg: PLAIN, askedAtFirstDraw: 1, asked: 1 });
+});
+
 test("an open file carries a block comment's grammar state from above the screen", async () => {
   await highlighted();
   const body = ["const start = 1;", "/*", ...Array.from({ length: 30 }, (_, i) => `comment ${i + 1}`), "*/", ""].join("\n");
@@ -4144,6 +4209,55 @@ test("a new head keeps an open file's tokens for the same blob and reads a new b
   for (let i = 0; i < 20 && fgOf(screen, "const new1199") !== KEYWORD; i += 1) screen.text();
   expect(screen.app.screen().join("\n")).toContain("const new1199");
   expect(fgOf(screen, "const new1199")).toBe(KEYWORD);
+});
+
+test("a new head keeps an open file's colours on screen while its changed blob is still loading", async () => {
+  await highlighted();
+  const current = { sha: CODE_SHA };
+  const oldReadme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const newReadme = readmeOf("# New\n\nNew body.", "README.md", NEXT_SHA);
+  const oldBody = `${Array.from({ length: 300 }, (_, i) => `const old${i} = ${i};`).join("\n")}\n`;
+  const oldEntry = { path: "app.ts", kind: "file" as const, sha: "old-sha", size: oldBody.length };
+  const newEntry = { path: "app.ts", kind: "file" as const, sha: "new-sha", size: 28 };
+  const gate = deferred<GhResponse>();
+  const server = {
+    requests: [] as GhRequest[],
+    head: BRANCH_HEAD as DefaultBranchHead | null,
+    onRequest: (request: GhRequest): GhResponse | Promise<GhResponse> | undefined => {
+      if (request.path === COMMITS_PATH) return jsonAnswer([{ sha: current.sha }], 200, { etag: 'W/"head"' });
+      if (request.path === "repos/acme/busy/git/blobs/new-sha") return gate.promise;
+      return undefined;
+    },
+  };
+  const screen = await liveCode(branchTransport(server), {
+    columns: 120,
+    rows: 24,
+    cached: { head: BRANCH_HEAD, readme: oldReadme, trees: { [CODE_SHA]: fileTree([oldEntry]) } },
+  });
+  screen.store.putBlobContents("acme/busy", "old-sha", { kind: "text", text: oldBody });
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("enter");
+  screen.app.press("G");
+  for (let i = 0; i < 20 && fgOf(screen, "const old299") !== KEYWORD; i += 1) screen.text();
+  expect(fgOf(screen, "const old299")).toBe(KEYWORD);
+
+  const read = codeLinesRead();
+  screen.store.putReadme("acme/busy", NEXT_SHA, newReadme);
+  screen.store.putCommitTree("acme/busy", NEXT_SHA, fileTree([newEntry]));
+  server.head = { name: "main", sha: NEXT_SHA };
+  current.sha = NEXT_SHA;
+  const pending = await screen.pollText();
+  await screen.flush();
+  expect(blobRequests(server.requests)).toHaveLength(1);
+  expect(pending).toContain("const old299");
+  expect(fgOf(screen, "const old299")).toBe(KEYWORD);
+  expect(codeLinesRead()).toBe(read);
+
+  gate.resolve(blobAnswer("export const updated = true;\n"));
+  const after = (await screen.flush()).join("\n");
+  expect(after).toContain("export const updated");
+  expect(after).not.toContain("const old299");
 });
 
 test("resizing an open file keeps the first line on screen", async () => {
