@@ -13,6 +13,7 @@ import {
   type GhTransport,
   type Readme,
   type RepoItems,
+  type TreeEntry,
 } from "../github/index.ts";
 import { PROBE_EVERY_MS, createPoller, type Poller } from "../poller/index.ts";
 import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
@@ -214,6 +215,16 @@ const rawTree = (paths: readonly string[], truncated = false) => ({
     path.endsWith("/")
       ? { path: path.slice(0, -1), mode: "040000", sha: "dir-sha" }
       : { path, mode: "100644", sha: `${path}-sha`, size: 1 },
+  ),
+  truncated,
+});
+
+/** A cached commit tree for paths: paths ending in `/` are folders, the rest files. */
+const treeOf = (paths: readonly string[], truncated = false): CommitTree => ({
+  entries: paths.map((path): TreeEntry =>
+    path.endsWith("/")
+      ? { path: path.slice(0, -1), kind: "folder", sha: null, size: null }
+      : { path, kind: "file", sha: `${path}-sha`, size: 1 },
   ),
   truncated,
 });
@@ -2076,6 +2087,59 @@ test("Code's pane fills the body under the tabs at every width", async () => {
     expect(screen.app.cell(columns - 1, bottomY).text).toBe("┛");
     expect(screen.text()).toContain("Body line.");
   }
+});
+
+test("a Repository view on Code at 150 columns records its Files pane in the Debug comment", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["docs/", "docs/guide.md", "src/", "src/app.ts", "README.md"]);
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    debug: true,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+
+  const comment = await debugComment(screen, "the Files pane is missing");
+  expect(panesOf(comment)).toEqual(["top", "tree", "code", "remark", "foot"]);
+  const pane = paneOf(comment, "tree");
+  expect(pane).toMatchObject({ bd: "s", t: "F Files", cur: 0 });
+  expect(pane["rows"]).toEqual([["docs/", "folded"], ["src/", "folded"], "README.md"]);
+});
+
+test("Code draws the Files pane beside the README at 150 columns, and the README alone at 149", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["docs/", "docs/guide.md", "src/", "src/app.ts", "README.md"]);
+  const cached = { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } };
+
+  const narrow = await openCode(NO_COMMITS, { columns: 149, rows: 24, cached });
+  expect(narrow.screen()[2]).not.toContain("F Files");
+  expect(narrow.app.cell(0, 2).text).toBe("┏");
+  expect(narrow.app.cell(148, 2).text).toBe("┓");
+  expect(narrow.text()).toContain("Cached body.");
+
+  const wide = await openCode(NO_COMMITS, { columns: 150, rows: 24, cached });
+  const top = wide.screen()[2] ?? "";
+  expect(top).toContain("F Files");
+  expect(top).toContain("README.md");
+  expect(top.indexOf("F Files")).toBeLessThan(top.indexOf("README.md"));
+  expect(wide.app.cell(1, 2).text).toBe("┌");
+  expect(wide.app.cell(44, 2).text).toBe("┐");
+  expect(wide.app.cell(46, 2).text).toBe("┏");
+  expect(wide.app.cell(148, 2).text).toBe("┓");
+  expect(wide.text()).toContain("▸ docs/");
+  expect(wide.text()).toContain("▸ src/");
+  expect(wide.text()).toContain("README.md");
+  expect(wide.text()).not.toContain("guide.md");
+  expect(wide.text()).toContain("Cached body.");
+});
+
+test("Code's Files pane says loading until the tree arrives, only at 150 columns", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const cached = { head: BRANCH_HEAD, readme: cachedReadme };
+  const narrow = await openCode(NO_COMMITS, { columns: 149, rows: 24, cached });
+  expect(narrow.text()).not.toContain("loading…");
+  const wide = await openCode(NO_COMMITS, { columns: 150, rows: 24, cached });
+  expect(wide.text()).toContain("loading…");
 });
 
 test("a Repository view on Code writes its Debug comment without tab or list and records its README pane", async () => {
