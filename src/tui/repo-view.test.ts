@@ -24,6 +24,7 @@ import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
+import { codeLinesRead } from "./code-file.ts";
 import { tuiSettings } from "./debug.ts";
 import { expectCommentFits, paneOf, panesOf, writeDebugComment as debugComment } from "./debug-testing.ts";
 import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING } from "./diff-view.ts";
@@ -3555,6 +3556,7 @@ const highlighted = (): Promise<void> =>
   });
 
 const KEYWORD = "#cf222e";
+const STRING = "#0a3069";
 const COMMENT = "#6e7781";
 const PLAIN = "default";
 
@@ -3604,6 +3606,19 @@ test("an open file draws a keyword in the Diff's colour", async () => {
   expect(fgOf(screen, "const count")).toBe(KEYWORD);
 });
 
+test("an open file wraps a long line with its tokens on the row each character is on", async () => {
+  await highlighted();
+  const line = `const label = "${"word ".repeat(30).trim()}";`;
+  const screen = await openApp(`${line}\n`, { columns: 100 });
+  const lines = screen.app.screen();
+  const y = lines.findIndex((row) => row.includes("const label"));
+  expect(y).toBeGreaterThan(0);
+  expect(screen.app.cell(lines[y]!.indexOf("const label"), y).fg).toBe(KEYWORD);
+  const x = lines[y + 1]!.indexOf("word");
+  expect(x).toBeGreaterThan(0);
+  expect(screen.app.cell(x, y + 1).fg).toBe(STRING);
+});
+
 test("an open file of an unknown language stays plain", async () => {
   await highlighted();
   const screen = await openApp("const count = 1;\n", { name: "app.zzz", wrap: false });
@@ -3626,6 +3641,29 @@ test("an open file cut sideways keeps a keyword's colour on the row it is on", a
   for (let i = 0; i < 24; i += 1) screen.app.press("right");
   screen.text();
   expect(fgOf(screen, "const beta")).toBe(KEYWORD);
+});
+
+test("a long open file shows its end plain, colours it as reading arrives, keeps keys, and stops asking when done", async () => {
+  await highlighted();
+  const body = `${Array.from({ length: 3000 }, (_, i) => `const line${i} = "${"word ".repeat(20).trim()}";`).join("\n")}\n`;
+  const before = codeLinesRead();
+  const screen = await openApp(body, { columns: 100 });
+  expect(codeLinesRead() - before).toBeLessThan(3000);
+  const topBorder = (): string => screen.app.screen().find((line) => line.includes("app.ts") && line.includes("┏")) ?? "";
+  screen.app.press("j");
+  screen.text();
+  expect(topBorder()).toMatch(/↑ 1 more line/);
+  screen.app.press("G");
+  screen.text();
+  expect(fgOf(screen, "const line2999")).toBe(PLAIN);
+  const plainRows = screen.app.screen();
+  expect(plainRows.join("\n")).toContain("const line2999");
+  for (let i = 0; i < 30 && fgOf(screen, "const line2999") !== KEYWORD; i += 1) screen.text();
+  expect(fgOf(screen, "const line2999")).toBe(KEYWORD);
+  expect(screen.app.screen()).toEqual(plainRows);
+  const generation = screen.app.frame.generation;
+  screen.app.settle();
+  expect(screen.app.frame.generation).toBe(generation);
 });
 
 test("resizing an open file keeps the first line on screen", async () => {

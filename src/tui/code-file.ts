@@ -32,6 +32,10 @@ const PIECE = 24;
 /** How long a frame's reading may take before the rest waits for the next frame. */
 const FRAME_MS = 20;
 
+/** How many lines this module has read for the open file's colours, for tests to count the work. */
+let linesRead = 0;
+export const codeLinesRead = (): number => linesRead;
+
 type Continuation = Parameters<typeof highlightChunk>[2];
 
 /** The tokens of an open file read so far, and where the reading goes on. */
@@ -239,6 +243,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
       }
       current.done += take;
       left -= take;
+      linesRead += take;
     }
     if (current.done < lines.length) frame.redraw();
     return current.tokens;
@@ -439,8 +444,8 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
         const from = laid.froms![row]!;
         const step = nextWrapRow(source, from, columns);
         if (rowInLine === 0) text(frame, rect.x, y, String(lineIndex + 1).padStart(numberColumns), gutter, rect);
-        const cut = cutCells(step.text, 0, columns);
-        drawInked(frame, codeX, y, cut, null, tone, base, muted, rect);
+        const cut = step;
+        drawInked(frame, codeX, y, cut, inked?.[lineIndex] ?? null, tone, base, muted, rect);
         const whole = step.text.length > LOG_LINE_CAP ? truncate(step.text, LOG_LINE_CAP) : step.text;
         log.line(cut.text, cut.text === step.text ? undefined : whole);
         if (lineIndex + 1 < lines.length && laid.starts![lineIndex + 1] === row + 1) {

@@ -223,6 +223,7 @@ const KEPT_FOR_TESTS: ReadonlyArray<{ path: string; name: string }> = [
   { path: "src/diff-ink.ts", name: "tokenisedLines" },
   { path: "src/highlight.ts", name: "highlighterBuilds" },
   { path: "src/tui/body.ts", name: "tagScanReads" },
+  { path: "src/tui/code-file.ts", name: "codeLinesRead" },
   { path: "src/tui/diff-view.ts", name: "builtLineLists" },
   { path: "src/tui/diff-view.ts", name: "measuredBreaks" },
   { path: "src/tui/diff-view.ts", name: "measuredHeights" },
