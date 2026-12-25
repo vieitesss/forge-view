@@ -149,19 +149,7 @@ test("at 120 columns a drag on the page above is the width the page under it com
   expect(treeColumns(page)).toBe(share + 6);
 });
 
-test("a drag the narrow page's tree loses leaves the stored width", () => {
-  const page = under(120, ["3"]);
-  const share = treeColumns(page);
-  page.app.input(`\x1b[<0;${share + 2};12M`);
-  page.app.input(`\x1b[<32;${share + 8};12M`);
-  expect(treeColumns(page)).toBe(share + 6);
-  page.app.press("1");
-  page.app.press("3");
-  expect(treeColumns(page)).toBe(share);
-  expect(page.store.setting("tui.diff.treeWidth")).toBeNull();
-});
-
-test("a page narrowed below 150 columns draws the tree at the width chosen on the wide one", () => {
+test("a page resized from 160 to 120 columns keeps the left column width chosen at 160", () => {
   const page = under(160, ["3", ">"]);
   const wide = treeColumns(page);
   page.app.resize(120, 30);

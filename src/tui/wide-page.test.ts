@@ -194,7 +194,7 @@ test("the wide column's width keys and mouse step and remember one configurable 
   expect(store.values.get(DIFF_TREE_WIDTH_SETTING)).toBe("44");
 });
 
-test("the wide column's mouse and width keys do nothing on a rail or below 150 columns", () => {
+test("the wide column's mouse and width keys do nothing on a rail", () => {
   const store = settingsOf({ [DIFF_TREE_WIDTH_SETTING]: "40", "tui.test.history": "hidden" });
   const frame = frameOf(150);
   const column = createWideColumn({
@@ -208,14 +208,16 @@ test("the wide column's mouse and width keys do nothing on a rail or below 150 c
   expect(column.mouseKey(mouse("press", 41), frame)).toBe(false);
   column.setHistoryShown(true);
   const narrow = frameOf(149);
-  expect(column.mouseKey(mouse("press", 41), narrow)).toBe(false);
+  // No width gate: the divider takes the mouse at every width the column shows.
+  expect(column.mouseKey(mouse("press", 41), narrow)).toBe(true);
+  column.endDrag();
   // A drag the column loses ends, so a later drag with no press moves nothing.
   expect(column.mouseKey(mouse("press", 41), frame)).toBe(true);
   column.endDrag();
   expect(column.mouseKey(mouse("drag", 50), frame)).toBe(false);
 });
 
-test("a page that draws its divider at every width takes the mouse below 150 columns", () => {
+test("the divider takes the mouse at every width", () => {
   const store = settingsOf({ [DIFF_TREE_WIDTH_SETTING]: "30" });
   const column = createWideColumn({
     store,
@@ -223,7 +225,6 @@ test("a page that draws its divider at every width takes the mouse below 150 col
     hasFiles: () => true,
     diffView: () => null,
     forgetChord: () => {},
-    mouseAtEveryWidth: true,
   });
   const narrow = frameOf(120);
   // At 120 columns the page has 118; the tree's 30 columns put its edge at column 31.
@@ -401,44 +402,4 @@ test("a page with no History has no History pane, ignores H, and lays Files out 
   expect(rail.rail).toEqual({ x: 0, y: 0, columns: 1, rows: 8 });
   expect(rail.edge).toBeNull();
   expect(rail.files).toBeNull();
-});
-
-test("the narrow page's openDiffPane opens the Diff tab and gives the keys to the tree or patch", () => {
-  const store = settingsOf({ [DIFF_TREE_SETTING]: "hidden" });
-  const order: string[] = [];
-  const view = createDiffView({ kind: "all" }, [], { settings: store });
-  const column = createWideColumn({
-    store,
-    historySetting: "tui.test.history",
-    hasFiles: () => true,
-    diffView: () => view,
-    forgetChord: () => {},
-    currentDiff: () => {
-      order.push("current");
-      return view;
-    },
-    openDiffTab: () => {
-      order.push("tab");
-    },
-  });
-  expect(column.openDiffPane("files")).toBe(true);
-  expect(order).toEqual(["tab", "current"]);
-  expect(view.focus).toBe("tree");
-  expect(view.treeShown).toBe(true);
-  expect(store.values.get(DIFF_TREE_SETTING)).toBe("shown");
-
-  expect(column.openDiffPane("patch")).toBe(true);
-  expect(view.focus).toBe("diff");
-
-  // With no Diff yet, opening the Files pane still remembers that the tree shows next time.
-  const empty = createWideColumn({
-    store: settingsOf(),
-    historySetting: "tui.test.history",
-    hasFiles: () => false,
-    diffView: () => null,
-    forgetChord: () => {},
-    currentDiff: () => null,
-    openDiffTab: () => {},
-  });
-  expect(empty.openDiffPane("files")).toBe(true);
 });

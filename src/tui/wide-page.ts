@@ -1,16 +1,10 @@
-// The geometry the Item page and the Local branch page share: when their two columns stand side
-// by side, and where the left column puts its panes.
+// The geometry the Item page and the Local branch page share: their two columns, and where the
+// left column puts its panes.
 
 import type { Frame, Key, Rect } from "tui";
 
-import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, showTree, treeColumnsFor, treeShownIn, treeWidthIn, type DiffView } from "./diff-view.ts";
+import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, forgetDiff, treeColumnsFor, treeShownIn, treeWidthIn, type DiffView } from "./diff-view.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerEdge } from "./divider.ts";
-
-/** The terminal columns from which a page sets its panes side by side. */
-export const WIDE_COLUMNS = 150;
-
-/** Whether a page draws its panes side by side: at `WIDE_COLUMNS` or more. */
-export const isWide = (columns: number): boolean => columns >= WIDE_COLUMNS;
 
 /** The panes Tab walks, in the order it visits them forward. */
 export type WidePane = "files" | "diff" | "history";
@@ -164,13 +158,6 @@ export interface WideColumnOptions {
   diffView: () => DiffView | null;
   /** Forgets a pending `g` chord before a key moves the keys between panes. */
   forgetChord: () => void;
-  /** The Diff view the narrow page opens for its Diff tab, built if its data is there. */
-  currentDiff?: () => DiffView | null;
-  /** Switches the narrow page to its Diff tab. */
-  openDiffTab?: () => void;
-  /** Whether the page draws its left column at every width, so its divider takes the mouse below
-   * `WIDE_COLUMNS` too; off for pages that draw the column only at that width. */
-  mouseAtEveryWidth?: boolean;
 }
 
 /** The wide pages' one owner of the left column's width: the stored setting, a live drag, and
@@ -202,15 +189,13 @@ export interface WideColumn {
   settleFocus(filesExist?: boolean): void;
   /** The keys the wide column answers itself: `H`, `F`, Tab and the width's `<`, `>` and `=`. */
   paneKey(input: Key, frame: Frame): boolean;
-  /** Opens the narrow layout's Diff tab and gives the keys to `pane`: the Files tree or the patch. */
-  openDiffPane(pane: "files" | "patch"): true;
   /** The setting string the left column's width is read from. */
   widthSetting(): string | null;
   /** `<`, `>` and `=`: four columns either way, or the share again; true when the divider answers. */
   widthKey(input: Key, frame: Frame): boolean;
   /** The mouse on the divider's blank column: press, drag and release; true when it answers. */
   mouseKey(input: Key, frame: Frame): boolean;
-  /** Ends a drag the column loses, as when the page narrows or the column becomes the rail. */
+  /** Ends a drag the column loses, as when the column becomes the rail. */
   endDrag(): void;
 }
 
@@ -226,8 +211,8 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
   /** Whether the page has a History pane at all. */
   const hasHistory = (): boolean => options.historySetting !== undefined;
 
-  /** Whether the left History pane shows at `WIDE_COLUMNS` or wider: the store's choice, read each
-   * time, since a page pushed over this one can change it. */
+  /** Whether the left History pane shows: the store's choice, read each time, since a page pushed
+   * over this one can change it. */
   const historyShown = (): boolean =>
     options.historySetting !== undefined && options.store.setting(options.historySetting) !== "hidden";
 
@@ -279,6 +264,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
 
   /** Puts the keys on a left pane, showing it when hidden; the right pane does not move. */
   const focusLeft = (to: "history" | "files"): true => {
+    forgetDiff(options.diffView());
     if (to === "files" && !options.hasFiles()) return true;
     if (to === "history" && !hasHistory()) return true;
     if (to === "history") setHistoryShown(true);
@@ -320,7 +306,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
   };
 
   /** What the store keeps of the left column's width: one column count or its own share (`""`),
-   * which the Diff's own tree reads below 150 columns. */
+   * which the pages' Diff trees read. */
   const rememberWidth = (width: number | null): void => {
     draggedWidth = width;
     options.store.putSetting(DIFF_TREE_WIDTH_SETTING, width === null ? "" : String(width));
@@ -338,16 +324,18 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     );
     if (answer === null) return false;
     draggedWidth = answer.state.width;
+    forgetDiff(options.diffView());
     return true;
   };
 
   const mouseKey = (input: Key, frame: Frame): boolean => {
-    if ((!isWide(frame.rect.columns) && options.mouseAtEveryWidth !== true) || !columnShown()) return false;
+    if (!columnShown()) return false;
     const held: Divider = { width: widthNow(), dragging };
     const answer = dividerMouse(held, input, columnRoom(frame), rememberWidth);
     if (answer === null) return false;
     draggedWidth = answer.state.width;
     dragging = answer.state.dragging;
+    if (answer.answered) forgetDiff(options.diffView());
     return answer.answered;
   };
 
@@ -355,10 +343,12 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     const plain = !input.ctrl && !input.alt;
     if (plain && input.alone && input.text === "H" && hasHistory()) {
       setHistoryShown(!historyShown());
+      forgetDiff(options.diffView());
       return true;
     }
     if (plain && input.alone && input.text === "F") {
       setFilesShown(!filesShown());
+      forgetDiff(options.diffView());
       return true;
     }
     if (input.name === "tab") {
@@ -368,22 +358,14 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
         "diff",
       ];
       const next = nextPane(drawn, focus, input.shift);
-      if (next === focus) return true;
-      setFocus(next);
-      options.forgetChord();
+      if (next !== focus) {
+        setFocus(next);
+        options.forgetChord();
+      }
+      forgetDiff(options.diffView());
       return true;
     }
     return widthKey(input, frame);
-  };
-
-  const openDiffPane = (pane: "files" | "patch"): true => {
-    options.openDiffTab?.();
-    const view = options.currentDiff !== undefined ? options.currentDiff() : options.diffView();
-    if (pane === "files") {
-      if (view !== null) showTree(view);
-      else options.store.putSetting(DIFF_TREE_SETTING, "shown");
-    } else if (view !== null) view.focus = "diff";
-    return true;
   };
 
   const endDrag = (): void => {
@@ -404,7 +386,6 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     focusLeft,
     settleFocus,
     paneKey,
-    openDiffPane,
     widthSetting,
     widthKey,
     mouseKey,

@@ -273,7 +273,7 @@ test("a covered line carries the yellow mark before its sign, on the row's own b
 });
 
 test("in Split the box spans the pane, under the pair its range ends on", () => {
-  const page = show({ view: "split", columns: 120 });
+  const page = show({ view: "split", columns: 160 });
   page.note();
 
   const lines = page.screen();
@@ -286,7 +286,7 @@ test("in Split the box spans the pane, under the pair its range ends on", () => 
 });
 
 test("in Split the mark sits in the half the Note is on", () => {
-  const page = show({ view: "split", columns: 120 });
+  const page = show({ view: "split", columns: 160 });
   page.note({
     anchor: BASE_ANCHOR,
     location: { path: "src/claims.ts", side: "old", firstLine: 2, lastLine: 2, lines: ["old line"] },
@@ -411,10 +411,14 @@ test("a GitHub Comment is a box marked GitHub, with every reply under it", () =>
 
   const lines = page.screen();
   expect(at(lines, "╭─")).toBeGreaterThan(at(lines, "extra line"));
-  expect(lines[at(lines, "rev · 2m ago")]).toContain("rev · 2m ago · GitHub");
-  expect(at(lines, "This drops the retry.")).toBeGreaterThan(at(lines, "rev · 2m ago"));
-  expect(lines[at(lines, "you · 1m ago")]).toContain("you · 1m ago");
-  expect(at(lines, "It does, on purpose.")).toBeGreaterThan(at(lines, "you · 1m ago"));
+  const rev = at(lines, "rev · 2m ago · GitHub");
+  expect(rev).toBeGreaterThan(-1);
+  expect(lines[rev]).toContain("rev · 2m ago · GitHub");
+  expect(lines.findIndex((line, i) => i > rev && line.includes("This drops the retry."))).toBeGreaterThan(rev);
+  const you = at(lines, "you · 1m ago");
+  expect(you).toBeGreaterThan(-1);
+  expect(lines[you]).toContain("you · 1m ago");
+  expect(lines.findIndex((line, i) => i > you && line.includes("It does, on purpose."))).toBeGreaterThan(you);
   // One box: the reply is an entry inside it, under the same rules.
   expect(lines.join("\n").match(/╭/g)?.length).toBe(1);
   expect(lines.join("\n").match(/╰/g)?.length).toBe(1);
@@ -440,9 +444,10 @@ test("an outdated GitHub Comment is drawn in the Outdated section, marked GitHub
   // A GitHub Comment has no code of its own to quote back: its path and lines stand where a Note's code
   // would, and the box under it is marked GitHub as the inline one is.
   expect(at(lines, "src/claims.ts · line 3")).toBeGreaterThan(section);
-  expect(at(lines, "src/claims.ts · line 3")).toBeLessThan(at(lines, "rev · 2m ago"));
-  expect(lines[at(lines, "rev · 2m ago")]).toContain("rev · 2m ago · GitHub");
-  expect(at(lines, "This drops the retry.")).toBeGreaterThan(section);
+  const rev = at(lines, "rev · 2m ago · GitHub");
+  expect(at(lines, "src/claims.ts · line 3")).toBeLessThan(rev);
+  expect(lines[rev]).toContain("rev · 2m ago · GitHub");
+  expect(lines.findIndex((line, i) => i > section && line.includes("This drops the retry."))).toBeGreaterThan(section);
 });
 
 test("a Note's markdown body is drawn as markdown", () => {
@@ -699,7 +704,7 @@ test("c writes a Note on the cursor's code row, and the box opens under it", () 
 
 test("at a narrow width the box's title keeps the line it is about, and gives way from the path's start", () => {
   const LONG = "hydrate-orchestrator/modules/hydrate.ts";
-  const page = show({ columns: 50, detail: detail([changed(LONG, PATCH)]) });
+  const page = show({ columns: 80, detail: detail([changed(LONG, PATCH)]) });
   page.press("j", "j", "c");
 
   const title = page.screen().find((line) => line.includes("Note on")) ?? "";
