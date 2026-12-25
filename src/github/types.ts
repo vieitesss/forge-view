@@ -237,6 +237,26 @@ export interface CommitFiles {
   parent: string | null;
 }
 
+/** What one entry of a commit's file tree is. */
+export type TreeEntryKind = "file" | "folder" | "symlink" | "submodule";
+
+/** One entry of a commit's file tree, in GitHub's order. */
+export interface TreeEntry {
+  path: string;
+  kind: TreeEntryKind;
+  /** The blob sha of a file or symlink; null for a folder or submodule. */
+  sha: string | null;
+  /** The size in bytes of a file or symlink; null for a folder or submodule. */
+  size: number | null;
+}
+
+/** A commit's whole file tree as GitHub lists it recursively. */
+export interface CommitTree {
+  entries: TreeEntry[];
+  /** True when GitHub cut the listing short because the repository has too many entries. */
+  truncated: boolean;
+}
+
 /** A Tracked Repository's default branch: its name as GitHub gives it and its head commit's sha. */
 export interface DefaultBranchHead {
   name: string;

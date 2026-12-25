@@ -15,6 +15,7 @@ export {
 export { fetchRepo, probeRepo, checkRepo, type RepoCheck, type RepoProbe } from "./repo.ts";
 export { fetchItem } from "./item.ts";
 export { fetchCommitFiles } from "./commit.ts";
+export { fetchCommitTree } from "./tree.ts";
 export { fetchDefaultBranchHead, fetchReadme } from "./default-branch.ts";
 export { updatePullRequestBranch, type BranchUpdateResult } from "./branch.ts";
 export { CACHE_SCHEMA_VERSION, GHOST_AUTHOR, isDraft, behindBase, groupOfCheck } from "./types.ts";
@@ -23,6 +24,7 @@ export type {
   ChangedFile,
   CheckGroup,
   CommitFiles,
+  CommitTree,
   CheckRun,
   ChecksState,
   Comment,
@@ -50,4 +52,6 @@ export type {
   ReviewDecision,
   Review,
   ReviewThread,
+  TreeEntry,
+  TreeEntryKind,
 } from "./types.ts";
