@@ -2947,6 +2947,91 @@ const blobAnswer = (text: string | null, size?: number): GhResponse => {
   return jsonAnswer({ size: size ?? bytes.length, content: bytes.toString("base64"), encoding: "base64" });
 };
 
+test("an open file says when it is empty, binary, too large, a symlink or a submodule", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  store.putBlobContents("acme/busy", "app-sha", { kind: "text", text: "" });
+  store.putBlobContents("acme/busy", "link-sha", { kind: "text", text: "src/real.ts" });
+  const cachedReadme = readmeOf("# Cached README", "README.md");
+  const tree = fileTree([
+    { path: "app.ts", kind: "file", sha: "app-sha", size: 0 },
+    { path: "big.ts", kind: "file", sha: "big-sha", size: 1_500_000 },
+    { path: "bin.ts", kind: "file", sha: "bin-sha", size: null },
+    { path: "link", kind: "symlink", sha: "link-sha", size: 11 },
+    { path: "sub", kind: "submodule", sha: null, size: null },
+    { path: "README.md", kind: "file", sha: "readme-sha", size: 16 },
+  ]);
+  const bytes = Buffer.alloc(1536, 65);
+  bytes[0] = 0;
+  const requests: GhRequest[] = [];
+  const transport = branchTransport({
+    requests,
+    readmes: { [CODE_SHA]: cachedReadme },
+    onRequest: (request) =>
+      request.path === "repos/acme/busy/git/blobs/bin-sha"
+        ? jsonAnswer({ size: 1536, content: bytes.toString("base64"), encoding: "base64" })
+        : undefined,
+  });
+  const screen = await openCode(transport, {
+    columns: 160,
+    rows: 24,
+    store,
+    clock,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+  const dimAt = (words: string): boolean => {
+    const lines = screen.screen();
+    const y = lines.findIndex((line) => line.includes(words));
+    const x = lines[y]!.indexOf(words);
+    return screen.app.cell(x, y).dim;
+  };
+
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("empty file");
+  expect(dimAt("empty file")).toBe(true);
+  expect(blobRequests(requests)).toEqual([]);
+
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  const beforeBig = requests.length;
+  expect(screen.text()).toContain("file too large to show · 1.5 MB · o opens it on GitHub");
+  expect(dimAt("file too large to show")).toBe(true);
+  expect(requests.length).toBe(beforeBig);
+
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("loading…");
+  await screen.tick();
+  expect(screen.text()).toContain("binary file · 1.5 kB");
+  expect(dimAt("binary file · 1.5 kB")).toBe(true);
+  expect(blobRequests(requests)).toEqual(["repos/acme/busy/git/blobs/bin-sha"]);
+
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("symlink to src/real.ts");
+  expect(dimAt("symlink to src/real.ts")).toBe(true);
+
+  const beforeSub = requests.length;
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("j");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("submodule · no contents here");
+  expect(dimAt("submodule · no contents here")).toBe(true);
+  expect(requests.length).toBe(beforeSub);
+  expect(blobRequests(requests)).toHaveLength(1);
+});
+
 test("a file miss reads GitHub once, caches the answer, and opening another replaces it", async () => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);

@@ -16,6 +16,8 @@ import type { RefreshPoller } from "./screen.ts";
 import { keepWrap, wrapOf } from "./wrap.ts";
 
 const LOADING = "loading…";
+const EMPTY_FILE = "empty file";
+const SUBMODULE = "submodule · no contents here";
 const NUMBER_COLUMNS = 4;
 /** How much of a cut line a Debug comment keeps: enough to name it, never a whole huge line. */
 const LOG_LINE_CAP = 1000;
@@ -79,9 +81,18 @@ export interface CodeFileDeps {
   githubTransport?: GhTransport;
 }
 
+/** A size as the app says one: bytes under a thousand, then kB, MB and GB in thousands. */
+function formatSize(bytes: number): string {
+  if (bytes < 1000) return `${bytes} B`;
+  if (bytes < 1_000_000) return `${(bytes / 1000).toFixed(1).replace(/\.0$/u, "")} kB`;
+  if (bytes < 1_000_000_000) return `${(bytes / 1_000_000).toFixed(1).replace(/\.0$/u, "")} MB`;
+  return `${(bytes / 1_000_000_000).toFixed(1).replace(/\.0$/u, "")} GB`;
+}
+
 type FileState =
   | { kind: "loading"; waiting: boolean }
   | { kind: "failed"; message: string }
+  | { kind: "notice"; message: string }
   | { kind: "text"; lines: string[] };
 
 interface OpenFile {
@@ -203,12 +214,24 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     if (open === null) return;
     if (contents === null) return;
     if (contents.kind === "text") {
+      if (open.entry.kind === "symlink") {
+        setState({ kind: "notice", message: `symlink to ${contents.text.replace(/[\r\n]+$/u, "")}` });
+        return;
+      }
+      if (contents.text === "") {
+        setState({ kind: "notice", message: EMPTY_FILE });
+        return;
+      }
       let lines = contents.text.split(/\r?\n/);
       if (lines.length > 1 && lines[lines.length - 1] === "") lines = lines.slice(0, -1);
       setState({ kind: "text", lines });
       return;
     }
-    setState({ kind: "failed", message: contents.kind === "binary" ? "binary file" : "file is too large" });
+    if (contents.kind === "binary") {
+      setState({ kind: "notice", message: `binary file · ${formatSize(contents.size)}` });
+      return;
+    }
+    setState({ kind: "notice", message: `file too large to show · ${formatSize(contents.size)} · o opens it on GitHub` });
   };
 
   async function startFetch(entry: TreeEntry): Promise<void> {
@@ -252,6 +275,10 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     scroll.leftmost = 0;
     scroll.max = 0;
     layout = null;
+    if (entry.kind === "submodule") {
+      setState({ kind: "notice", message: SUBMODULE });
+      return;
+    }
     let now;
     try {
       now = fileContentsNow(deps.store, deps.repo, entry);
@@ -276,6 +303,10 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     }
     if (state.kind === "failed") {
       drawWord(frame, rect, `could not load the file: ${state.message}`, log, "bad");
+      return { above: 0, below: 0 };
+    }
+    if (state.kind === "notice") {
+      drawWord(frame, rect, state.message, log);
       return { above: 0, below: 0 };
     }
     const numberColumns = Math.max(NUMBER_COLUMNS, String(state.lines.length).length);
