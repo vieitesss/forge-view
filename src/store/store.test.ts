@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 
 import { fakeClock } from "../fake-clock.ts";
-import { CACHE_SCHEMA_VERSION, type CommitFiles, type CommitTree, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
+import { CACHE_SCHEMA_VERSION, type BlobContents, type CommitFiles, type CommitTree, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
 import { BASE_ANCHOR, WORKING_TREE_ANCHOR, type NewNote } from "../notes.ts";
 import { localBranchSubject, pullRequestSubject } from "../repo-id.ts";
 import { openStore } from "./store.ts";
@@ -69,6 +69,9 @@ const commitTree: CommitTree = {
   ],
   truncated: false,
 };
+
+const blobText: BlobContents = { kind: "text", text: "Café\n" };
+const blobBinary: BlobContents = { kind: "binary", size: 3 };
 
 const defaultBranchHead = { name: "main", sha: "abc123" };
 const readme = { path: "README.md", text: "Café\n", htmlUrl: "https://github.com/prefapp/claims/blob/abc123/README.md" };
@@ -174,12 +177,14 @@ test("untrack drops that repository's cache rows and no others", async () => {
   store.putItem("prefapp/claims", 1, itemDetail("prefapp/claims", 1));
   store.putCommitFiles("prefapp/claims", "abc123", commitFiles);
   store.putCommitTree("prefapp/claims", "abc123", commitTree);
+  store.putFileContents("prefapp/claims", "blob-sha", blobText);
   store.putDefaultBranchHead("prefapp/claims", defaultBranchHead);
   store.putReadme("prefapp/claims", "abc123", readme);
   await store.putRepo("prefapp/claims-v2", repoItems("prefapp/claims-v2"));
   store.putItem("prefapp/claims-v2", 3, itemDetail("prefapp/claims-v2", 3));
   store.putCommitFiles("prefapp/claims-v2", "abc123", commitFiles);
   store.putCommitTree("prefapp/claims-v2", "abc123", commitTree);
+  store.putFileContents("prefapp/claims-v2", "blob-sha", blobText);
   store.putDefaultBranchHead("prefapp/claims-v2", defaultBranchHead);
   store.putReadme("prefapp/claims-v2", "abc123", readme);
 
@@ -189,12 +194,14 @@ test("untrack drops that repository's cache rows and no others", async () => {
   expect(store.getItem("prefapp/claims", 1)).toBeNull();
   expect(store.getCommitFiles("prefapp/claims", "abc123")).toBeNull();
   expect(store.getCommitTree("prefapp/claims", "abc123")).toBeNull();
+  expect(store.getFileContents("prefapp/claims", "blob-sha")).toBeNull();
   expect(store.getDefaultBranchHead("prefapp/claims")).toBeNull();
   expect(store.getReadme("prefapp/claims", "abc123")).toBeNull();
   expect(store.getRepo("prefapp/claims-v2")).not.toBeNull();
   expect(store.getItem("prefapp/claims-v2", 3)).not.toBeNull();
   expect(store.getCommitFiles("prefapp/claims-v2", "abc123")).not.toBeNull();
   expect(store.getCommitTree("prefapp/claims-v2", "abc123")?.value).toEqual(commitTree);
+  expect(store.getFileContents("prefapp/claims-v2", "blob-sha")?.value).toEqual(blobText);
   expect(store.getDefaultBranchHead("prefapp/claims-v2")?.value).toEqual(defaultBranchHead);
   expect(store.getReadme("prefapp/claims-v2", "abc123")?.value).toEqual(readme);
 });
@@ -257,6 +264,34 @@ test("a commit's file tree round trips, is refused outside the Allowlist, and dr
   const second = openStore(path);
   expect(second.trackedRepositories()).toEqual(["prefapp/claims"]);
   expect(second.getCommitTree("prefapp/claims", "abc123")).toBeNull();
+  second.close();
+});
+
+test("a blob's contents round trip, are refused outside the Allowlist, and drop on a schema bump", () => {
+  const path = storePath();
+  const first = openStore(path, fakeClock(Date.parse("2026-03-04T05:06:07.000Z")));
+
+  expect(first.putFileContents("prefapp/claims", "blob-sha", blobText)).toBe(false);
+  expect(first.getFileContents("prefapp/claims", "blob-sha")).toBeNull();
+
+  first.track("prefapp/claims");
+  expect(first.putFileContents("Prefapp/Claims", "blob-sha", blobText)).toBe(true);
+  expect(first.putFileContents("prefapp/claims", "bin-sha", blobBinary)).toBe(true);
+  const cached = first.getFileContents("prefapp/claims", "blob-sha");
+  expect(cached?.value).toEqual(blobText);
+  expect(cached?.fetchedAt.getTime()).toBe(new Date("2026-03-04T05:06:07.000Z").getTime());
+  expect(first.getFileContents("prefapp/claims", "bin-sha")?.value).toEqual(blobBinary);
+  expect(first.getFileContents("prefapp/claims", "other-sha")).toBeNull();
+  first.close();
+
+  const raw = new Database(path);
+  raw.run("PRAGMA user_version = 999");
+  raw.close();
+
+  const second = openStore(path);
+  expect(second.trackedRepositories()).toEqual(["prefapp/claims"]);
+  expect(second.getFileContents("prefapp/claims", "blob-sha")).toBeNull();
+  expect(second.getFileContents("prefapp/claims", "bin-sha")).toBeNull();
   second.close();
 });
 

@@ -262,6 +262,9 @@ export type BlobContents =
   | { kind: "text"; text: string }
   | { kind: "binary"; size: number };
 
+/** What reading one file of a commit answers: its decoded blob, or its size when it is too large. */
+export type FileContents = BlobContents | { kind: "too-large"; size: number };
+
 /** A Tracked Repository's default branch: its name as GitHub gives it and its head commit's sha. */
 export interface DefaultBranchHead {
   name: string;

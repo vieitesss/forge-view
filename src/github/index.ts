@@ -33,6 +33,7 @@ export type {
   Commit,
   CopilotStatus,
   DefaultBranchHead,
+  FileContents,
   CopilotVerdict,
   DiffSide,
   FullItem,

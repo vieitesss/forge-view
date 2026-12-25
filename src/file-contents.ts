@@ -1,0 +1,44 @@
+// One file's contents for the Files pane: its entry's blob read once and cached under the blob sha,
+// so a file unchanged between two commits is read once. Nothing is requested for a repository
+// outside the Allowlist (null), a file over 1 MB (too-large) or an entry with no blob; a submodule
+// and a folder have no contents to read and throw.
+
+import { systemClock, type Clock } from "./clock.ts";
+import {
+  defaultTransport,
+  fetchBlob,
+  type FileContents,
+  type GhTransport,
+  type TreeEntry,
+} from "./github/index.ts";
+import { requireRepo } from "./repo-id.ts";
+import type { Store } from "./store/index.ts";
+
+/** GitHub serves no file over 1 MB in the way this reads it; the tree already gave the size. */
+const MAX_FILE_SIZE = 1_000_000;
+
+const hasBlob = (entry: TreeEntry): entry is TreeEntry & { sha: string; size: number } =>
+  (entry.kind === "file" || entry.kind === "symlink") && entry.sha !== null && entry.size !== null;
+
+/**
+ * One file's contents: its cached row under the blob sha, or a read from GitHub that is then
+ * cached. Null — with no request — for a repository outside the Allowlist. A file over 1 MB is
+ * answered from the tree's size with no request and caches nothing.
+ */
+export async function fileContents(
+  store: Store,
+  repo: string,
+  entry: TreeEntry,
+  transport: GhTransport = defaultTransport,
+  clock: Clock = systemClock,
+): Promise<FileContents | null> {
+  const { id } = requireRepo(repo);
+  if (!store.trackedRepositories().includes(id)) return null;
+  if (!hasBlob(entry)) throw new Error(`no blob to read for ${entry.kind}: ${entry.path}`);
+  if (entry.size > MAX_FILE_SIZE) return { kind: "too-large", size: entry.size };
+  const cached = store.getFileContents(id, entry.sha);
+  if (cached !== null) return cached.value;
+  const fresh = await fetchBlob(id, entry.sha, transport, clock);
+  store.putFileContents(id, entry.sha, fresh);
+  return fresh;
+}

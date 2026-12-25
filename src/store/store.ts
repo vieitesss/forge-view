@@ -10,7 +10,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { systemClock, type Clock } from "../clock.ts";
-import { CACHE_SCHEMA_VERSION, type CheckRun, type CommitFiles, type CommitTree, type DefaultBranchHead, type Item, type ItemDetail, type ListedPR, type Readme, type RepoItems } from "../github/index.ts";
+import { CACHE_SCHEMA_VERSION, type BlobContents, type CheckRun, type CommitFiles, type CommitTree, type DefaultBranchHead, type Item, type ItemDetail, type ListedPR, type Readme, type RepoItems } from "../github/index.ts";
 import { groupOfRuns } from "../marks.ts";
 import { BASE_ANCHOR, type NewNote, type Note, type NoteAnchor, type NoteAuthor, type NoteLocation, type NoteReply } from "../notes.ts";
 import { foldRepo, repoId, subjectRepo } from "../repo-id.ts";
@@ -88,6 +88,13 @@ export interface Store {
   getCommitTree(repo: string, sha: string): Cached<CommitTree> | null;
   /** Stores a commit's whole file tree; refused (false) for a repository not in the Allowlist. */
   putCommitTree(repo: string, sha: string, tree: CommitTree): boolean;
+  /**
+   * One blob's decoded contents, by repository and blob sha. A blob never changes, so the row
+   * carries no expiry: the first read of a sha is the only one that asks GitHub.
+   */
+  getFileContents(repo: string, sha: string): Cached<BlobContents> | null;
+  /** Stores one blob's decoded contents; refused (false) for a repository not in the Allowlist. */
+  putFileContents(repo: string, sha: string, contents: BlobContents): boolean;
   /**
    * The default branch head cached for a Tracked Repository: one row per repository, replaced by
    * each read. `value` is null for a repository with no commits; null when none is cached.
@@ -185,6 +192,7 @@ const itemKey = (repo: string, number: number): string => `item:${repo}:${number
 // prefix stays so untracking still drops them.
 const commitKey = (repo: string, sha: string): string => `commit:${repo}:${sha}:v2`;
 const commitTreeKey = (repo: string, sha: string): string => `tree:${repo}:${sha}`;
+const blobKey = (repo: string, sha: string): string => `blob:${repo}:${sha}`;
 // The head is one row per repository; a README is keyed by the commit sha it was read at. Both live
 // in the disposable cache table, so a schema bump drops them and finding them needs no bump.
 const defaultBranchHeadKey = (repo: string): string => `default-branch-head:${repo}`;
@@ -515,6 +523,7 @@ export function openStore(
     const prefix = `item:${id}:`;
     const commitPrefix = `commit:${id}:`;
     const treePrefix = `tree:${id}:`;
+    const blobPrefix = `blob:${id}:`;
     const readmePrefix = `readme:${id}:`;
     deleteRepo.run(id);
     deleteKey(repoKey(id));
@@ -522,6 +531,7 @@ export function openStore(
     deletePrefix.run(prefix, prefix);
     deletePrefix.run(commitPrefix, commitPrefix);
     deletePrefix.run(treePrefix, treePrefix);
+    deletePrefix.run(blobPrefix, blobPrefix);
     deletePrefix.run(readmePrefix, readmePrefix);
     deletePinsRepo.run(id);
     deleteClonesRepo.run(id);
@@ -790,6 +800,9 @@ export function openStore(
     getCommitTree: (repo, sha) => read<CommitTree>(commitTreeKey(repoId(repo), sha)),
     putCommitTree: (repo, sha, tree) =>
       writeCache(repoId(repo), commitTreeKey(repoId(repo), sha), tree, encode(tree), []),
+    getFileContents: (repo, sha) => read<BlobContents>(blobKey(repoId(repo), sha)),
+    putFileContents: (repo, sha, contents) =>
+      writeCache(repoId(repo), blobKey(repoId(repo), sha), contents, encode(contents), []),
     getDefaultBranchHead: (repo) => read<DefaultBranchHead | null>(defaultBranchHeadKey(repoId(repo))),
     putDefaultBranchHead: (repo, head) =>
       writeCache(repoId(repo), defaultBranchHeadKey(repoId(repo)), head, encode(head), []),
