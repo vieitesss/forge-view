@@ -20,6 +20,7 @@ import { BASE_ANCHOR, WORKING_TREE_ANCHOR, linesOn, noteId, openNote, ownerWrote
 import type { Store } from "../store/index.ts";
 import { cutCells, cellsWidth, wrapCells, type Stretch } from "./cells.ts";
 import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, type Notice, type PaneTitle } from "./chrome.ts";
+import { drawCommitRow, layoutCommitSection, toggleCommitSection, type CommitLine, type CommitSection, type CommitTotals } from "./commit-info.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
 import { buildTree, clamp, drawTreeRows, flip, markOf, treeKey as keyTree, treeRows as rowsOf, type TreeNode, type TreeRow } from "./file-tree.ts";
@@ -189,6 +190,8 @@ interface Scroll {
 export interface DiffView {
   /** What changes this Diff shows: the whole pull request, or one commit. */
   scope: DiffScope;
+  /** The Code tab commit's section above its files, when this Diff has one. */
+  commitSection: CommitSection | null;
   files: DiffFile[];
   /** Paths whose patch is folded in the diff, so only the file's header line shows. */
   folded: Set<string>;
@@ -272,6 +275,8 @@ export interface DiffOptions {
   /** The Anchor a Note's old side takes; defaults to the PR's base. */
   oldAnchor?: string | null;
   notes?: NoteActions | null;
+  /** The Code tab commit's section drawn above the files, with the rows its open commit laid out. */
+  section?: CommitSection | null;
 }
 
 /** The choices that say which rows the patch draws and how many each takes. */
@@ -298,6 +303,7 @@ export function createDiffView(scope: DiffScope, files: readonly ChangedFile[], 
   const settings = options.settings ?? ownSettings();
   return {
     scope,
+    commitSection: options.section ?? null,
     files: entries,
     folded,
     closed: new Set(),
@@ -377,6 +383,7 @@ export function revealLine(view: DiffView, path: string, line: number): void {
  * `pairRows`, one stop of a box of the pull request's Comments, or one line of the code an outdated box
  * was written on. */
 type Line =
+  | { kind: "commit"; row: CommitLine }
   | { kind: "file"; entry: DiffFile }
   | { kind: "row"; row: Row }
   | { kind: "pair"; left: Row | null; right: Row | null }
@@ -385,12 +392,12 @@ type Line =
 
 /** A diff line that draws the patch: a file's header or one of its code rows, which a box is not and a
  * quote's code answers for on its own. */
-type PatchLine = Exclude<Line, { kind: "box" } | { kind: "quote" }>;
+type PatchLine = Exclude<Line, { kind: "box" } | { kind: "quote" } | { kind: "commit" }>;
 
 /** The lines the last draw showed, and what it showed them for: the files by identity, what was
  * folded, the view, and the boxes' own folds. `folded` is a set the keys change where it sits, so
  * what it holds — not the set itself — is what says the lines changed. */
-let drawn: { files: DiffFile[]; folded: string; split: boolean; boxes: Box[]; boxFolds: string; lines: Line[] } | null = null;
+let drawn: { files: DiffFile[]; folded: string; split: boolean; boxes: Box[]; boxFolds: string; section: readonly CommitLine[] | null; lines: Line[] } | null = null;
 
 /** How many line lists this module has built, one per change of the files, the fold or the view: a
  * frame that redraws what the one before it drew builds none. */
@@ -449,11 +456,15 @@ function diffLines(view: DiffView): Line[] {
     drawn.folded === folded &&
     drawn.split === view.showsSplit &&
     drawn.boxes === view.boxes &&
-    drawn.boxFolds === boxFolds
+    drawn.boxFolds === boxFolds &&
+    drawn.section === (view.commitSection?.rows ?? null)
   ) {
     return drawn.lines;
   }
   const lines: Line[] = [];
+  if (view.commitSection !== null) {
+    for (const row of view.commitSection.rows) lines.push({ kind: "commit", row });
+  }
   for (const entry of view.files) {
     lines.push({ kind: "file", entry });
     if (view.folded.has(entry.file.path)) continue;
@@ -490,7 +501,15 @@ function diffLines(view: DiffView): Line[] {
   const changed = new Set(view.files.map((entry) => entry.file.path));
   pushOutdated(lines, view.boxes.filter((box) => box.comment.outdated && !changed.has(box.comment.path)), false);
   lineLists++;
-  drawn = { files: view.files, folded, split: view.showsSplit, boxes: view.boxes, boxFolds, lines };
+  drawn = {
+    files: view.files,
+    folded,
+    split: view.showsSplit,
+    boxes: view.boxes,
+    boxFolds,
+    section: view.commitSection?.rows ?? null,
+    lines,
+  };
   return lines;
 }
 
@@ -670,7 +689,7 @@ export function drawDiffTree(frame: Frame, rect: Rect, view: DiffView, log?: Pan
  * author, with the Comment mark on a row a box covers as `note`. A row the pane cuts at its edge
  * carries its whole text beside it, so what the cut took is not lost.
  */
-function patchLineOf(line: Line, view: DiffView, wrap: boolean, boxes: readonly Box[], columns: readonly number[]): { row: PaneRow; cut?: string } {
+function patchLineOf(line: Exclude<Line, { kind: "commit" }>, view: DiffView, wrap: boolean, boxes: readonly Box[], columns: readonly number[]): { row: PaneRow; cut?: string } {
   if (line.kind === "file") {
     const file = line.entry.file;
     return { row: [file.path, `+${file.additions} −${file.deletions}`, ...(view.folded.has(file.path) ? ["folded"] : [])] };
@@ -703,6 +722,69 @@ function patchLineOf(line: Line, view: DiffView, wrap: boolean, boxes: readonly 
   return { row: [line.row.old ?? "", line.row.new ?? "", one.text, ...(marked ? ["note"] : [])], ...(one.cut === undefined ? {} : { cut: one.cut }) };
 }
 
+function totalsOf(files: readonly DiffFile[]): CommitTotals {
+  let additions = 0;
+  let deletions = 0;
+  for (const { file } of files) {
+    additions += file.additions;
+    deletions += file.deletions;
+  }
+  return { files: files.length, additions, deletions };
+}
+
+/** The message rows a layout shows, which are always the first rows of the section. */
+function messageRowCount(rows: readonly CommitLine[]): number {
+  let count = 0;
+  while (rows[count]?.role === "message") count++;
+  return count;
+}
+
+/** Where a row in the section or the Diff lands when the rows above it are laid out again: the same
+ * author, totals or blank row; a shown message row keeps its line; one the cut hides goes to the
+ * `… more` row, and that row goes back to the first line it hid when `m` shows all; a Diff row keeps
+ * its place below the section. */
+function relayoutRow(at: number, before: readonly CommitLine[], after: readonly CommitLine[]): number {
+  if (at >= before.length) return at + after.length - before.length;
+  const old = before[at]!;
+  if (old.role === "message") {
+    const shown = messageRowCount(after);
+    if (at < shown) return at;
+    const more = after.findIndex((row) => row.role === "more");
+    return more >= 0 ? more : Math.max(0, shown - 1);
+  }
+  if (old.role === "more") {
+    const more = after.findIndex((row) => row.role === "more");
+    return more >= 0 ? more : messageRowCount(before);
+  }
+  const same = after.findIndex((row) => row.role === old.role);
+  return same >= 0 ? same : Math.max(0, after.length - 1);
+}
+
+/** Lays the commit's section out for the pane, keeping the cursor and scroll on the same row when
+ * the rows above it change (a resize, `m`, or totals landing), and clamps a cursor left in the
+ * section to the rows the section still has. */
+function relayoutCommitSection(view: DiffView, columns: number, paneRows: number): void {
+  const section = view.commitSection;
+  if (section === null) return;
+  const before = section.rows;
+  const previous = layoutCommitSection(section, columns, paneRows, totalsOf(view.files));
+  if (previous === null) return;
+  const after = section.rows;
+  if (after.length === previous) return;
+  view.diff.cursor = Math.max(0, relayoutRow(view.diff.cursor, before, after));
+  view.diff.top = Math.max(0, relayoutRow(view.diff.top, before, after));
+  view.selection = null;
+}
+
+/** `m` on an open commit: shows the whole message, or cuts it to a third of the pane's rows again; false
+ * when the message is short enough that `m` has nothing to do. */
+export function toggleCommitMessage(view: DiffView): boolean {
+  const section = view.commitSection;
+  if (section === null || !toggleCommitSection(section)) return false;
+  relayoutCommitSection(view, section.columns, section.paneRows);
+  return true;
+}
+
 function drawPatch(
   frame: Frame,
   rect: Rect,
@@ -730,6 +812,7 @@ function drawPatch(
   // the view re-lays the rows a selection names as `s` does.
   view.roomy = rect.columns >= SPLIT_MIN_COLUMNS;
   followSettings(view);
+  if (view.commitSection !== null) relayoutCommitSection(view, inner.columns, inner.rows);
   const lines = diffLines(view);
   // A Note the owner just wrote takes the cursor, under the rows it covers, on the first frame that
   // holds it: the page reads the store's boxes for this frame, so the box is in the list now.
@@ -750,6 +833,7 @@ function drawPatch(
   const heightOf = (at: number): number => {
     heights++;
     const line = lines[at]!;
+    if (line.kind === "commit") return 1;
     if (line.kind === "box") return boxHeight(line, frame, inner.columns, wrap, now);
     if (line.kind === "quote") return wrap ? wrappedRows(line.row, quotes.columns).length : 1;
     return wrap ? wrappedHeight(line, codes) : 1;
@@ -810,22 +894,26 @@ function drawPatch(
     const tone = (input: StyleInput): number =>
       styles.style({ ...input, ...(band === null ? {} : { bg: band }), ...(ink === null ? {} : { fg: ink }) });
     const codeDraw: CodeDraw = { codes, wrap, numberColumns, muted: theme.muted, bottom, tone, markInk };
-    if (line.kind === "file") {
-      entry = line.entry;
-      drawFileHeader(frame, inner, line.entry, view.folded.has(line.entry.file.path), y, tone);
-    } else if (line.kind === "box") drawBox(frame, inner, line, y, now, wrap, tone);
-    else if (line.kind === "quote") drawQuote(frame, inner, line.row, view, y, codeDraw);
-    else if (line.kind === "row" && (line.row.kind === "hunk" || line.row.kind === "note")) text(frame, inner.x, y, line.row.text, tone(theme.muted), inner);
-    else drawCode(frame, inner, line, view, entry === null ? null : inkAt(entry), entry === null ? [] : boxesAt(entry), y, codeDraw);
-    // The line as a Debug comment reads it, with the whole text of a row the pane cut at its edge.
-    const encoded = patchLineOf(
-      line,
-      view,
-      wrap,
-      line.kind === "quote" || entry === null ? [] : boxesAt(entry),
-      line.kind === "quote" ? [quotes.columns] : codes.map((code) => code.columns),
-    );
-    log?.line(encoded.row, encoded.cut);
+    if (line.kind === "commit") {
+      drawCommitRow(frame, inner, y, line.row, now, (muted) => (muted ? tone(theme.muted) : tone({})), log);
+    } else {
+      if (line.kind === "file") {
+        entry = line.entry;
+        drawFileHeader(frame, inner, line.entry, view.folded.has(line.entry.file.path), y, tone);
+      } else if (line.kind === "box") drawBox(frame, inner, line, y, now, wrap, tone);
+      else if (line.kind === "quote") drawQuote(frame, inner, line.row, view, y, codeDraw);
+      else if (line.kind === "row" && (line.row.kind === "hunk" || line.row.kind === "note")) text(frame, inner.x, y, line.row.text, tone(theme.muted), inner);
+      else drawCode(frame, inner, line, view, entry === null ? null : inkAt(entry), entry === null ? [] : boxesAt(entry), y, codeDraw);
+      // The line as a Debug comment reads it, with the whole text of a row the pane cut at its edge.
+      const encoded = patchLineOf(
+        line,
+        view,
+        wrap,
+        line.kind === "quote" || entry === null ? [] : boxesAt(entry),
+        line.kind === "quote" ? [quotes.columns] : codes.map((code) => code.columns),
+      );
+      log?.line(encoded.row, encoded.cut);
+    }
     y += tall;
     through = i + 1;
   }
@@ -1022,7 +1110,7 @@ function wrappedHeight(line: PatchLine, codes: readonly Code[]): number {
 /** The widest code text a diff line holds, in the terminal's cells: none for a header, a hunk or a
  * note. */
 function codeWidth(line: Line): number {
-  if (line.kind === "file" || line.kind === "box") return 0;
+  if (line.kind === "commit" || line.kind === "file" || line.kind === "box") return 0;
   if (line.kind === "quote") return cellsWidth(line.row.text);
   if (line.kind === "row") return line.row.kind === "hunk" || line.row.kind === "note" ? 0 : cellsWidth(line.row.text);
   return Math.max(cellsWidth(line.left?.text ?? ""), cellsWidth(line.right?.text ?? ""));
@@ -1903,10 +1991,11 @@ export const encodeSegments = (path: string): string => path.split("/").map((seg
  * names the file itself; a hunk, a note, a box or a PR without a repository and a commit name nothing.
  */
 function linkAt(view: DiffView): string | null {
-  if (!view.repo || !view.commit) return null;
   const lines = diffLines(view);
   const at = clamp(view.diff.cursor, lines.length - 1);
   const line = lines[at];
+  if (line?.kind === "commit") return view.commitSection?.info.url ?? null;
+  if (!view.repo || !view.commit) return null;
   const entry = line?.kind === "file" ? line.entry : fileAt(lines, at);
   if (!line || !entry) return null;
   const base = `https://github.com/${view.repo}/blob/${encodeSegments(view.commit)}/${encodeSegments(entry.file.path)}`;

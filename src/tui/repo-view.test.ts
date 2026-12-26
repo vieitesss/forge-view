@@ -5586,7 +5586,10 @@ test("Code opens a History commit's Diff beside its files, and enter again reads
   screen.app.press("h");
   screen.app.press("j");
   screen.app.press("enter");
+  expect(screen.text()).toContain("Second subject");
+  expect(screen.text()).toContain("grace · ");
   expect(screen.text()).toContain("loading…");
+  expect(screen.text()).not.toContain("1 file");
   const landed = (await screen.tick()).join("\n");
   expect(landed).toContain("commit bbbbbbb");
   expect(landed).toContain(`main @ ${CODE_SHA.slice(0, 7)}`);
@@ -5614,6 +5617,630 @@ test("Code opens a History commit's Diff beside its files, and enter again reads
   expect(firstLanded).toContain("only in first");
   expect(firstLanded).not.toContain("only in second");
   expect(commitCalls).toBe(2);
+});
+
+test("Code draws an open commit's message, author, age, pull request and totals above its Diff", async () => {
+  const cache = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const sha = "b".repeat(40);
+  const commits = [
+    {
+      oid: sha,
+      abbreviatedOid: "bbbbbbb",
+      headline: "Second subject",
+      author: "grace",
+      committedDate: "2026-11-30T23:58:00.000Z",
+      url: `https://github.com/acme/busy/commit/${sha}`,
+      message: "Second subject\n\n漢字 😀 body",
+      pullRequest: { number: 7, title: "Fix the thing" },
+    },
+  ];
+  store.putCommitHistory("acme/busy", { sha: CODE_SHA, commits, nextCursor: null });
+  store.putCommitFiles("acme/busy", sha, {
+    files: [
+      { path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" },
+      { path: "src/other.ts", additions: 2, deletions: 1, patch: "@@ -1,1 +1,1 @@\n+other" },
+    ],
+    parent: null,
+  });
+  const screen = await openCode(branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: cache }, trees: { [CODE_SHA]: rawTree(["README.md"]) } }), {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cache, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  const lines = screen.screen();
+  const text = lines.join("\n");
+  expect(text).toContain("Second subject");
+  expect(text).toContain("漢字 😀 body");
+  expect(text).toContain("grace · 2m ago · #7 Fix the thing");
+  expect(text).toContain("2 files · +3 −1");
+  const messageRow = lines.findIndex((line) => line.includes("Second subject"));
+  const metaRow = lines.findIndex((line) => line.includes("grace · 2m ago · #7 Fix the thing"));
+  const totalsRow = lines.findIndex((line) => line.includes("2 files · +3 −1"));
+  const fileRow = lines.findIndex((line) => line.includes("src/commit-only.ts"));
+  expect(messageRow).toBeLessThan(metaRow);
+  expect(metaRow).toBeLessThan(totalsRow);
+  expect(totalsRow).toBeLessThan(fileRow);
+  expect(lines.at(-1)).toContain("L #7");
+  expect(lines.at(-1)).not.toMatch(/m (all|cut)/);
+  screen.app.press("?");
+  expect(screen.text()).toContain("open pull request #7");
+  expect(screen.text()).not.toContain("show the whole commit message");
+  expect(screen.text()).not.toContain("cut the commit message");
+  screen.app.press("escape");
+  const before = screen.text();
+  screen.app.press("m");
+  expect(screen.text()).toBe(before);
+});
+
+test("Code cuts a long commit message to a third, `m` shows all of it from any pane, and a resize recuts it", async () => {
+  const cache = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const sha = "b".repeat(40);
+  const message = Array.from({ length: 50 }, (_, at) => `message line ${at + 1}`).join("\n");
+  const commits = [
+    {
+      oid: sha,
+      abbreviatedOid: "bbbbbbb",
+      headline: "Second subject",
+      author: "grace",
+      committedDate: "2026-11-30T23:58:00.000Z",
+      url: `https://github.com/acme/busy/commit/${sha}`,
+      message,
+      pullRequest: null,
+    },
+  ];
+  store.putCommitHistory("acme/busy", { sha: CODE_SHA, commits, nextCursor: null });
+  store.putCommitFiles("acme/busy", sha, {
+    files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+    parent: null,
+  });
+  const screen = await openCode(branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: cache }, trees: { [CODE_SHA]: rawTree(["README.md"]) } }), {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cache, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  expect(screen.text()).toMatch(/… \d+ more lines · m/);
+  expect(screen.text()).not.toContain("message line 50");
+  expect(screen.screen().at(-1)).toContain("m all");
+  expect(screen.screen().at(-1)).not.toMatch(/L #/);
+  screen.app.press("?");
+  expect(screen.text()).toContain("show the whole commit message");
+  expect(screen.text()).not.toContain("open pull request");
+  screen.app.press("escape");
+
+  screen.app.press("m");
+  expect(screen.text()).not.toContain("more lines · m");
+  expect(screen.screen().at(-1)).toContain("m cut");
+  screen.app.press("?");
+  expect(screen.text()).toContain("cut the commit message to a third of the pane");
+  screen.app.press("escape");
+  screen.app.press("g");
+  screen.app.press("f");
+  expect(screen.text()).not.toContain("more lines · m");
+  screen.app.press("m");
+  expect(screen.text()).toMatch(/… \d+ more lines · m/);
+  screen.app.press("g");
+  screen.app.press("d");
+  screen.app.press("m");
+  expect(screen.text()).not.toContain("more lines · m");
+  for (let at = 0; at < 49; at++) screen.app.press("j");
+  expect(screen.text()).toContain("message line 50");
+  expect(screen.text()).not.toContain("message line 1");
+
+  screen.app.press("m");
+  screen.app.press("g");
+  screen.app.press("g");
+  const before = Number(/… (\d+) more lines · m/.exec(screen.text())?.[1]);
+  expect(before).toBeGreaterThan(0);
+  expect(screen.text()).toContain("message line 1");
+  screen.app.resize(150, 40);
+  const after = Number(/… (\d+) more lines · m/.exec(screen.text())?.[1]);
+  expect(after).toBeGreaterThan(0);
+  expect(after).not.toBe(before);
+});
+
+test("m keeps the cursor on its row through the commit section and the Diff, both ways", async () => {
+  const cache = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const sha = "b".repeat(40);
+  const message = Array.from({ length: 40 }, (_, at) => `message line ${at + 1}`).join("\n");
+  store.putCommitHistory("acme/busy", {
+    sha: CODE_SHA,
+    commits: [
+      {
+        oid: sha,
+        abbreviatedOid: "bbbbbbb",
+        headline: "Second subject",
+        author: "grace",
+        committedDate: "2026-11-30T23:58:00.000Z",
+        url: `https://github.com/acme/busy/commit/${sha}`,
+        message,
+        pullRequest: { number: 7, title: "Fix the thing" },
+      },
+    ],
+    nextCursor: null,
+  });
+  store.putCommitFiles("acme/busy", sha, {
+    files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+    parent: null,
+  });
+  const screen = await openCode(branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: cache }, trees: { [CODE_SHA]: rawTree(["README.md"]) } }), {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cache, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  screen.app.press("g");
+  screen.app.press("d");
+
+  const cursorAt = (): string => {
+    const lines = screen.screen();
+    for (let y = 0; y < lines.length; y += 1) {
+      for (let x = 0; x < 150; x += 1) {
+        if (screen.app.cell(x, y).bg === LIGHT.focusBg) return (lines[y] ?? "").slice(x);
+      }
+    }
+    throw new Error("the frame has no cursor row");
+  };
+  const expectRow = (name: string, found: (row: string) => boolean): void => {
+    expect(screen.text()).toContain("commit bbbbbbb");
+    const row = cursorAt();
+    if (!found(row)) throw new Error(`expected the cursor on ${name}, got ${JSON.stringify(row)}`);
+  };
+  const onText = (text: string) => (row: string): boolean => row.includes(text);
+  const onMore = (row: string): boolean => /… \d+ more lines · m/.test(row);
+  const onBlank = (row: string): boolean => row.replace(/[│┃\s]/gu, "") === "";
+  const walkTo = (found: (row: string) => boolean): void => {
+    screen.app.press("g");
+    screen.app.press("g");
+    for (let step = 0; step < 120; step += 1) {
+      if (found(cursorAt())) return;
+      screen.app.press("j");
+    }
+    throw new Error(`no row matched; ended at ${JSON.stringify(cursorAt())}`);
+  };
+
+  expect(screen.text()).toMatch(/… \d+ more lines · m/);
+  // A message row the cut still shows keeps its line.
+  walkTo(onText("message line 2"));
+  screen.app.press("m");
+  expect(screen.text()).not.toContain("more lines · m");
+  expectRow("message line 2 after m shows all", onText("message line 2"));
+  screen.app.press("m");
+  expect(screen.text()).toMatch(/… \d+ more lines · m/);
+  expectRow("message line 2 after m cuts", onText("message line 2"));
+
+  // A message row the cut hides goes to the `… more` row, and back to the first line it hid.
+  screen.app.press("m");
+  walkTo(onText("message line 40"));
+  screen.app.press("m");
+  expectRow("more row after cutting a hidden message line", onMore);
+  const hidden = Number(/… (\d+) more lines · m/.exec(cursorAt())?.[1]);
+  expect(hidden).toBeGreaterThan(0);
+  screen.app.press("m");
+  expectRow(`first hidden message line ${41 - hidden}`, onText(`message line ${41 - hidden}`));
+
+  // The author, totals and blank rows stay on themselves through both toggles and a resize.
+  walkTo(onText("grace · "));
+  screen.app.press("m");
+  expectRow("meta after m cuts", onText("grace · 2m ago · #7 Fix the thing"));
+  screen.app.press("m");
+  expectRow("meta after m shows all", onText("grace · 2m ago · #7 Fix the thing"));
+  screen.app.resize(150, 40);
+  expectRow("meta after a resize", onText("grace · 2m ago · #7 Fix the thing"));
+  screen.app.resize(150, 24);
+  expectRow("meta after resizing back", onText("grace · 2m ago · #7 Fix the thing"));
+
+  walkTo(onText("1 file · +1 −0"));
+  screen.app.press("m");
+  expectRow("totals after m cuts", onText("1 file · +1 −0"));
+  screen.app.press("m");
+  expectRow("totals after m shows all", onText("1 file · +1 −0"));
+
+  walkTo(onText("1 file · +1 −0"));
+  screen.app.press("j");
+  expectRow("blank row", onBlank);
+  screen.app.press("m");
+  expectRow("blank after m cuts", onBlank);
+  screen.app.press("m");
+  expectRow("blank after m shows all", onBlank);
+
+  // A Diff line stays on itself across both toggles.
+  walkTo(onText("only in commit"));
+  screen.app.press("m");
+  expectRow("Diff line after m cuts", onText("only in commit"));
+  screen.app.press("m");
+  expectRow("Diff line after m shows all", onText("only in commit"));
+});
+
+test("m keeps loading… and a commit read's failure reason on the pane when the message fills it", async () => {
+  const cache = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const sha = "b".repeat(40);
+  const message = Array.from({ length: 40 }, (_, at) => `message line ${at + 1}`).join("\n");
+  store.putCommitHistory("acme/busy", {
+    sha: CODE_SHA,
+    commits: [
+      {
+        oid: sha,
+        abbreviatedOid: "bbbbbbb",
+        headline: "Second subject",
+        author: "grace",
+        committedDate: "2026-11-30T23:58:00.000Z",
+        url: `https://github.com/acme/busy/commit/${sha}`,
+        message,
+        pullRequest: null,
+      },
+    ],
+    nextCursor: null,
+  });
+  const gate = deferred<GhResponse>();
+  const screen = await openCode(
+    branchTransport({
+      requests: [],
+      head: BRANCH_HEAD,
+      readmes: { [CODE_SHA]: cache },
+      trees: { [CODE_SHA]: rawTree(["README.md"]) },
+      onRequest: (request) => (request.path.startsWith(`repos/acme/busy/commits/${sha}`) ? gate.promise : undefined),
+    }),
+    {
+      columns: 240,
+      rows: 12,
+      store,
+      cached: { head: BRANCH_HEAD, readme: cache, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+    },
+  );
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  const rightPaneLines = (): string[] => {
+    const lines = screen.screen();
+    const top = lines.find((line) => line.includes("commit bbbbbbb"));
+    const x = top?.indexOf("┌") ?? 0;
+    return lines.slice(3, -3).map((line) => line.slice(x));
+  };
+  const rightPaneLastRow = (): string => rightPaneLines().at(-1) ?? "";
+  expect(screen.text()).toContain("commit bbbbbbb");
+  screen.app.press("m");
+  expect(screen.text()).toContain("commit bbbbbbb");
+  expect(screen.screen().at(-1)).toContain("m cut");
+  expect(screen.text()).not.toContain("more lines · m");
+  expect(rightPaneLastRow()).toContain("loading…");
+
+  gate.resolve(jsonAnswer({ message: "commit boom" }, 500));
+  const failed = (await screen.tick()).join("\n");
+  expect(failed).toContain("commit bbbbbbb");
+  expect(rightPaneLastRow()).toContain("could not load commit:");
+  expect(rightPaneLastRow()).toContain("commit boom");
+  expect(screen.screen().at(-1)).toContain("m cut");
+  screen.app.press("m");
+  expect(rightPaneLines().join("\n")).toContain("commit boom");
+  screen.app.press("m");
+  expect(rightPaneLastRow()).toContain("could not load commit:");
+  expect(rightPaneLastRow()).toContain("commit boom");
+});
+
+test("L opens the open commit's pull request from any pane and keeps the commit as it was", async () => {
+  const cache = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const withPR = "b".repeat(40);
+  const plain = "a".repeat(40);
+  const message = Array.from({ length: 30 }, (_, at) => `message line ${at + 1}`).join("\n");
+  const base = { abbreviatedOid: "bbbbbbb", author: "grace", committedDate: "2026-11-30T23:58:00.000Z" };
+  store.putCommitHistory("acme/busy", {
+    sha: CODE_SHA,
+    commits: [
+      { ...base, oid: withPR, headline: "Second subject", url: `https://github.com/acme/busy/commit/${withPR}`, message, pullRequest: { number: 7, title: "Fix the thing" } },
+      { ...base, oid: plain, abbreviatedOid: "aaaaaaa", headline: "Plain subject", url: `https://github.com/acme/busy/commit/${plain}`, message: "Plain subject", pullRequest: null },
+    ],
+    nextCursor: null,
+  });
+  for (const sha of [withPR, plain]) {
+    store.putCommitFiles("acme/busy", sha, {
+      files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+      parent: null,
+    });
+  }
+  const screen = await openCode(branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: cache }, trees: { [CODE_SHA]: rawTree(["README.md"]) } }), {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cache, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("commit bbbbbbb");
+  expect(screen.screen().at(-1)).toContain("m all");
+  expect(screen.screen().at(-1)).toContain("L #7");
+  screen.app.press("m");
+  expect(screen.text()).not.toContain("more lines · m");
+  expect(screen.screen().at(-1)).toContain("m cut");
+
+  for (const focus of [[], ["g", "d"], ["g", "f"]]) {
+    for (const key of focus) screen.app.press(key);
+    screen.text();
+    expect(screen.screen().at(-1)).toContain("L #7");
+    expect(screen.screen().at(-1)).toContain("m cut");
+    screen.app.press("L");
+    expect(trail(screen)).toContain("acme/busy › #7");
+    screen.app.press("escape");
+    expect(trail(screen)).not.toContain("acme/busy › #7");
+    expect(screen.text()).toContain("commit bbbbbbb");
+    expect(screen.text()).not.toContain("more lines · m");
+  }
+
+  screen.app.press("escape");
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("j");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("commit aaaaaaa");
+  expect(screen.screen().at(-1)).not.toContain("L #");
+  expect(screen.screen().at(-1)).not.toMatch(/m (all|cut)/);
+  const before = screen.text();
+  screen.app.press("L");
+  expect(screen.text()).toBe(before);
+});
+
+test("a commit's section shows one-line, empty and 500-line messages, with no author", async () => {
+  const cache = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["README.md"]);
+  const openSection = async (message: string, author: string | null, pullRequest: { number: number; title: string } | null) => {
+    const store = openStore(":memory:", fakeClock());
+    store.track("acme/busy");
+    const sha = "b".repeat(40);
+    store.putCommitHistory("acme/busy", {
+      sha: CODE_SHA,
+      commits: [{ oid: sha, abbreviatedOid: "bbbbbbb", headline: "Second subject", author, committedDate: "2026-11-30T23:58:00.000Z", url: `https://github.com/acme/busy/commit/${sha}`, message, pullRequest }],
+      nextCursor: null,
+    });
+    store.putCommitFiles("acme/busy", sha, {
+      files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+      parent: null,
+    });
+    const screen = await openCode(branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: cache }, trees: { [CODE_SHA]: rawTree(["README.md"]) } }), {
+      columns: 80,
+      rows: 24,
+      store,
+      cached: { head: BRANCH_HEAD, readme: cache, trees: { [CODE_SHA]: tree } },
+    });
+    screen.app.press("g");
+    screen.app.press("h");
+    screen.app.press("enter");
+    return screen;
+  };
+
+  const oneLine = await openSection("Ship it 🚀 漢字", null, { number: 7, title: "Fix the thing" });
+  const oneText = oneLine.text();
+  expect(oneText).toContain("Ship it 🚀 漢字");
+  expect(oneText).toContain("2m ago · #7 Fix the thing");
+  expect(oneText).toContain("1 file · +1 −0");
+  expect(oneText).not.toMatch(/more lines · m/);
+  expect(oneLine.screen().at(-1)).toContain("L #7");
+  expect(oneLine.screen().at(-1)).not.toMatch(/m (all|cut)/);
+  const oneBefore = oneLine.text();
+  oneLine.app.press("m");
+  expect(oneLine.text()).toBe(oneBefore);
+
+  const empty = await openSection("", "grace", null);
+  const emptyText = empty.text();
+  expect(emptyText).toContain("grace · 2m ago");
+  expect(emptyText).toContain("1 file · +1 −0");
+  expect(emptyText).not.toContain("undefined");
+  expect(emptyText).not.toContain("null");
+  expect(emptyText).not.toMatch(/more lines · m/);
+  expect(empty.screen().at(-1)).not.toMatch(/L #|m (all|cut)/);
+
+  const lines = Array.from({ length: 500 }, (_, at) => (at === 0 ? "漢字 😀 first" : `line ${at + 1}`)).join("\n");
+  const long = await openSection(lines, null, { number: 7, title: "Fix the thing" });
+  expect(long.text()).toMatch(/… \d+ more lines · m/);
+  expect(long.text()).toContain("2m ago · #7 Fix the thing");
+  expect(long.text()).not.toContain("line 500");
+  long.app.press("m");
+  expect(long.text()).toContain("漢字 😀 first");
+  long.app.press("g");
+  long.app.press("d");
+  long.app.press("G");
+  expect(long.text()).toContain("line 500");
+  long.app.press("g");
+  long.app.press("g");
+  expect(long.text()).toContain("漢字 😀 first");
+});
+
+test("a commit's section draws from 20 to 170 columns and 3 to 42 rows", async () => {
+  const cache = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const message = `first line\n\n漢字 😀 wrapped words ${Array.from({ length: 40 }, () => "word").join(" ")}`;
+  for (const columns of [20, 40, 80, 170]) {
+    for (const rows of [3, 8, 24, 42]) {
+      const store = openStore(":memory:", fakeClock());
+      store.track("acme/busy");
+      const sha = "b".repeat(40);
+      store.putCommitHistory("acme/busy", {
+        sha: CODE_SHA,
+        commits: [{ oid: sha, abbreviatedOid: "bbbbbbb", headline: "Second subject", author: "grace", committedDate: "2026-11-30T23:58:00.000Z", url: `https://github.com/acme/busy/commit/${sha}`, message, pullRequest: null }],
+        nextCursor: null,
+      });
+      store.putCommitFiles("acme/busy", sha, {
+        files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+        parent: null,
+      });
+      const screen = await openCode(branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: cache }, trees: { [CODE_SHA]: rawTree(["README.md"]) } }), {
+        columns,
+        rows,
+        store,
+        cached: { head: BRANCH_HEAD, readme: cache, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+      });
+      screen.app.press("g");
+      screen.app.press("h");
+      screen.app.press("enter");
+      // At 20 columns the left column has always taken the width: hide it to give the commit's
+      // section the narrow pane.
+      if (columns === 20) {
+        screen.app.press("F");
+        screen.app.press("H");
+      }
+      const drawn = screen.screen();
+      expect(drawn.length).toBe(rows);
+      const text = drawn.join("\n");
+      expect(text).not.toContain("undefined");
+      expect(text).not.toContain("null");
+      if (rows >= 24) {
+        expect(text).toContain("first line");
+        expect(text).toContain("漢字 😀");
+        expect(text).toContain("grace · 2m ago");
+        expect(text).toContain("1 file · +1 −0");
+      }
+      const before = screen.text();
+      screen.app.press("m");
+      screen.app.press("m");
+      expect(screen.text()).toBe(before);
+    }
+  }
+});
+
+test("a commit's section draws control characters as text and links the commit, never a file", async () => {
+  const cache = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const sha = "b".repeat(40);
+  const patch = "@@ -1,30 +1,30 @@\n" + Array.from({ length: 30 }, (_, at) => `+line ${at + 1}`).join("\n");
+  const commits = [
+    {
+      oid: sha,
+      abbreviatedOid: "bbbbbbb",
+      headline: "Subject",
+      author: "grace",
+      committedDate: "2026-11-30T23:58:00.000Z",
+      url: `https://github.com/acme/busy/commit/${sha}`,
+      message: "red \u001b[31malert\u0007\n\nsecond line",
+      pullRequest: { number: 7, title: "Fix the thing" },
+    },
+  ];
+  store.putCommitHistory("acme/busy", { sha: CODE_SHA, commits, nextCursor: null });
+  store.putCommitFiles("acme/busy", sha, {
+    files: [{ path: "changed.ts", additions: 30, deletions: 0, patch }],
+    parent: null,
+  });
+  const screen = await openCode(branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: cache }, trees: { [CODE_SHA]: rawTree(["README.md"]) } }), {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cache, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  const shown = screen.text();
+  expect(shown).not.toContain("\u001b");
+  expect(shown).not.toContain("\u0007");
+  expect(shown).toContain("red ␛[31malert␇");
+
+  // gg returns to the section's top after the patch's last row; space folds nothing there, and o/y
+  // name the commit's page, not a file.
+  screen.app.press("g");
+  screen.app.press("d");
+  screen.app.press("G");
+  screen.app.press("g");
+  screen.app.press("g");
+  expect(screen.text()).toContain("red ␛[31malert␇");
+  const top = screen.text();
+  screen.app.press("space");
+  expect(screen.text()).toBe(top);
+  const commitUrl = `https://github.com/acme/busy/commit/${sha}`;
+  const blobUrl = `https://github.com/acme/busy/blob/${sha}/changed.ts`;
+  screen.app.press("o");
+  screen.app.press("y");
+  expect(screen.opened).toEqual([commitUrl]);
+  expect(screen.app.copied()).toEqual([commitUrl]);
+
+  // `]` and `}` jump from the section to the first file and its hunk; in Files they move the patch
+  // too, and enter opens the file at its header in the patch.
+  screen.app.press("]");
+  screen.app.press("o");
+  expect(screen.opened).toEqual([commitUrl, blobUrl]);
+  screen.app.press("g");
+  screen.app.press("g");
+  screen.app.press("}");
+  screen.app.press("j");
+  screen.app.press("o");
+  expect(screen.opened).toEqual([commitUrl, blobUrl, `${blobUrl}#L1`]);
+  screen.app.press("g");
+  screen.app.press("d");
+  screen.app.press("g");
+  screen.app.press("g");
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("]");
+  screen.app.press("o");
+  expect(screen.opened).toEqual([commitUrl, blobUrl, `${blobUrl}#L1`, blobUrl]);
+  screen.app.press("enter");
+  screen.app.press("j");
+  screen.app.press("j");
+  screen.app.press("o");
+  expect(screen.opened).toEqual([commitUrl, blobUrl, `${blobUrl}#L1`, blobUrl, `${blobUrl}#L1`]);
+  screen.app.press("g");
+  screen.app.press("d");
+  screen.app.press("g");
+  screen.app.press("g");
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("}");
+  screen.app.press("g");
+  screen.app.press("d");
+  screen.app.press("j");
+  screen.app.press("o");
+  expect(screen.opened).toEqual([commitUrl, blobUrl, `${blobUrl}#L1`, blobUrl, `${blobUrl}#L1`, `${blobUrl}#L1`]);
+});
+
+test("Debug records a commit's section rows and its m and L footer keys", async () => {
+  const cache = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const sha = "b".repeat(40);
+  const message = Array.from({ length: 30 }, (_, at) => `message line ${at + 1}`).join("\n");
+  store.putCommitHistory("acme/busy", {
+    sha: CODE_SHA,
+    commits: [{ oid: sha, abbreviatedOid: "bbbbbbb", headline: "Second subject", author: "grace", committedDate: "2026-11-30T23:58:00.000Z", url: `https://github.com/acme/busy/commit/${sha}`, message, pullRequest: { number: 7, title: "Fix the thing" } }],
+    nextCursor: null,
+  });
+  store.putCommitFiles("acme/busy", sha, {
+    files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+    parent: null,
+  });
+  const screen = await openCode(branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: cache }, trees: { [CODE_SHA]: rawTree(["README.md"]) } }), {
+    columns: 120,
+    rows: 24,
+    debug: true,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cache, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  const comment = await debugComment(screen, "the commit's section rows are missing from the patch");
+  const rows = JSON.stringify(paneOf(comment, "patch")["rows"]);
+  expect(rows).toContain("message line 1");
+  expect(rows).toContain("grace · 2m ago · #7 Fix the thing");
+  expect(rows).toContain("1 file · +1 −0");
+  expect(String(paneOf(comment, "foot")["keys"]).split(" ")).toEqual(expect.arrayContaining(["m", "L"]));
 });
 
 test("Code says a commit read failed, retries it on R, and backs off on a rate limit", async () => {
@@ -5661,7 +6288,10 @@ test("Code says a commit read failed, retries it on R, and backs off on a rate l
   screen.app.press("enter");
   expect(screen.text()).toContain("loading…");
   const failed = (await screen.tick()).join("\n");
+  expect(failed).toContain("Second subject");
+  expect(failed).toContain("grace · ");
   expect(failed).toContain("could not load commit:");
+  expect(failed).not.toContain("1 file");
   expect(failed).toContain("commit boom");
   expect(commitCalls).toBe(1);
   expect(screen.store.getCommitFiles("acme/busy", second)).toBeNull();
@@ -5729,22 +6359,30 @@ test("with a commit open, o and y use the Diff line, or the commit when the Diff
   expect(screen.opened).toEqual([`https://github.com/acme/busy/commit/${first}`]);
   expect(screen.app.copied()).toEqual([`https://github.com/acme/busy/commit/${first}`]);
 
-  // On a line of the Diff they name the file at that line.
+  // On the section's rows they name the open commit's page, not a file.
+  const commitUrl = `https://github.com/acme/busy/commit/${second}`;
   screen.app.press("g");
   screen.app.press("d");
   screen.app.press("o");
   screen.app.press("y");
+  expect(screen.opened).toEqual([`https://github.com/acme/busy/commit/${first}`, commitUrl]);
+  expect(screen.app.copied()).toEqual([`https://github.com/acme/busy/commit/${first}`, commitUrl]);
+
+  // On a line of the Diff they name the file at that line.
+  screen.app.press("]");
+  screen.app.press("o");
+  screen.app.press("y");
   const fileUrl = `https://github.com/acme/busy/blob/${second}/src/commit-only.ts`;
-  expect(screen.opened).toEqual([`https://github.com/acme/busy/commit/${first}`, fileUrl]);
-  expect(screen.app.copied()).toEqual([`https://github.com/acme/busy/commit/${first}`, fileUrl]);
+  expect(screen.opened).toEqual([`https://github.com/acme/busy/commit/${first}`, commitUrl, fileUrl]);
+  expect(screen.app.copied()).toEqual([`https://github.com/acme/busy/commit/${first}`, commitUrl, fileUrl]);
 
   // From the commit's Files pane too, o and y name the Diff's line.
   screen.app.press("g");
   screen.app.press("f");
   screen.app.press("o");
   screen.app.press("y");
-  expect(screen.opened).toEqual([`https://github.com/acme/busy/commit/${first}`, fileUrl, fileUrl]);
-  expect(screen.app.copied()).toEqual([`https://github.com/acme/busy/commit/${first}`, fileUrl, fileUrl]);
+  expect(screen.opened).toEqual([`https://github.com/acme/busy/commit/${first}`, commitUrl, fileUrl, fileUrl]);
+  expect(screen.app.copied()).toEqual([`https://github.com/acme/busy/commit/${first}`, commitUrl, fileUrl, fileUrl]);
   expect(screen.opened).not.toContain(cachedReadme.htmlUrl);
   expect(screen.app.copied()).not.toContain(cachedReadme.htmlUrl);
 
@@ -6017,6 +6655,7 @@ test("a commit's footer keeps gr readme first and enter diff in History at 126 c
   expect(historyParts[0]).toBe("gr readme");
   expect(historyParts[1]).toBe("enter diff");
   expect(historyParts).not.toContain("a all changes");
+  expect(screen.screen().at(-1)).not.toMatch(/L #|m (all|cut)/);
 
   // In Files and in the Diff, gr readme stays first.
   screen.app.press("g");
@@ -6612,14 +7251,14 @@ test("the Code tab draws the whole screen with a commit open at 126 columns", as
     "Home › acme/busy                                                                             main @ a1b2c3d · fetched just now
      1 Code    2 PRs · open · 1    3 Issues · open · 0
      ┏ H History ━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ commit bbbbbbb ─────────────────────────────────────────────────────────────────────┐
-     ┃aaaaaaa  First subject      2h ago┃ │▾ src/commit-only.ts                                                            +1 −0│
-     ┃bbbbbbb  Second subject     1h ago┃ │@@ -1,2 +1,3 @@                                                                      │
+     ┃aaaaaaa  First subject      2h ago┃ │Second subject                                                                       │
+     ┃bbbbbbb  Second subject     1h ago┃ │grace · 1h ago                                                                       │
+     ┃                                  ┃ │1 file · +1 −0                                                                       │
+     ┃                                  ┃ │                                                                                     │
+     ┃                                  ┃ │▾ src/commit-only.ts                                                            +1 −0│
+     ┃                                  ┃ │@@ -1,2 +1,3 @@                                                                      │
      ┃                                  ┃ │   1    1  context                                                                   │
      ┃                                  ┃ │        2 +line                                                                      │
-     ┃                                  ┃ │                                                                                     │
-     ┃                                  ┃ │                                                                                     │
-     ┃                                  ┃ │                                                                                     │
-     ┃                                  ┃ │                                                                                     │
      ┃                                  ┃ │                                                                                     │
      ┃                                  ┃ │                                                                                     │
      ┃                                  ┃ │                                                                                     │

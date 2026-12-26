@@ -121,7 +121,7 @@ failure).
 | `enter`, `l` | open the Item (PRs and Issues tabs); in the Files tree, open a file or focus it when already open, and `l` unfolds a folder |
 | `1`/`2`/`3`, `gp`/`gi` | switch between the Code, PRs and Issues tabs (`gp`/`gi` reach PRs and Issues) |
 | `j`/`k`, `d`/`u`, `gg`/`G` | move in a list, the History list or the Files tree, or scroll the README or open file on Code (`j`/`k`, `d`/`u`, `gg`/`G` as under Everywhere) |
-| `L` | open the focused Item's Links list, over the Preview |
+| `L` | open the focused Item's Links list, over the Preview; on Code with an open commit that names a pull request, open that pull request's Item page |
 | `t` | open the focused Item's Labels list, over the Preview |
 | `tab` / `shift+tab` | switch focus between the list and the Preview, or between History, Files and the README or open file on Code |
 | `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
@@ -153,13 +153,23 @@ open file and keeping the keys in History; its cached files draw at once, otherw
 `loading…`, and a failed read says why in the pane (a rate limit backs off). `R` retries a failed
 commit and a second `enter` on the same commit reads nothing more. The pane's title names the open
 commit, the top-right corner keeps naming the branch's commit, and the History keeps a marked row
-while the head of the keys is elsewhere. `esc` and `gr` close the commit; leaving the tab keeps it,
-as it keeps an open file. The Files and Diff keys are the Diff's below, and
-without Notes or Comments their Note and box keys do nothing. While a commit is open, `o`/`y` name
-the Diff's file when it has one, else the commit's GitHub page — from the Diff or its Files pane,
-while it loads, after a failure and on an empty commit; the README's page is never used while a
-commit is open, and from History they name the row under the cursor. The tree's width is the one the Item
-page and the Diff remember.
+while the head of the keys is elsewhere. An open commit draws its message wrapped to the pane, then
+one line `AUTHOR · AGE · #NUMBER TITLE` cut to the pane with missing parts left out, then its
+changed-file and line totals, above its Diff under the pane's title; blank lines in the message stay,
+and the section scrolls away with the Diff, starting at its top when the commit opens (`gg` returns
+to it). A message longer than a third of the pane's rows is cut with `… N more lines · m`; `m`, from
+any of the three panes, shows the whole message and again cuts it while that commit stays open, and
+a resize recuts it; a shorter message offers no `m`. The section is no file: `space` does nothing on
+its rows, `o`/`y` on them name the commit's GitHub page, and `]`/`}` and `enter` in Files go to the
+patch. While the files load or fail the section still shows without totals, with `loading…` or the
+reason under it. `esc` and `gr` close the commit; leaving the tab keeps it, as it keeps an open file.
+The Files and Diff keys are the Diff's below, and without Notes or Comments their Note and box keys
+do nothing. While a commit is open, `o`/`y` name the Diff's file when the cursor has one, else the
+commit's GitHub page — from the Diff or its Files pane, on its section's rows, while it loads, after
+a failure and on an empty commit; the README's page is never used while a commit is open, and from
+History they name the row under the cursor. `L`, from any of the three panes, opens the pull
+request's Item page when the commit names one and does nothing otherwise; coming back finds the
+commit as it was. The tree's width is the one the Item page and the Diff remember.
 
 | Key | Action |
 |---|---|
@@ -172,6 +182,8 @@ page and the Diff remember.
 | `<` / `>` / `=` | while the left column shows, narrow the left column by 4 columns, widen it by 4 columns, or reset it to its share (remembered; not on the rail) |
 | `gr` | close the open file or commit and show the README with its scroll kept |
 | `esc` | close the open file or commit from either pane; with neither open, go back |
+| `m` | on an open commit whose message is cut to a third of the pane, show the whole message, or cut it again; offered only when the message is tall enough |
+| `L` | on an open commit that names a pull request, open that pull request's Item page; offered only when there is one |
 | `enter`, `l` | in the Files tree, open a file or focus it when already open; on a History commit `enter` opens its Diff beside its files, and in the commit's Files `enter`/`l` jump to the file's patch |
 | mouse drag on the divider | while the left column shows, press the left button on the blank column between the left column and the README and drag to resize the left column (remembered) |
 
@@ -298,7 +310,7 @@ The keys that work whichever pane has the focus.
 | `c` | write a Note on the selection, or on the cursor's line |
 | `r` / `e` / `d` / `x` | on a box: reply to the Note, edit or delete one of its rows, or resolve it (see below) |
 | `j`/`k` | while a selection is held, take it a line further, stopping at its hunk's edge |
-| `o`/`y` | open or copy a link to the Diff's file at the cursor's line on GitHub; with a commit open on Code and no Diff file to name (while it loads, after a failure or on an empty commit), the commit's GitHub page |
+| `o`/`y` | open or copy a link to the Diff's file at the cursor's line on GitHub; with a commit open on Code, on the commit's section rows or when the Diff has no file to name (while it loads, after a failure or on an empty commit), the commit's GitHub page |
 | `esc` | cancel the selection; otherwise go back |
 
 #### Diff, tree focused

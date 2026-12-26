@@ -7,6 +7,7 @@ import { defaultTransport, RateLimited, type Commit, type CommitFiles, type GhTr
 import type { DiffComment } from "../notes.ts";
 import type { Store } from "../store/index.ts";
 import { errorNotice, type Notice } from "./chrome.ts";
+import type { CommitSection } from "./commit-info.ts";
 import { createDiffView, type DiffView, type NoteActions } from "./diff-view.ts";
 
 /** What a commit's read needs from the page: where it lives, and how the page hears it landed. */
@@ -30,6 +31,8 @@ export interface CommitDiffOptions {
   comments?: readonly DiffComment[];
   /** What the commit's Diff writes Notes through; null or absent for a page with no Notes. */
   notes?: NoteActions | null;
+  /** The Code tab commit's section above its files. */
+  section?: CommitSection | null;
 }
 
 export interface CommitDiffs {
@@ -107,6 +110,7 @@ export function createCommitDiffs(deps: CommitDiffDeps): CommitDiffs {
         head: commit.oid,
         oldAnchor: cached.parent,
         notes: options.notes ?? null,
+        section: options.section ?? null,
       });
     },
   };
