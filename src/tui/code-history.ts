@@ -4,18 +4,16 @@
 
 import { text, truncate, widthOf, type Frame, type Key, type Rect } from "tui";
 
-import type { Clock } from "../clock.ts";
 import { commitHistory } from "../commit-history.ts";
-import { GHOST_AUTHOR, RateLimited, type GhTransport, type HistoryCommit } from "../github/index.ts";
+import { GHOST_AUTHOR, RateLimited, type CommitHistoryPage, type HistoryCommit } from "../github/index.ts";
 import { ago } from "../home.ts";
-import type { Store } from "../store/index.ts";
 import { drawPane, drawPaneMarks, drawWord, paneTitleWords, type TabTitle } from "./chrome.ts";
 import type { PaneSink } from "./encode.ts";
 import { clamp } from "./file-tree.ts";
+import { createFirstRead, type CommitReadDeps } from "./first-read.ts";
 import { clampListTop } from "./item-list.ts";
 import { movedTo, pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
-import type { RefreshPoller } from "./screen.ts";
 
 /** The History pane's title on the Code tab, as `F` is Files. */
 export const HISTORY_TITLE: TabTitle = { number: "H", words: "History" };
@@ -23,16 +21,6 @@ export const HISTORY_TITLE: TabTitle = { number: "H", words: "History" };
 const LOADING = "loading…";
 const SUBJECT_MIN = 20;
 const NEAR_END = 10;
-
-/** What the History pane reads: the cache and the transport and clock its reads run through. */
-interface CodeHistoryDeps {
-  store: Store;
-  repo: string;
-  poller: RefreshPoller;
-  clock: Clock;
-  redraw: () => void;
-  githubTransport?: GhTransport;
-}
 
 /** One commit's page as the pane holds it: the commits, the next page's cursor, and the cursor. */
 interface LoadedHistory {
@@ -68,19 +56,19 @@ interface CodeHistory {
   url(): string | null;
 }
 
-export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
+export function createCodeHistory(deps: CommitReadDeps): CodeHistory {
+  const read = createFirstRead<CommitHistoryPage>(deps, {
+    read: (sha, keep) =>
+      commitHistory(deps.store, deps.repo, sha, null, deps.githubTransport, deps.clock, () => keep() && isTracked()),
+    adopt: (_sha, page) => adopt(page),
+  });
   let loaded: LoadedHistory | null = null;
-  let generation = 0;
-  let reading: string | null = null;
-  let wanted: string | null = null;
-  let failedFor: string | null = null;
-  let failedMessage: string | null = null;
   let nextReading: { at: LoadedHistory; cursor: string } | null = null;
   let nextFailed: { sha: string; cursor: string; message: string | null } | null = null;
 
   const isTracked = (): boolean => deps.store.trackedRepositories().includes(deps.repo);
 
-  function adopt(page: { sha: string; commits: HistoryCommit[]; nextCursor: string | null }): void {
+  function adopt(page: CommitHistoryPage): void {
     const before = loaded;
     let cursor = 0;
     let top = 0;
@@ -104,50 +92,12 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
 
   function sync(headSha: string | null, ready: boolean): void {
     if (headSha === null || !isTracked()) return;
-    wanted = headSha;
+    read.want(headSha);
     if (loaded?.sha === headSha) return;
     const cached = deps.store.getCommitHistory(deps.repo);
     if (cached !== null && loaded?.sha !== cached.value.sha) adopt(cached.value);
-    if (loaded?.sha === headSha || reading === headSha) return;
-    if (ready && failedFor !== headSha) void startRead(headSha);
-  }
-
-  async function startRead(sha: string): Promise<void> {
-    if (deps.poller.status().backedOffUntil !== null) {
-      if (failedFor !== sha) {
-        failedFor = sha;
-        failedMessage = null;
-      }
-      return;
-    }
-    const mine = ++generation;
-    reading = sha;
-    failedFor = null;
-    failedMessage = null;
-    try {
-      const page = await commitHistory(
-        deps.store,
-        deps.repo,
-        sha,
-        null,
-        deps.githubTransport,
-        deps.clock,
-        () => mine === generation && wanted === sha && isTracked(),
-      );
-      if (mine !== generation || wanted !== sha || page === null) return;
-      adopt(page);
-    } catch (failure) {
-      if (mine !== generation || wanted !== sha) return;
-      const message = failure instanceof Error ? failure.message : String(failure);
-      if (failure instanceof RateLimited) deps.poller.backOff(failure);
-      failedFor = sha;
-      failedMessage = message;
-    } finally {
-      if (mine === generation) {
-        reading = null;
-        deps.redraw();
-      }
-    }
+    if (loaded?.sha === headSha || read.reading(headSha)) return;
+    if (ready && read.stoppedFor() !== headSha) void read.start(headSha);
   }
 
   function hasNextFailure(at: LoadedHistory): boolean {
@@ -156,7 +106,7 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
 
   function startNext(at: LoadedHistory): void {
     if (at.nextCursor === null || nextReading !== null) return;
-    if (wanted !== at.sha || !isTracked()) return;
+    if (read.wanted() !== at.sha || !isTracked()) return;
     const cursor = at.nextCursor;
     if (deps.poller.status().backedOffUntil !== null) {
       nextFailed = { sha: at.sha, cursor, message: null };
@@ -177,14 +127,14 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
         cursor,
         deps.githubTransport,
         deps.clock,
-        () => loaded === at && wanted === at.sha && at.nextCursor === cursor && isTracked(),
+        () => loaded === at && read.wanted() === at.sha && at.nextCursor === cursor && isTracked(),
       );
-      if (loaded !== at || wanted !== at.sha || at.nextCursor !== cursor || page === null) return;
+      if (loaded !== at || read.wanted() !== at.sha || at.nextCursor !== cursor || page === null) return;
       at.commits = [...at.commits, ...page.commits];
       at.nextCursor = page.nextCursor;
       nextFailed = null;
     } catch (failure) {
-      if (loaded !== at || wanted !== at.sha || at.nextCursor !== cursor) return;
+      if (loaded !== at || read.wanted() !== at.sha || at.nextCursor !== cursor) return;
       const message = failure instanceof Error ? failure.message : String(failure);
       if (failure instanceof RateLimited) deps.poller.backOff(failure);
       nextFailed = { sha: at.sha, cursor, message };
@@ -195,11 +145,10 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
   }
 
   function readAfterTree(sha: string): void {
-    wanted = sha;
+    read.want(sha);
     if (!isTracked()) return;
     if (loaded?.sha === sha) {
-      failedFor = null;
-      failedMessage = null;
+      read.forget();
       if (nextFailed !== null && nextFailed.sha === sha && nextFailed.cursor === loaded.nextCursor && nextReading === null) {
         nextFailed = null;
         startNext(loaded);
@@ -209,49 +158,42 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
     const cached = deps.store.getCommitHistory(deps.repo);
     if (cached !== null && cached.value.sha === sha) {
       adopt(cached.value);
-      failedFor = null;
-      failedMessage = null;
+      read.forget();
       return;
     }
-    if (reading !== sha) void startRead(sha);
+    if (!read.reading(sha)) void read.start(sha);
   }
 
   function retry(sha: string): void {
     if (loaded?.sha === sha) {
       if (hasNextFailure(loaded) && nextReading === null) {
-        wanted = sha;
+        read.want(sha);
         nextFailed = null;
         startNext(loaded);
         deps.redraw();
         return;
       }
-      if (failedFor !== sha) return;
-      wanted = sha;
-      failedFor = null;
-      failedMessage = null;
+      if (read.stoppedFor() !== sha) return;
+      read.want(sha);
+      read.forget();
       deps.redraw();
       return;
     }
-    if (failedFor !== sha) return;
-    wanted = sha;
+    if (read.stoppedFor() !== sha) return;
+    read.want(sha);
     const cached = deps.store.getCommitHistory(deps.repo);
     if (cached !== null && cached.value.sha === sha) {
       adopt(cached.value);
-      failedFor = null;
-      failedMessage = null;
+      read.forget();
       deps.redraw();
       return;
     }
-    if (reading !== sha) void startRead(sha);
+    if (!read.reading(sha)) void read.start(sha);
   }
 
   function clear(): void {
-    generation += 1;
+    read.clear();
     loaded = null;
-    failedFor = null;
-    failedMessage = null;
-    reading = null;
-    wanted = null;
     nextReading = null;
     nextFailed = null;
   }
@@ -328,8 +270,10 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
     const inner = roomy ? drawPane(frame, box, { title: HISTORY_TITLE, focused }) : box;
     if (inner.rows <= 0 || inner.columns <= 0) return;
     if (baseWord !== null) return drawWord(frame, inner, baseWord, log);
-    const failed = failedFor !== null && failedFor === wanted && failedMessage !== null;
-    const failureWord = failed ? `could not load the history: ${failedMessage}` : null;
+    const readState = read.state();
+    const wanted = read.wanted();
+    const failed = readState.kind === "failed" && readState.sha === wanted;
+    const failureWord = failed ? `could not load the history: ${readState.message}` : null;
     if (loaded === null) {
       if (failureWord === null) drawWord(frame, inner, LOADING, log);
       else drawWord(frame, inner, failureWord, log, "bad");
