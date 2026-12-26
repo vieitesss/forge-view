@@ -5812,6 +5812,122 @@ test("L opens the open commit's pull request from any pane and keeps the commit 
   expect(screen.text()).toBe(before);
 });
 
+test("a commit's section shows one-line, empty and 500-line messages, with no author", async () => {
+  const cache = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const tree = treeOf(["README.md"]);
+  const openSection = async (message: string, author: string | null, pullRequest: { number: number; title: string } | null) => {
+    const store = openStore(":memory:", fakeClock());
+    store.track("acme/busy");
+    const sha = "b".repeat(40);
+    store.putCommitHistory("acme/busy", {
+      sha: CODE_SHA,
+      commits: [{ oid: sha, abbreviatedOid: "bbbbbbb", headline: "Second subject", author, committedDate: "2026-11-30T23:58:00.000Z", url: `https://github.com/acme/busy/commit/${sha}`, message, pullRequest }],
+      nextCursor: null,
+    });
+    store.putCommitFiles("acme/busy", sha, {
+      files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+      parent: null,
+    });
+    const screen = await openCode(branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: cache }, trees: { [CODE_SHA]: rawTree(["README.md"]) } }), {
+      columns: 80,
+      rows: 24,
+      store,
+      cached: { head: BRANCH_HEAD, readme: cache, trees: { [CODE_SHA]: tree } },
+    });
+    screen.app.press("g");
+    screen.app.press("h");
+    screen.app.press("enter");
+    return screen;
+  };
+
+  const oneLine = await openSection("Ship it 🚀 漢字", null, { number: 7, title: "Fix the thing" });
+  const oneText = oneLine.text();
+  expect(oneText).toContain("Ship it 🚀 漢字");
+  expect(oneText).toContain("2m ago · #7 Fix the thing");
+  expect(oneText).toContain("1 file · +1 −0");
+  expect(oneText).not.toMatch(/more lines · m/);
+  expect(oneLine.screen().at(-1)).toContain("L #7");
+  expect(oneLine.screen().at(-1)).not.toMatch(/m (all|cut)/);
+  const oneBefore = oneLine.text();
+  oneLine.app.press("m");
+  expect(oneLine.text()).toBe(oneBefore);
+
+  const empty = await openSection("", "grace", null);
+  const emptyText = empty.text();
+  expect(emptyText).toContain("grace · 2m ago");
+  expect(emptyText).toContain("1 file · +1 −0");
+  expect(emptyText).not.toContain("undefined");
+  expect(emptyText).not.toContain("null");
+  expect(emptyText).not.toMatch(/more lines · m/);
+  expect(empty.screen().at(-1)).not.toMatch(/L #|m (all|cut)/);
+
+  const lines = Array.from({ length: 500 }, (_, at) => (at === 0 ? "漢字 😀 first" : `line ${at + 1}`)).join("\n");
+  const long = await openSection(lines, null, { number: 7, title: "Fix the thing" });
+  expect(long.text()).toMatch(/… \d+ more lines · m/);
+  expect(long.text()).toContain("2m ago · #7 Fix the thing");
+  expect(long.text()).not.toContain("line 500");
+  long.app.press("m");
+  expect(long.text()).toContain("漢字 😀 first");
+  long.app.press("g");
+  long.app.press("d");
+  long.app.press("G");
+  expect(long.text()).toContain("line 500");
+  long.app.press("g");
+  long.app.press("g");
+  expect(long.text()).toContain("漢字 😀 first");
+});
+
+test("a commit's section draws from 20 to 170 columns and 3 to 42 rows", async () => {
+  const cache = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const message = `first line\n\n漢字 😀 wrapped words ${Array.from({ length: 40 }, () => "word").join(" ")}`;
+  for (const columns of [20, 40, 80, 170]) {
+    for (const rows of [3, 8, 24, 42]) {
+      const store = openStore(":memory:", fakeClock());
+      store.track("acme/busy");
+      const sha = "b".repeat(40);
+      store.putCommitHistory("acme/busy", {
+        sha: CODE_SHA,
+        commits: [{ oid: sha, abbreviatedOid: "bbbbbbb", headline: "Second subject", author: "grace", committedDate: "2026-11-30T23:58:00.000Z", url: `https://github.com/acme/busy/commit/${sha}`, message, pullRequest: null }],
+        nextCursor: null,
+      });
+      store.putCommitFiles("acme/busy", sha, {
+        files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+        parent: null,
+      });
+      const screen = await openCode(branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: cache }, trees: { [CODE_SHA]: rawTree(["README.md"]) } }), {
+        columns,
+        rows,
+        store,
+        cached: { head: BRANCH_HEAD, readme: cache, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+      });
+      screen.app.press("g");
+      screen.app.press("h");
+      screen.app.press("enter");
+      // At 20 columns the left column has always taken the width: hide it to give the commit's
+      // section the narrow pane.
+      if (columns === 20) {
+        screen.app.press("F");
+        screen.app.press("H");
+      }
+      const drawn = screen.screen();
+      expect(drawn.length).toBe(rows);
+      const text = drawn.join("\n");
+      expect(text).not.toContain("undefined");
+      expect(text).not.toContain("null");
+      if (rows >= 24) {
+        expect(text).toContain("first line");
+        expect(text).toContain("漢字 😀");
+        expect(text).toContain("grace · 2m ago");
+        expect(text).toContain("1 file · +1 −0");
+      }
+      const before = screen.text();
+      screen.app.press("m");
+      screen.app.press("m");
+      expect(screen.text()).toBe(before);
+    }
+  }
+});
+
 test("Debug records a commit's section rows and its m and L footer keys", async () => {
   const cache = readmeOf("# Cached README\n\nCached body.", "README.md");
   const store = openStore(":memory:", fakeClock());
