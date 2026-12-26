@@ -5736,12 +5736,14 @@ test("Code cuts a long commit message to a third, `m` shows all of it from any p
   expect(screen.text()).not.toContain("more lines · m");
   for (let at = 0; at < 49; at++) screen.app.press("j");
   expect(screen.text()).toContain("message line 50");
+  expect(screen.text()).not.toContain("message line 1");
 
   screen.app.press("m");
   screen.app.press("g");
   screen.app.press("g");
   const before = Number(/… (\d+) more lines · m/.exec(screen.text())?.[1]);
   expect(before).toBeGreaterThan(0);
+  expect(screen.text()).toContain("message line 1");
   screen.app.resize(150, 40);
   const after = Number(/… (\d+) more lines · m/.exec(screen.text())?.[1]);
   expect(after).toBeGreaterThan(0);
