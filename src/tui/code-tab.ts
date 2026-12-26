@@ -626,22 +626,19 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
    * and box keys the commit view has no data for. */
   const COMMIT_HINTS = "gr readme · j k scroll · space fold · ] [ file · } { hunk · s split · w wrap · h l scroll · F files";
 
-  /** The commit Diff's help tables: the Diff's sections that act on a commit's files. */
-  const COMMIT_SECTIONS: readonly HelpSection[] = [
-    {
-      name: "Diff",
-      entries: [
-        ["] / [", "next / previous file"],
-        ["} / {", "next / previous hunk"],
-        ["zz / z space / z enter", "scroll so the cursor's row is centred, at the bottom, or at the top of the pane"],
-        ["space", "fold/unfold a folder or a file in the tree, or the file under the patch's cursor"],
-        ["s", "Split / Stacked (remembered)"],
-        ["w", "wrap on/off (remembered)"],
-        ["o / y", "open / copy the Diff line under the cursor, or the commit, on GitHub"],
-      ],
-    },
-    ...DIFF_SECTIONS.filter((section) => section.name === "Diff, tree focused" || section.name === "Diff, diff focused"),
-  ];
+  /** The commit Diff's help tables: the Diff's sections that act on a commit's files, without the
+   * PR and Note keys Code does not answer and with its own `space` and `o`/`y` wording. */
+  const COMMIT_SECTIONS: readonly HelpSection[] = DIFF_SECTIONS
+    .filter((section) => section.name !== "Diff, on a box")
+    .map((section) => ({
+      ...section,
+      entries: section.entries.flatMap(([key, meaning]): HelpEntry[] => {
+        if (key === "a" || key === "n / N" || key === "V" || key === "c") return [];
+        if (key === "space") return [[key, "fold/unfold a folder or a file in the tree, or the file under the patch's cursor"]];
+        if (key === "o / y") return [[key, "open / copy the Diff line under the cursor, or the commit, on GitHub"]];
+        return [[key, meaning]];
+      }),
+    }));
 
   /** What the footer says on the Code tab: the focused pane's most useful keys, then the app's
    * common tail. `o y link` and `R reload` are the tail's, as on every screen. */

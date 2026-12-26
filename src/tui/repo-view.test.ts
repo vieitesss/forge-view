@@ -5855,6 +5855,61 @@ test("a commit's Files title keeps its F key hint bold", async () => {
   expect(screen.app.cell(column + 2, row).bold).toBe(false);
 });
 
+test("a commit's ? help is the Diff's without the keys Code does not answer", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const sha = "b".repeat(40);
+  store.putCommitHistory("acme/busy", {
+    sha: CODE_SHA,
+    nextCursor: null,
+    commits: [{ oid: sha, abbreviatedOid: "bbbbbbb", headline: "Second subject", author: "grace", committedDate: "2026-11-30T23:00:00.000Z", url: `https://github.com/acme/busy/commit/${sha}`, message: "Second subject", pullRequest: null }],
+  });
+  store.putCommitFiles("acme/busy", sha, {
+    parent: null,
+    files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,2 @@\n+line" }],
+  });
+  const screen = await openCode(NO_COMMITS, {
+    columns: 240,
+    rows: 60,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  screen.app.press("g");
+  screen.app.press("d");
+  screen.app.press("?");
+  const help = screen.text();
+  for (const words of [
+    "next / previous file",
+    "next / previous hunk",
+    "scroll so the cursor's row is centred, at the bottom, or at the top of the pane",
+    "fold/unfold a folder or a file in the tree, or the file under the patch's cursor",
+    "Split / Stacked (remembered)",
+    "wrap on/off (remembered)",
+    "open / copy the Diff line under the cursor, or the commit, on GitHub",
+    "folder: unfold it; file: jump to its patch, focus the diff",
+    "file: jump to its patch",
+    "open folder: close it; a closed one or a file: go to the folder that holds it",
+    "scroll sideways (nothing to scroll when wrapping)",
+    "back to the first column",
+  ]) expect(help).toContain(words);
+  for (const words of [
+    "show all of the pull request's changes",
+    "next / previous Note or GitHub Comment",
+    "select the cursor's line, to write a Note",
+    "write a Note on the selection",
+    "Note's box",
+    "reply to the Note",
+    "edit the Note",
+    "delete the Note",
+    "resolve the Note",
+  ]) expect(help).not.toContain(words);
+});
+
 test("Code closes a commit on esc, gr and a tab switch, and keeps its History row banded", async () => {
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const store = openStore(":memory:", fakeClock());
