@@ -5695,7 +5695,7 @@ test("Code says a commit read failed, retries it on R, and backs off on a rate l
   expect(afterLimit).not.toContain("could not load commit:");
 });
 
-test("with a commit open, o and y use the Diff line, or the commit when its Files have the keys", async () => {
+test("with a commit open, o and y use the Diff line, or the commit when the Diff has none", async () => {
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const store = openStore(":memory:", fakeClock());
   store.track("acme/busy");
@@ -5738,24 +5738,23 @@ test("with a commit open, o and y use the Diff line, or the commit when its File
   expect(screen.opened).toEqual([`https://github.com/acme/busy/commit/${first}`, fileUrl]);
   expect(screen.app.copied()).toEqual([`https://github.com/acme/busy/commit/${first}`, fileUrl]);
 
-  // With the keys in the commit's Files pane the cursor names no Diff line: the commit is used.
+  // From the commit's Files pane too, o and y name the Diff's line.
   screen.app.press("g");
   screen.app.press("f");
   screen.app.press("o");
   screen.app.press("y");
-  const secondUrl = `https://github.com/acme/busy/commit/${second}`;
-  expect(screen.opened).toEqual([`https://github.com/acme/busy/commit/${first}`, fileUrl, secondUrl]);
-  expect(screen.app.copied()).toEqual([`https://github.com/acme/busy/commit/${first}`, fileUrl, secondUrl]);
+  expect(screen.opened).toEqual([`https://github.com/acme/busy/commit/${first}`, fileUrl, fileUrl]);
+  expect(screen.app.copied()).toEqual([`https://github.com/acme/busy/commit/${first}`, fileUrl, fileUrl]);
   expect(screen.opened).not.toContain(cachedReadme.htmlUrl);
   expect(screen.app.copied()).not.toContain(cachedReadme.htmlUrl);
 
-  // Help names both: the Diff line under the cursor, and the commit.
+  // Help names both: the Diff's file, and the commit when there is none.
   screen.app.resize(240, 60);
   screen.app.press("?");
   const help = screen.text();
-  expect(help).toContain("open the commit or the Diff line under the cursor on GitHub");
-  expect(help).toContain("copy the link to the commit or the Diff line under the cursor");
-  expect(help).toContain("open / copy the Diff line under the cursor, or the commit, on GitHub");
+  expect(help).toContain("open the Diff's file, or the commit when there is none, on GitHub");
+  expect(help).toContain("copy the link to the Diff's file, or the commit when there is none");
+  expect(help).toContain("open / copy the Diff's file, or the commit when there is none, on GitHub");
 });
 
 test("with a commit open, o and y use the commit while it loads, fails, or is empty", async () => {
@@ -5890,7 +5889,7 @@ test("a commit's ? help is the Diff's without the keys Code does not answer", as
     "fold/unfold a folder or a file in the tree, or the file under the patch's cursor",
     "Split / Stacked (remembered)",
     "wrap on/off (remembered)",
-    "open / copy the Diff line under the cursor, or the commit, on GitHub",
+    "open / copy the Diff's file, or the commit when there is none, on GitHub",
     "folder: unfold it; file: jump to its patch, focus the diff",
     "file: jump to its patch",
     "open folder: close it; a closed one or a file: go to the folder that holds it",
