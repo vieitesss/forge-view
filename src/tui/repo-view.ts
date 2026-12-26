@@ -190,6 +190,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     poller: deps.poller,
     clock: deps.clock,
     open: deps.open,
+    item: deps.item,
     redraw: deps.redraw,
     emitNotice: deps.emitNotice,
     githubTransport: deps.githubTransport,

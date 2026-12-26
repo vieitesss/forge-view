@@ -24,7 +24,7 @@ import { ITEM_HISTORY_SETTING } from "./item-view.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
 import { drawMarkdownBody, keyScrollBody, type ScrollBody } from "./scroll-body.ts";
-import { EVERYWHERE, type HelpEntry, type HelpSection, type Intent, type RefreshPoller } from "./screen.ts";
+import { EVERYWHERE, type HelpEntry, type HelpSection, type Intent, type ItemOpener, type RefreshPoller } from "./screen.ts";
 import { createWideColumn, pageRect } from "./wide-page.ts";
 import { keepWrap, wrapOf } from "./wrap.ts";
 
@@ -36,6 +36,8 @@ export interface CodeDeps {
   poller: RefreshPoller;
   clock: Clock;
   open: (url: string) => void;
+  /** Opens an Item's page over this view, for the open commit's pull request on `L`. */
+  item: ItemOpener;
   redraw: () => void;
   emitNotice?: (notice: Notice) => void;
   githubTransport?: GhTransport;
@@ -472,6 +474,10 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       if (view !== null) return toggleCommitMessage(view);
       const section = commit.section();
       return section === null ? false : toggleCommitSection(section);
+    }
+    if (plain && input.alone && input.text === "L" && commit.isOpen()) {
+      const pullRequest = commit.commit()?.pullRequest ?? null;
+      return pullRequest === null ? false : { kind: "push", screen: deps.item(deps.repo, pullRequest.number) };
     }
     if (historyFocused()) {
       if (plain && input.name === "enter") {

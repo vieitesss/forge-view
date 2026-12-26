@@ -5731,6 +5731,63 @@ test("Code cuts a long commit message to a third, `m` shows all of it from any p
   expect(after).not.toBe(before);
 });
 
+test("L opens the open commit's pull request from any pane and keeps the commit as it was", async () => {
+  const cache = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const withPR = "b".repeat(40);
+  const plain = "a".repeat(40);
+  const message = Array.from({ length: 30 }, (_, at) => `message line ${at + 1}`).join("\n");
+  const base = { abbreviatedOid: "bbbbbbb", author: "grace", committedDate: "2026-11-30T23:58:00.000Z" };
+  store.putCommitHistory("acme/busy", {
+    sha: CODE_SHA,
+    commits: [
+      { ...base, oid: withPR, headline: "Second subject", url: `https://github.com/acme/busy/commit/${withPR}`, message, pullRequest: { number: 7, title: "Fix the thing" } },
+      { ...base, oid: plain, abbreviatedOid: "aaaaaaa", headline: "Plain subject", url: `https://github.com/acme/busy/commit/${plain}`, message: "Plain subject", pullRequest: null },
+    ],
+    nextCursor: null,
+  });
+  for (const sha of [withPR, plain]) {
+    store.putCommitFiles("acme/busy", sha, {
+      files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+      parent: null,
+    });
+  }
+  const screen = await openCode(branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: cache }, trees: { [CODE_SHA]: rawTree(["README.md"]) } }), {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cache, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("commit bbbbbbb");
+  screen.app.press("m");
+  expect(screen.text()).not.toContain("more lines · m");
+
+  for (const focus of [[], ["g", "d"], ["g", "f"]]) {
+    for (const key of focus) screen.app.press(key);
+    screen.text();
+    screen.app.press("L");
+    expect(trail(screen)).toContain("acme/busy › #7");
+    screen.app.press("escape");
+    expect(trail(screen)).not.toContain("acme/busy › #7");
+    expect(screen.text()).toContain("commit bbbbbbb");
+    expect(screen.text()).not.toContain("more lines · m");
+  }
+
+  screen.app.press("escape");
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("j");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("commit aaaaaaa");
+  const before = screen.text();
+  screen.app.press("L");
+  expect(screen.text()).toBe(before);
+});
+
 test("Code says a commit read failed, retries it on R, and backs off on a rate limit", async () => {
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const store = openStore(":memory:", fakeClock());
