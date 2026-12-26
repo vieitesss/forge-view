@@ -5868,7 +5868,75 @@ test("m keeps the cursor on its row through the commit section and the Diff, bot
   expectRow("Diff line after m shows all", onText("only in commit"));
 });
 
- test("L opens the open commit's pull request from any pane and keeps the commit as it was", async () => {
+test("m keeps loading… and a commit read's failure reason on the pane when the message fills it", async () => {
+  const cache = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const sha = "b".repeat(40);
+  const message = Array.from({ length: 40 }, (_, at) => `message line ${at + 1}`).join("\n");
+  store.putCommitHistory("acme/busy", {
+    sha: CODE_SHA,
+    commits: [
+      {
+        oid: sha,
+        abbreviatedOid: "bbbbbbb",
+        headline: "Second subject",
+        author: "grace",
+        committedDate: "2026-11-30T23:58:00.000Z",
+        url: `https://github.com/acme/busy/commit/${sha}`,
+        message,
+        pullRequest: null,
+      },
+    ],
+    nextCursor: null,
+  });
+  const gate = deferred<GhResponse>();
+  const screen = await openCode(
+    branchTransport({
+      requests: [],
+      head: BRANCH_HEAD,
+      readmes: { [CODE_SHA]: cache },
+      trees: { [CODE_SHA]: rawTree(["README.md"]) },
+      onRequest: (request) => (request.path.startsWith(`repos/acme/busy/commits/${sha}`) ? gate.promise : undefined),
+    }),
+    {
+      columns: 240,
+      rows: 12,
+      store,
+      cached: { head: BRANCH_HEAD, readme: cache, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+    },
+  );
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  const rightPaneLines = (): string[] => {
+    const lines = screen.screen();
+    const top = lines.find((line) => line.includes("commit bbbbbbb"));
+    const x = top?.indexOf("┌") ?? 0;
+    return lines.slice(3, -3).map((line) => line.slice(x));
+  };
+  const rightPaneLastRow = (): string => rightPaneLines().at(-1) ?? "";
+  expect(screen.text()).toContain("commit bbbbbbb");
+  screen.app.press("m");
+  expect(screen.text()).toContain("commit bbbbbbb");
+  expect(screen.screen().at(-1)).toContain("m cut");
+  expect(screen.text()).not.toContain("more lines · m");
+  expect(rightPaneLastRow()).toContain("loading…");
+
+  gate.resolve(jsonAnswer({ message: "commit boom" }, 500));
+  const failed = (await screen.tick()).join("\n");
+  expect(failed).toContain("commit bbbbbbb");
+  expect(rightPaneLastRow()).toContain("could not load commit:");
+  expect(rightPaneLastRow()).toContain("commit boom");
+  expect(screen.screen().at(-1)).toContain("m cut");
+  screen.app.press("m");
+  expect(rightPaneLines().join("\n")).toContain("commit boom");
+  screen.app.press("m");
+  expect(rightPaneLastRow()).toContain("could not load commit:");
+  expect(rightPaneLastRow()).toContain("commit boom");
+});
+
+test("L opens the open commit's pull request from any pane and keeps the commit as it was", async () => {
   const cache = readmeOf("# Cached README\n\nCached body.", "README.md");
   const store = openStore(":memory:", fakeClock());
   store.track("acme/busy");

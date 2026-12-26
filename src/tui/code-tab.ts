@@ -344,8 +344,9 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
           layoutCommitSection(section, inner.columns, inner.rows, null);
           let y = inner.y;
           const bottom = inner.y + inner.rows;
+          const rowsBottom = section.rows.length >= inner.rows ? bottom - 1 : bottom;
           for (const row of section.rows) {
-            if (y >= bottom) break;
+            if (y >= rowsBottom) break;
             drawCommitRow(frame, inner, y, row, deps.clock(), (muted) => frame.styles.style(muted ? frame.theme.muted : {}), log);
             y++;
           }
