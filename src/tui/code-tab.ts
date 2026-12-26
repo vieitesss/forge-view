@@ -3,7 +3,7 @@
 // background, off the first frame's turn, and once per entry. A new head's README replaces the old
 // only when it lands. The scrolling body is the Item page's Overview's, shared in scroll-body.ts.
 
-import { text, truncate, wrap, type Frame, type Key, type Rect } from "tui";
+import { text, wrap, type Frame, type Key, type Rect } from "tui";
 
 import type { Clock } from "../clock.ts";
 import { defaultBranchHead, readme as readReadme } from "../default-branch.ts";
@@ -16,7 +16,7 @@ import { createCodeCommit } from "./code-commit.ts";
 import { createCodeFile } from "./code-file.ts";
 import { createCodeFiles, FILES_TITLE } from "./code-files.ts";
 import { createCodeHistory, HISTORY_TITLE } from "./code-history.ts";
-import { commitLineText, layoutCommitSection, toggleCommitSection } from "./commit-info.ts";
+import { drawCommitRow, layoutCommitSection, toggleCommitSection } from "./commit-info.ts";
 import { diffOwns } from "./diff-keys.ts";
 import { DIFF_SECTIONS, diffAnswer, diffTop, drawDiffPanes, encodeSegments, forgetDiff, toggleCommitMessage, type DiffView } from "./diff-view.ts";
 import type { PaneSink } from "./encode.ts";
@@ -346,10 +346,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
           const bottom = inner.y + inner.rows;
           for (const row of section.rows) {
             if (y >= bottom) break;
-            const words = truncate(commitLineText(row, deps.clock()), inner.columns);
-            const style = row.role === "message" ? frame.styles.style({}) : frame.styles.style(frame.theme.muted);
-            text(frame, inner.x, y, words, style, inner);
-            log.line(words);
+            drawCommitRow(frame, inner, y, row, deps.clock(), (muted) => frame.styles.style(muted ? frame.theme.muted : {}), log);
             y++;
           }
           if (y < bottom) {

@@ -3,10 +3,11 @@
 // to. A commit whose files are still loading or failed has no totals yet; the section shows the same
 // first rows and the caller puts its word under them.
 
-import { wrap } from "tui";
+import { text, truncate, wrap, type Frame, type Rect } from "tui";
 
 import type { HistoryCommit } from "../github/index.ts";
 import { ago } from "../home.ts";
+import type { PaneSink } from "./encode.ts";
 
 /** The files a commit changed, in the totals line's own terms. */
 export interface CommitTotals {
@@ -86,7 +87,7 @@ export function layoutCommitSection(
 }
 
 /** The words a section row shows at the Clock's `now`. */
-export function commitLineText(row: CommitLine, now: number): string {
+function commitLineText(row: CommitLine, now: number): string {
   if (row.role !== "meta" && row.role !== "totals") return row.text;
   if (row.role === "totals") {
     return `${row.files} ${row.files === 1 ? "file" : "files"} · +${row.additions} −${row.deletions}`;
@@ -101,4 +102,21 @@ export function commitLineText(row: CommitLine, now: number): string {
     parts.push(words === "" ? `#${number}` : `#${number} ${words}`);
   }
   return parts.join(" · ");
+}
+
+/** Draws one section row at `y` in `pane`: its words cut to the pane, the muted style for every row
+ * but the message, and its whole text in Debug mode when the pane cut it. */
+export function drawCommitRow(
+  frame: Frame,
+  pane: Rect,
+  y: number,
+  row: CommitLine,
+  now: number,
+  style: (muted: boolean) => number,
+  log?: PaneSink,
+): void {
+  const whole = commitLineText(row, now);
+  const words = truncate(whole, pane.columns);
+  text(frame, pane.x, y, words, style(row.role !== "message"), pane);
+  log?.line(words, whole === words ? undefined : whole);
 }

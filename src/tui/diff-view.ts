@@ -20,7 +20,7 @@ import { BASE_ANCHOR, WORKING_TREE_ANCHOR, linesOn, noteId, openNote, ownerWrote
 import type { Store } from "../store/index.ts";
 import { cutCells, cellsWidth, wrapCells, type Stretch } from "./cells.ts";
 import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, type Notice, type PaneTitle } from "./chrome.ts";
-import { commitLineText, layoutCommitSection, toggleCommitSection, type CommitLine, type CommitSection, type CommitTotals } from "./commit-info.ts";
+import { drawCommitRow, layoutCommitSection, toggleCommitSection, type CommitLine, type CommitSection, type CommitTotals } from "./commit-info.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
 import { buildTree, clamp, drawTreeRows, flip, markOf, treeKey as keyTree, treeRows as rowsOf, type TreeNode, type TreeRow } from "./file-tree.ts";
@@ -872,27 +872,25 @@ function drawPatch(
       styles.style({ ...input, ...(band === null ? {} : { bg: band }), ...(ink === null ? {} : { fg: ink }) });
     const codeDraw: CodeDraw = { codes, wrap, numberColumns, muted: theme.muted, bottom, tone, markInk };
     if (line.kind === "commit") {
-      const style = line.row.role === "message" ? tone({}) : tone(theme.muted);
-      text(frame, inner.x, y, truncate(commitLineText(line.row, now), inner.columns), style, inner);
-    } else if (line.kind === "file") {
-      entry = line.entry;
-      drawFileHeader(frame, inner, line.entry, view.folded.has(line.entry.file.path), y, tone);
-    } else if (line.kind === "box") drawBox(frame, inner, line, y, now, wrap, tone);
-    else if (line.kind === "quote") drawQuote(frame, inner, line.row, view, y, codeDraw);
-    else if (line.kind === "row" && (line.row.kind === "hunk" || line.row.kind === "note")) text(frame, inner.x, y, line.row.text, tone(theme.muted), inner);
-    else drawCode(frame, inner, line, view, entry === null ? null : inkAt(entry), entry === null ? [] : boxesAt(entry), y, codeDraw);
-    // The line as a Debug comment reads it, with the whole text of a row the pane cut at its edge.
-    const encoded =
-      line.kind === "commit"
-        ? { row: [commitLineText(line.row, now)] }
-        : patchLineOf(
-            line,
-            view,
-            wrap,
-            line.kind === "quote" || entry === null ? [] : boxesAt(entry),
-            line.kind === "quote" ? [quotes.columns] : codes.map((code) => code.columns),
-          );
-    log?.line(encoded.row, encoded.cut);
+      drawCommitRow(frame, inner, y, line.row, now, (muted) => (muted ? tone(theme.muted) : tone({})), log);
+    } else {
+      if (line.kind === "file") {
+        entry = line.entry;
+        drawFileHeader(frame, inner, line.entry, view.folded.has(line.entry.file.path), y, tone);
+      } else if (line.kind === "box") drawBox(frame, inner, line, y, now, wrap, tone);
+      else if (line.kind === "quote") drawQuote(frame, inner, line.row, view, y, codeDraw);
+      else if (line.kind === "row" && (line.row.kind === "hunk" || line.row.kind === "note")) text(frame, inner.x, y, line.row.text, tone(theme.muted), inner);
+      else drawCode(frame, inner, line, view, entry === null ? null : inkAt(entry), entry === null ? [] : boxesAt(entry), y, codeDraw);
+      // The line as a Debug comment reads it, with the whole text of a row the pane cut at its edge.
+      const encoded = patchLineOf(
+        line,
+        view,
+        wrap,
+        line.kind === "quote" || entry === null ? [] : boxesAt(entry),
+        line.kind === "quote" ? [quotes.columns] : codes.map((code) => code.columns),
+      );
+      log?.line(encoded.row, encoded.cut);
+    }
     y += tall;
     through = i + 1;
   }
