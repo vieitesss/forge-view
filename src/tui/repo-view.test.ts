@@ -5825,6 +5825,36 @@ test("with a commit open, o and y use the commit while it loads, fails, or is em
   expect(screen.app.copied()).not.toContain(cachedReadme.htmlUrl);
 });
 
+test("a commit's Files title keeps its F key hint bold", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const sha = "b".repeat(40);
+  store.putCommitHistory("acme/busy", {
+    sha: CODE_SHA,
+    nextCursor: null,
+    commits: [{ oid: sha, abbreviatedOid: "bbbbbbb", headline: "Second subject", author: "grace", committedDate: "2026-11-30T23:00:00.000Z", url: `https://github.com/acme/busy/commit/${sha}`, message: "Second subject", pullRequest: null }],
+  });
+  store.putCommitFiles("acme/busy", sha, {
+    parent: null,
+    files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,2 @@\n+line" }],
+  });
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  const row = screen.screen().findIndex((line) => line.includes("F Files"));
+  const column = (screen.screen()[row] ?? "").indexOf("F");
+  expect(screen.app.cell(column, row).bold).toBe(true);
+  expect(screen.app.cell(column + 2, row).bold).toBe(false);
+});
+
 test("Code closes a commit on esc, gr and a tab switch, and keeps its History row banded", async () => {
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const store = openStore(":memory:", fakeClock());

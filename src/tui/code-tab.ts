@@ -345,7 +345,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         title,
         log,
         column.focus !== "history",
-        paneTitleWords(FILES_TITLE),
+        FILES_TITLE,
       );
       return;
     }

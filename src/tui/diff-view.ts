@@ -592,7 +592,7 @@ export function drawDiffPanes(
   title: PaneTitle,
   log?: PaneSink,
   focused = true,
-  treeTitle?: string,
+  treeTitle?: PaneTitle,
 ): void {
   // The composer opens over the area the page gives the Diff, not over either pane the page chose
   // inside it.
@@ -617,14 +617,16 @@ const treeRowOf = (node: TreeNode<DiffFile>, notes: number, folded: boolean): Pa
 
 /** Draws only the Files tree in the rect a page chose, for a page that shows it beside a pane that
  * is not the Diff. */
-export function drawDiffTree(frame: Frame, rect: Rect, view: DiffView, log?: PaneSink, pageFocused = true, titleOverride?: string): void {
+export function drawDiffTree(frame: Frame, rect: Rect, view: DiffView, log?: PaneSink, pageFocused = true, titleOverride?: PaneTitle): void {
   const { styles } = frame;
   const focused = pageFocused && view.focus === "tree";
-  const title = titleOverride ?? paneTitleWords({ number: "4", words: "Files" });
-  const inner = drawPane(frame, rect, { title, hint: "4", focused });
+  const title: PaneTitle = titleOverride ?? { number: "4", words: "Files" };
+  const words = paneTitleWords(title);
+  const hint = typeof title === "string" ? null : "number" in title ? title.number : null;
+  const inner = drawPane(frame, rect, { title: hint === null ? title : words, ...(hint === null ? {} : { hint }), focused });
   // The tree is a pane of its own, its name on the box's top border and the counts under it: the rows
   // a Debug comment reads are the tree's own, so the counts row is the box's, not a row of its own.
-  log?.open("tree", rect, { bd: "s", t: title });
+  log?.open("tree", rect, { bd: "s", t: words });
   if (inner.columns <= 0 || inner.rows <= 0) return;
 
   // The tree's name sits on the box's top border; the whole Diff's counts keep the row under it.
@@ -659,7 +661,7 @@ export function drawDiffTree(frame: Frame, rect: Rect, view: DiffView, log?: Pan
   log?.at({ cur: view.tree.cursor, sc: view.tree.top });
   // The rows the tree's scroll leaves past it either way go in the box's own borders, beside the title
   // they carry: a tree's row never wraps, so here a row is one row.
-  drawPaneMarks(frame, rect, { title, above: view.tree.top, below: Math.max(0, rows.length - view.tree.top - height) });
+  drawPaneMarks(frame, rect, { title: words, above: view.tree.top, below: Math.max(0, rows.length - view.tree.top - height) });
 }
 
 /**
