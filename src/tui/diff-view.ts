@@ -20,7 +20,7 @@ import { BASE_ANCHOR, WORKING_TREE_ANCHOR, linesOn, noteId, openNote, ownerWrote
 import type { Store } from "../store/index.ts";
 import { cutCells, cellsWidth, wrapCells, type Stretch } from "./cells.ts";
 import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, type Notice, type PaneTitle } from "./chrome.ts";
-import { commitLineText, layoutCommitSection, type CommitLine, type CommitSection, type CommitTotals } from "./commit-info.ts";
+import { commitLineText, layoutCommitSection, toggleCommitSection, type CommitLine, type CommitSection, type CommitTotals } from "./commit-info.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
 import { buildTree, clamp, drawTreeRows, flip, markOf, treeKey as keyTree, treeRows as rowsOf, type TreeNode, type TreeRow } from "./file-tree.ts";
@@ -733,6 +733,33 @@ function totalsOf(files: readonly DiffFile[]): CommitTotals {
   return { files: files.length, additions, deletions };
 }
 
+/** Lays the commit's section out for the pane, keeping the cursor and scroll on the same file row when
+ * the rows above it change (a resize, `m`, or totals landing), and clamps a cursor left in the
+ * section to the rows the section still has. */
+function relayoutCommitSection(view: DiffView, columns: number, paneRows: number): void {
+  const section = view.commitSection;
+  if (section === null) return;
+  const previous = layoutCommitSection(section, columns, paneRows, totalsOf(view.files));
+  if (previous === null) return;
+  const delta = section.rows.length - previous;
+  if (delta === 0) return;
+  if (view.diff.cursor >= previous) view.diff.cursor += delta;
+  else if (view.diff.cursor >= section.rows.length) view.diff.cursor = Math.max(0, section.rows.length - 1);
+  if (view.diff.top >= previous) view.diff.top += delta;
+  view.diff.cursor = Math.max(0, view.diff.cursor);
+  view.diff.top = Math.max(0, view.diff.top);
+  view.selection = null;
+}
+
+/** `m` on an open commit: shows the whole message, or cuts it to a third of the pane's rows again; false
+ * when the message is short enough that `m` has nothing to do. */
+export function toggleCommitMessage(view: DiffView): boolean {
+  const section = view.commitSection;
+  if (section === null || !toggleCommitSection(section)) return false;
+  relayoutCommitSection(view, section.columns, section.paneRows);
+  return true;
+}
+
 function drawPatch(
   frame: Frame,
   rect: Rect,
@@ -760,7 +787,7 @@ function drawPatch(
   // the view re-lays the rows a selection names as `s` does.
   view.roomy = rect.columns >= SPLIT_MIN_COLUMNS;
   followSettings(view);
-  if (view.commitSection !== null) layoutCommitSection(view.commitSection, inner.columns, totalsOf(view.files));
+  if (view.commitSection !== null) relayoutCommitSection(view, inner.columns, inner.rows);
   const lines = diffLines(view);
   // A Note the owner just wrote takes the cursor, under the rows it covers, on the first frame that
   // holds it: the page reads the store's boxes for this frame, so the box is in the list now.

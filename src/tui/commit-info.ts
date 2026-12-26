@@ -25,13 +25,28 @@ export type CommitLine =
  * builds no rows again, and so `m` keeps its choice while that commit stays open. */
 export interface CommitSection {
   info: HistoryCommit;
-  /** What the last layout was made for: the pane's columns and the totals, or none while loading. */
+  /** What the last layout was made for: the pane's columns and rows, `m`'s choice, and the totals or
+   * none while loading. */
   key: string;
   rows: CommitLine[];
+  /** Whether `m` showed the whole message rather than cutting it to a third of the pane's rows. */
+  expanded: boolean;
+  /** Whether the message was taller than a third of the pane's rows, so `m` has something to do. */
+  tall: boolean;
+  /** The pane's columns and rows the last layout was made for, which `m` lays out again. */
+  columns: number;
+  paneRows: number;
 }
 
 export function createCommitSection(info: HistoryCommit): CommitSection {
-  return { info, key: "", rows: [] };
+  return { info, key: "", rows: [], expanded: false, tall: false, columns: 0, paneRows: 0 };
+}
+
+/** Flips the message's cut when it is tall enough for `m` to act; false when it is short. */
+export function toggleCommitSection(section: CommitSection): boolean {
+  if (!section.tall) return false;
+  section.expanded = !section.expanded;
+  return true;
 }
 
 /** Lays the section's rows out for `columns` and `totals`, returning the previous row count when it
@@ -39,15 +54,27 @@ export function createCommitSection(info: HistoryCommit): CommitSection {
 export function layoutCommitSection(
   section: CommitSection,
   columns: number,
+  paneRows: number,
   totals: CommitTotals | null,
 ): number | null {
   const previous = section.key === "" ? null : section.rows.length;
-  const key = `${columns}|${totals === null ? "-" : `${totals.files},${totals.additions},${totals.deletions}`}`;
+  const totalsKey = totals === null ? "-" : `${totals.files},${totals.additions},${totals.deletions}`;
+  const key = `${columns}|${paneRows}|${section.expanded ? "1" : "0"}|${totalsKey}`;
   if (key === section.key) return null;
   section.key = key;
+  section.columns = columns;
+  section.paneRows = paneRows;
   const message = wrap(section.info.message, Math.max(1, columns));
   const messageRows = message.length > 0 ? message : [""];
-  const rows: CommitLine[] = messageRows.map((text) => ({ role: "message", text }));
+  const limit = Math.max(1, Math.floor(Math.max(0, paneRows) / 3));
+  section.tall = messageRows.length > limit;
+  const cut = section.tall && !section.expanded;
+  const shown = cut ? messageRows.slice(0, limit - 1) : messageRows;
+  const rows: CommitLine[] = shown.map((text) => ({ role: "message", text }));
+  if (cut) {
+    const hidden = messageRows.length - shown.length;
+    rows.push({ role: "more", text: `… ${hidden} more ${hidden === 1 ? "line" : "lines"} · m` });
+  }
   const { author, committedDate, pullRequest } = section.info;
   rows.push({ role: "meta", author, committedDate, pullRequest });
   if (totals !== null) {

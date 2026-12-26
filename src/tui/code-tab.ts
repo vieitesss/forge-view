@@ -16,9 +16,9 @@ import { createCodeCommit } from "./code-commit.ts";
 import { createCodeFile } from "./code-file.ts";
 import { createCodeFiles, FILES_TITLE } from "./code-files.ts";
 import { createCodeHistory, HISTORY_TITLE } from "./code-history.ts";
-import { commitLineText, layoutCommitSection } from "./commit-info.ts";
+import { commitLineText, layoutCommitSection, toggleCommitSection } from "./commit-info.ts";
 import { diffOwns } from "./diff-keys.ts";
-import { DIFF_SECTIONS, diffAnswer, diffTop, drawDiffPanes, encodeSegments, forgetDiff, type DiffView } from "./diff-view.ts";
+import { DIFF_SECTIONS, diffAnswer, diffTop, drawDiffPanes, encodeSegments, forgetDiff, toggleCommitMessage, type DiffView } from "./diff-view.ts";
 import type { PaneSink } from "./encode.ts";
 import { ITEM_HISTORY_SETTING } from "./item-view.ts";
 import { markdownLines } from "./markdown.ts";
@@ -336,7 +336,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         const inner = roomy ? drawPane(frame, diffBox, { title, focused: column.focus === "diff" }) : diffBox;
         const section = commit.section();
         if (inner.rows > 0 && inner.columns > 0 && section !== null) {
-          layoutCommitSection(section, inner.columns, null);
+          layoutCommitSection(section, inner.columns, inner.rows, null);
           let y = inner.y;
           const bottom = inner.y + inner.rows;
           for (const row of section.rows) {
@@ -467,6 +467,12 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     }
     // The column answers F, tab and the width keys wherever the keys sit.
     if (column.paneKey(input, frame)) return true;
+    if (plain && input.alone && input.text === "m" && commit.isOpen()) {
+      const view = commit.view();
+      if (view !== null) return toggleCommitMessage(view);
+      const section = commit.section();
+      return section === null ? false : toggleCommitSection(section);
+    }
     if (historyFocused()) {
       if (plain && input.name === "enter") {
         const chosen = history.commit();
