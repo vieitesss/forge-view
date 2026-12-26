@@ -121,7 +121,7 @@ failure).
 | `enter`, `l` | open the Item (PRs and Issues tabs); in the Files tree, open a file or focus it when already open, and `l` unfolds a folder |
 | `1`/`2`/`3`, `gp`/`gi` | switch between the Code, PRs and Issues tabs (`gp`/`gi` reach PRs and Issues) |
 | `j`/`k`, `d`/`u`, `gg`/`G` | move in a list, the History list or the Files tree, or scroll the README or open file on Code (`j`/`k`, `d`/`u`, `gg`/`G` as under Everywhere) |
-| `L` | open the focused Item's Links list, over the Preview |
+| `L` | open the focused Item's Links list, over the Preview; on Code with an open commit that names a pull request, open that pull request's Item page |
 | `t` | open the focused Item's Labels list, over the Preview |
 | `tab` / `shift+tab` | switch focus between the list and the Preview, or between History, Files and the README or open file on Code |
 | `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
@@ -169,6 +169,8 @@ page and the Diff remember.
 | `<` / `>` / `=` | while the left column shows, narrow the left column by 4 columns, widen it by 4 columns, or reset it to its share (remembered; not on the rail) |
 | `gr` | close the open file or commit and show the README with its scroll kept |
 | `esc` | close the open file or commit from either pane; with neither open, go back |
+| `m` | on an open commit whose message is cut to a third of the pane, show the whole message, or cut it again; offered only when the message is tall enough |
+| `L` | on an open commit that names a pull request, open that pull request's Item page; offered only when there is one |
 | `enter`, `l` | in the Files tree, open a file or focus it when already open; on a History commit `enter` opens its Diff beside its files, and in the commit's Files `enter`/`l` jump to the file's patch |
 | mouse drag on the divider | while the left column shows, press the left button on the blank column between the left column and the README and drag to resize the left column (remembered) |
 

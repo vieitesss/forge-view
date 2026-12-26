@@ -250,7 +250,11 @@ const build = async (columns: number): Promise<Tui> => {
   // A cached History page, so the Code tab's History pane has two commits to move on and open.
   const earlier = "d".repeat(40);
   const commits: HistoryCommit[] = [
-    { ...HEAD, message: HEAD.headline, pullRequest: null },
+    {
+      ...HEAD,
+      message: Array.from({ length: 30 }, (_, at) => `message line ${at + 1}`).join("\n"),
+      pullRequest: { number: NUMBER, title: "Fix the thing" },
+    },
     {
       ...HEAD,
       oid: earlier,
@@ -263,11 +267,13 @@ const build = async (columns: number): Promise<Tui> => {
     },
   ];
   store.putCommitHistory("acme/busy", { sha: HEAD.oid, commits, nextCursor: null });
-  // Cached files for the first commit, so enter opens its Diff without a GitHub read.
-  store.putCommitFiles("acme/busy", HEAD.oid, {
-    files: [{ path: "src/thing.ts", additions: 1, deletions: 1, patch: FILES[0]!.patch }],
-    parent: null,
-  });
+  // Cached files for both commits, so enter opens their Diffs without a GitHub read.
+  for (const sha of [HEAD.oid, earlier]) {
+    store.putCommitFiles("acme/busy", sha, {
+      files: [{ path: "src/thing.ts", additions: 1, deletions: 1, patch: FILES[0]!.patch }],
+      parent: null,
+    });
+  }
   // A long cached blob so the open file answers its own scroll, wrap and sideways keys.
   store.putBlobContents("acme/busy", "app-sha", {
     kind: "text",
@@ -360,6 +366,12 @@ const STATES: readonly State[] = [
   {
     name: "the Repository view's Code with a commit open, keys in History",
     reach: ["r", "g", "h", "enter"],
+    headings: ["Repository view", "Code", "Code, History focused"],
+    refused: ["l"],
+  },
+  {
+    name: "the Repository view's Code with an older commit open, keys in History",
+    reach: ["r", "g", "h", "j", "enter"],
     headings: ["Repository view", "Code", "Code, History focused"],
     refused: ["l"],
   },

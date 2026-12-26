@@ -5666,6 +5666,13 @@ test("Code draws an open commit's message, author, age, pull request and totals 
   expect(messageRow).toBeLessThan(metaRow);
   expect(metaRow).toBeLessThan(totalsRow);
   expect(totalsRow).toBeLessThan(fileRow);
+  expect(lines.at(-1)).toContain("L #7");
+  expect(lines.at(-1)).not.toMatch(/m (all|cut)/);
+  screen.app.press("?");
+  expect(screen.text()).toContain("open pull request #7");
+  expect(screen.text()).not.toContain("show the whole commit message");
+  expect(screen.text()).not.toContain("cut the commit message");
+  screen.app.press("escape");
   const before = screen.text();
   screen.app.press("m");
   expect(screen.text()).toBe(before);
@@ -5705,9 +5712,19 @@ test("Code cuts a long commit message to a third, `m` shows all of it from any p
   screen.app.press("enter");
   expect(screen.text()).toMatch(/… \d+ more lines · m/);
   expect(screen.text()).not.toContain("message line 50");
+  expect(screen.screen().at(-1)).toContain("m all");
+  expect(screen.screen().at(-1)).not.toMatch(/L #/);
+  screen.app.press("?");
+  expect(screen.text()).toContain("show the whole commit message");
+  expect(screen.text()).not.toContain("open pull request");
+  screen.app.press("escape");
 
   screen.app.press("m");
   expect(screen.text()).not.toContain("more lines · m");
+  expect(screen.screen().at(-1)).toContain("m cut");
+  screen.app.press("?");
+  expect(screen.text()).toContain("cut the commit message to a third of the pane");
+  screen.app.press("escape");
   screen.app.press("g");
   screen.app.press("f");
   expect(screen.text()).not.toContain("more lines · m");
@@ -5763,12 +5780,17 @@ test("L opens the open commit's pull request from any pane and keeps the commit 
   screen.app.press("h");
   screen.app.press("enter");
   expect(screen.text()).toContain("commit bbbbbbb");
+  expect(screen.screen().at(-1)).toContain("m all");
+  expect(screen.screen().at(-1)).toContain("L #7");
   screen.app.press("m");
   expect(screen.text()).not.toContain("more lines · m");
+  expect(screen.screen().at(-1)).toContain("m cut");
 
   for (const focus of [[], ["g", "d"], ["g", "f"]]) {
     for (const key of focus) screen.app.press(key);
     screen.text();
+    expect(screen.screen().at(-1)).toContain("L #7");
+    expect(screen.screen().at(-1)).toContain("m cut");
     screen.app.press("L");
     expect(trail(screen)).toContain("acme/busy › #7");
     screen.app.press("escape");
@@ -5783,9 +5805,44 @@ test("L opens the open commit's pull request from any pane and keeps the commit 
   screen.app.press("j");
   screen.app.press("enter");
   expect(screen.text()).toContain("commit aaaaaaa");
+  expect(screen.screen().at(-1)).not.toContain("L #");
+  expect(screen.screen().at(-1)).not.toMatch(/m (all|cut)/);
   const before = screen.text();
   screen.app.press("L");
   expect(screen.text()).toBe(before);
+});
+
+test("Debug records a commit's section rows and its m and L footer keys", async () => {
+  const cache = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const sha = "b".repeat(40);
+  const message = Array.from({ length: 30 }, (_, at) => `message line ${at + 1}`).join("\n");
+  store.putCommitHistory("acme/busy", {
+    sha: CODE_SHA,
+    commits: [{ oid: sha, abbreviatedOid: "bbbbbbb", headline: "Second subject", author: "grace", committedDate: "2026-11-30T23:58:00.000Z", url: `https://github.com/acme/busy/commit/${sha}`, message, pullRequest: { number: 7, title: "Fix the thing" } }],
+    nextCursor: null,
+  });
+  store.putCommitFiles("acme/busy", sha, {
+    files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+    parent: null,
+  });
+  const screen = await openCode(branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: cache }, trees: { [CODE_SHA]: rawTree(["README.md"]) } }), {
+    columns: 120,
+    rows: 24,
+    debug: true,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cache, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  const comment = await debugComment(screen, "the commit's section rows are missing from the patch");
+  const rows = JSON.stringify(paneOf(comment, "patch")["rows"]);
+  expect(rows).toContain("message line 1");
+  expect(rows).toContain("grace · 2m ago · #7 Fix the thing");
+  expect(rows).toContain("1 file · +1 −0");
+  expect(String(paneOf(comment, "foot")["keys"]).split(" ")).toEqual(expect.arrayContaining(["m", "L"]));
 });
 
 test("Code says a commit read failed, retries it on R, and backs off on a rate limit", async () => {
@@ -5978,6 +6035,7 @@ test("a commit's footer keeps gr readme first and enter diff in History at 126 c
   expect(historyParts[0]).toBe("gr readme");
   expect(historyParts[1]).toBe("enter diff");
   expect(historyParts).not.toContain("a all changes");
+  expect(screen.screen().at(-1)).not.toMatch(/L #|m (all|cut)/);
 
   // In Files and in the Diff, gr readme stays first.
   screen.app.press("g");
