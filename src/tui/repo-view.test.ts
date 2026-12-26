@@ -5928,6 +5928,100 @@ test("a commit's section draws from 20 to 170 columns and 3 to 42 rows", async (
   }
 });
 
+test("a commit's section draws control characters as text and links the commit, never a file", async () => {
+  const cache = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const sha = "b".repeat(40);
+  const patch = "@@ -1,30 +1,30 @@\n" + Array.from({ length: 30 }, (_, at) => `+line ${at + 1}`).join("\n");
+  const commits = [
+    {
+      oid: sha,
+      abbreviatedOid: "bbbbbbb",
+      headline: "Subject",
+      author: "grace",
+      committedDate: "2026-11-30T23:58:00.000Z",
+      url: `https://github.com/acme/busy/commit/${sha}`,
+      message: "red \u001b[31malert\u0007\n\nsecond line",
+      pullRequest: { number: 7, title: "Fix the thing" },
+    },
+  ];
+  store.putCommitHistory("acme/busy", { sha: CODE_SHA, commits, nextCursor: null });
+  store.putCommitFiles("acme/busy", sha, {
+    files: [{ path: "changed.ts", additions: 30, deletions: 0, patch }],
+    parent: null,
+  });
+  const screen = await openCode(branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: cache }, trees: { [CODE_SHA]: rawTree(["README.md"]) } }), {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cache, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  const shown = screen.text();
+  expect(shown).not.toContain("\u001b");
+  expect(shown).not.toContain("\u0007");
+  expect(shown).toContain("red ␛[31malert␇");
+
+  // gg returns to the section's top after the patch's last row; space folds nothing there, and o/y
+  // name the commit's page, not a file.
+  screen.app.press("g");
+  screen.app.press("d");
+  screen.app.press("G");
+  screen.app.press("g");
+  screen.app.press("g");
+  expect(screen.text()).toContain("red ␛[31malert␇");
+  const top = screen.text();
+  screen.app.press("space");
+  expect(screen.text()).toBe(top);
+  const commitUrl = `https://github.com/acme/busy/commit/${sha}`;
+  const blobUrl = `https://github.com/acme/busy/blob/${sha}/changed.ts`;
+  screen.app.press("o");
+  screen.app.press("y");
+  expect(screen.opened).toEqual([commitUrl]);
+  expect(screen.app.copied()).toEqual([commitUrl]);
+
+  // `]` and `}` jump from the section to the first file and its hunk; in Files they move the patch
+  // too, and enter opens the file at its header in the patch.
+  screen.app.press("]");
+  screen.app.press("o");
+  expect(screen.opened).toEqual([commitUrl, blobUrl]);
+  screen.app.press("g");
+  screen.app.press("g");
+  screen.app.press("}");
+  screen.app.press("j");
+  screen.app.press("o");
+  expect(screen.opened).toEqual([commitUrl, blobUrl, `${blobUrl}#L1`]);
+  screen.app.press("g");
+  screen.app.press("d");
+  screen.app.press("g");
+  screen.app.press("g");
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("]");
+  screen.app.press("o");
+  expect(screen.opened).toEqual([commitUrl, blobUrl, `${blobUrl}#L1`, blobUrl]);
+  screen.app.press("enter");
+  screen.app.press("j");
+  screen.app.press("j");
+  screen.app.press("o");
+  expect(screen.opened).toEqual([commitUrl, blobUrl, `${blobUrl}#L1`, blobUrl, `${blobUrl}#L1`]);
+  screen.app.press("g");
+  screen.app.press("d");
+  screen.app.press("g");
+  screen.app.press("g");
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("}");
+  screen.app.press("g");
+  screen.app.press("d");
+  screen.app.press("j");
+  screen.app.press("o");
+  expect(screen.opened).toEqual([commitUrl, blobUrl, `${blobUrl}#L1`, blobUrl, `${blobUrl}#L1`, `${blobUrl}#L1`]);
+});
+
 test("Debug records a commit's section rows and its m and L footer keys", async () => {
   const cache = readmeOf("# Cached README\n\nCached body.", "README.md");
   const store = openStore(":memory:", fakeClock());
