@@ -6751,6 +6751,39 @@ test("a Repository view on Code writes its Debug comment without tab or list and
   expect(paneOf(comment, "code")["rows"]).toContain("Cached body.");
 });
 
+test("a commit open on Code records the commit in the Debug comment with no path", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const first = "a".repeat(40);
+  const second = "b".repeat(40);
+  const commits = [
+    { oid: first, abbreviatedOid: "aaaaaaa", headline: "First subject", author: "ada", committedDate: "2026-11-30T22:00:00.000Z", url: `https://github.com/acme/busy/commit/${first}`, message: "First subject", pullRequest: null },
+    { oid: second, abbreviatedOid: "bbbbbbb", headline: "Second subject", author: "grace", committedDate: "2026-11-30T23:00:00.000Z", url: `https://github.com/acme/busy/commit/${second}`, message: "Second subject", pullRequest: null },
+  ];
+  store.putCommitHistory("acme/busy", { sha: CODE_SHA, commits, nextCursor: null });
+  store.putCommitFiles("acme/busy", second, {
+    parent: null,
+    files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,2 +1,3 @@\n context\n+line" }],
+  });
+  const tree = treeOf(["src/", "src/app.ts", "README.md"]);
+  const screen = await openCode(NO_COMMITS, {
+    columns: 126,
+    rows: 24,
+    debug: true,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("j");
+  screen.app.press("enter");
+
+  const comment = await debugComment(screen, "the commit's Diff starts one row too low");
+  expect(comment["stack"]).toEqual([{ s: "home" }, { s: "repo", r: "acme/busy", commit: second }]);
+});
+
 test("the History pane records its cursor, scroll and drawn rows in the Debug comment", async () => {
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const store = openStore(":memory:", fakeClock());
