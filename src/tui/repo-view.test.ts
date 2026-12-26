@@ -5750,7 +5750,125 @@ test("Code cuts a long commit message to a third, `m` shows all of it from any p
   expect(after).not.toBe(before);
 });
 
-test("L opens the open commit's pull request from any pane and keeps the commit as it was", async () => {
+test("m keeps the cursor on its row through the commit section and the Diff, both ways", async () => {
+  const cache = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const sha = "b".repeat(40);
+  const message = Array.from({ length: 40 }, (_, at) => `message line ${at + 1}`).join("\n");
+  store.putCommitHistory("acme/busy", {
+    sha: CODE_SHA,
+    commits: [
+      {
+        oid: sha,
+        abbreviatedOid: "bbbbbbb",
+        headline: "Second subject",
+        author: "grace",
+        committedDate: "2026-11-30T23:58:00.000Z",
+        url: `https://github.com/acme/busy/commit/${sha}`,
+        message,
+        pullRequest: { number: 7, title: "Fix the thing" },
+      },
+    ],
+    nextCursor: null,
+  });
+  store.putCommitFiles("acme/busy", sha, {
+    files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+    parent: null,
+  });
+  const screen = await openCode(branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: cache }, trees: { [CODE_SHA]: rawTree(["README.md"]) } }), {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cache, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  screen.app.press("g");
+  screen.app.press("d");
+
+  const cursorAt = (): string => {
+    const lines = screen.screen();
+    for (let y = 0; y < lines.length; y += 1) {
+      for (let x = 0; x < 150; x += 1) {
+        if (screen.app.cell(x, y).bg === LIGHT.focusBg) return (lines[y] ?? "").slice(x);
+      }
+    }
+    throw new Error("the frame has no cursor row");
+  };
+  const expectRow = (name: string, found: (row: string) => boolean): void => {
+    expect(screen.text()).toContain("commit bbbbbbb");
+    const row = cursorAt();
+    if (!found(row)) throw new Error(`expected the cursor on ${name}, got ${JSON.stringify(row)}`);
+  };
+  const onText = (text: string) => (row: string): boolean => row.includes(text);
+  const onMore = (row: string): boolean => /… \d+ more lines · m/.test(row);
+  const onBlank = (row: string): boolean => row.replace(/[│┃\s]/gu, "") === "";
+  const walkTo = (found: (row: string) => boolean): void => {
+    screen.app.press("g");
+    screen.app.press("g");
+    for (let step = 0; step < 120; step += 1) {
+      if (found(cursorAt())) return;
+      screen.app.press("j");
+    }
+    throw new Error(`no row matched; ended at ${JSON.stringify(cursorAt())}`);
+  };
+
+  expect(screen.text()).toMatch(/… \d+ more lines · m/);
+  // A message row the cut still shows keeps its line.
+  walkTo(onText("message line 2"));
+  screen.app.press("m");
+  expect(screen.text()).not.toContain("more lines · m");
+  expectRow("message line 2 after m shows all", onText("message line 2"));
+  screen.app.press("m");
+  expect(screen.text()).toMatch(/… \d+ more lines · m/);
+  expectRow("message line 2 after m cuts", onText("message line 2"));
+
+  // A message row the cut hides goes to the `… more` row, and back to the first line it hid.
+  screen.app.press("m");
+  walkTo(onText("message line 40"));
+  screen.app.press("m");
+  expectRow("more row after cutting a hidden message line", onMore);
+  const hidden = Number(/… (\d+) more lines · m/.exec(cursorAt())?.[1]);
+  expect(hidden).toBeGreaterThan(0);
+  screen.app.press("m");
+  expectRow(`first hidden message line ${41 - hidden}`, onText(`message line ${41 - hidden}`));
+
+  // The author, totals and blank rows stay on themselves through both toggles and a resize.
+  walkTo(onText("grace · "));
+  screen.app.press("m");
+  expectRow("meta after m cuts", onText("grace · 2m ago · #7 Fix the thing"));
+  screen.app.press("m");
+  expectRow("meta after m shows all", onText("grace · 2m ago · #7 Fix the thing"));
+  screen.app.resize(150, 40);
+  expectRow("meta after a resize", onText("grace · 2m ago · #7 Fix the thing"));
+  screen.app.resize(150, 24);
+  expectRow("meta after resizing back", onText("grace · 2m ago · #7 Fix the thing"));
+
+  walkTo(onText("1 file · +1 −0"));
+  screen.app.press("m");
+  expectRow("totals after m cuts", onText("1 file · +1 −0"));
+  screen.app.press("m");
+  expectRow("totals after m shows all", onText("1 file · +1 −0"));
+
+  walkTo(onText("1 file · +1 −0"));
+  screen.app.press("j");
+  expectRow("blank row", onBlank);
+  screen.app.press("m");
+  expectRow("blank after m cuts", onBlank);
+  screen.app.press("m");
+  expectRow("blank after m shows all", onBlank);
+
+  // A Diff line stays on itself across both toggles.
+  walkTo(onText("only in commit"));
+  screen.app.press("m");
+  expectRow("Diff line after m cuts", onText("only in commit"));
+  screen.app.press("m");
+  expectRow("Diff line after m shows all", onText("only in commit"));
+});
+
+ test("L opens the open commit's pull request from any pane and keeps the commit as it was", async () => {
   const cache = readmeOf("# Cached README\n\nCached body.", "README.md");
   const store = openStore(":memory:", fakeClock());
   store.track("acme/busy");

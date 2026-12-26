@@ -735,21 +735,47 @@ function totalsOf(files: readonly DiffFile[]): CommitTotals {
   return { files: files.length, additions, deletions };
 }
 
-/** Lays the commit's section out for the pane, keeping the cursor and scroll on the same file row when
+/** The message rows a layout shows, which are always the first rows of the section. */
+function messageRowCount(rows: readonly CommitLine[]): number {
+  let count = 0;
+  while (rows[count]?.role === "message") count++;
+  return count;
+}
+
+/** Where a row in the section or the Diff lands when the rows above it are laid out again: the same
+ * author, totals or blank row; a shown message row keeps its line; one the cut hides goes to the
+ * `… more` row, and that row goes back to the first line it hid when `m` shows all; a Diff row keeps
+ * its place below the section. */
+function relayoutRow(at: number, before: readonly CommitLine[], after: readonly CommitLine[]): number {
+  if (at >= before.length) return at + after.length - before.length;
+  const old = before[at]!;
+  if (old.role === "message") {
+    const shown = messageRowCount(after);
+    if (at < shown) return at;
+    const more = after.findIndex((row) => row.role === "more");
+    return more >= 0 ? more : Math.max(0, shown - 1);
+  }
+  if (old.role === "more") {
+    const more = after.findIndex((row) => row.role === "more");
+    return more >= 0 ? more : messageRowCount(before);
+  }
+  const same = after.findIndex((row) => row.role === old.role);
+  return same >= 0 ? same : Math.max(0, after.length - 1);
+}
+
+/** Lays the commit's section out for the pane, keeping the cursor and scroll on the same row when
  * the rows above it change (a resize, `m`, or totals landing), and clamps a cursor left in the
  * section to the rows the section still has. */
 function relayoutCommitSection(view: DiffView, columns: number, paneRows: number): void {
   const section = view.commitSection;
   if (section === null) return;
+  const before = section.rows;
   const previous = layoutCommitSection(section, columns, paneRows, totalsOf(view.files));
   if (previous === null) return;
-  const delta = section.rows.length - previous;
-  if (delta === 0) return;
-  if (view.diff.cursor >= previous) view.diff.cursor += delta;
-  else if (view.diff.cursor >= section.rows.length) view.diff.cursor = Math.max(0, section.rows.length - 1);
-  if (view.diff.top >= previous) view.diff.top += delta;
-  view.diff.cursor = Math.max(0, view.diff.cursor);
-  view.diff.top = Math.max(0, view.diff.top);
+  const after = section.rows;
+  if (after.length === previous) return;
+  view.diff.cursor = Math.max(0, relayoutRow(view.diff.cursor, before, after));
+  view.diff.top = Math.max(0, relayoutRow(view.diff.top, before, after));
   view.selection = null;
 }
 
