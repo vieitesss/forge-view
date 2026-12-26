@@ -5616,6 +5616,55 @@ test("Code opens a History commit's Diff beside its files, and enter again reads
   expect(commitCalls).toBe(2);
 });
 
+test("Code draws an open commit's message, author, age, pull request and totals above its Diff", async () => {
+  const cache = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const sha = "b".repeat(40);
+  const commits = [
+    {
+      oid: sha,
+      abbreviatedOid: "bbbbbbb",
+      headline: "Second subject",
+      author: "grace",
+      committedDate: "2026-11-30T23:58:00.000Z",
+      url: `https://github.com/acme/busy/commit/${sha}`,
+      message: "Second subject\n\n漢字 😀 body",
+      pullRequest: { number: 7, title: "Fix the thing" },
+    },
+  ];
+  store.putCommitHistory("acme/busy", { sha: CODE_SHA, commits, nextCursor: null });
+  store.putCommitFiles("acme/busy", sha, {
+    files: [
+      { path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" },
+      { path: "src/other.ts", additions: 2, deletions: 1, patch: "@@ -1,1 +1,1 @@\n+other" },
+    ],
+    parent: null,
+  });
+  const screen = await openCode(branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: cache }, trees: { [CODE_SHA]: rawTree(["README.md"]) } }), {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cache, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  const lines = screen.screen();
+  const text = lines.join("\n");
+  expect(text).toContain("Second subject");
+  expect(text).toContain("漢字 😀 body");
+  expect(text).toContain("grace · 2m ago · #7 Fix the thing");
+  expect(text).toContain("2 files · +3 −1");
+  const messageRow = lines.findIndex((line) => line.includes("Second subject"));
+  const metaRow = lines.findIndex((line) => line.includes("grace · 2m ago · #7 Fix the thing"));
+  const totalsRow = lines.findIndex((line) => line.includes("2 files · +3 −1"));
+  const fileRow = lines.findIndex((line) => line.includes("src/commit-only.ts"));
+  expect(messageRow).toBeLessThan(metaRow);
+  expect(metaRow).toBeLessThan(totalsRow);
+  expect(totalsRow).toBeLessThan(fileRow);
+});
+
 test("Code says a commit read failed, retries it on R, and backs off on a rate limit", async () => {
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const store = openStore(":memory:", fakeClock());

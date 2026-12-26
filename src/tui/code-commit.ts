@@ -7,6 +7,7 @@ import type { GhTransport, HistoryCommit } from "../github/index.ts";
 import type { Notice } from "./chrome.ts";
 import type { Store } from "../store/index.ts";
 import { createCommitDiffs } from "./commit-diff.ts";
+import { createCommitSection, type CommitSection } from "./commit-info.ts";
 import type { DiffView } from "./diff-view.ts";
 import type { RefreshPoller } from "./screen.ts";
 
@@ -32,6 +33,8 @@ export interface CodeCommit {
   commit(): HistoryCommit | null;
   /** Its Diff view once its files are cached, or null while they load or failed. */
   view(): DiffView | null;
+  /** The section above its Diff, laid out by the draw and kept while this commit stays open. */
+  section(): CommitSection | null;
   /** Why its read failed, or null. */
   error(): string | null;
   /** The right pane's title: `commit SHORTSHA`. */
@@ -52,6 +55,7 @@ export function createCodeCommit(deps: CodeCommitDeps): CodeCommit {
   });
   let current: HistoryCommit | null = null;
   let cachedView: DiffView | null = null;
+  let currentSection: CommitSection | null = null;
 
   function ask(commit: HistoryCommit): void {
     if (deps.poller.status().backedOffUntil !== null) return;
@@ -66,6 +70,7 @@ export function createCodeCommit(deps: CodeCommitDeps): CodeCommit {
     }
     current = commit;
     cachedView = null;
+    currentSection = createCommitSection(commit);
     diffs.show(commit);
     ask(commit);
   }
@@ -73,6 +78,7 @@ export function createCodeCommit(deps: CodeCommitDeps): CodeCommit {
   function close(): void {
     current = null;
     cachedView = null;
+    currentSection = null;
     diffs.show(null);
   }
 
@@ -86,7 +92,7 @@ export function createCodeCommit(deps: CodeCommitDeps): CodeCommit {
   function view(): DiffView | null {
     if (current === null) return null;
     if (cachedView !== null) return cachedView;
-    cachedView = diffs.view(current, { comments: [], notes: null });
+    cachedView = diffs.view(current, { comments: [], notes: null, section: currentSection });
     return cachedView;
   }
 
@@ -96,6 +102,7 @@ export function createCodeCommit(deps: CodeCommitDeps): CodeCommit {
     isOpen: () => current !== null,
     commit: () => current,
     view,
+    section: () => currentSection,
     error: () => (current === null ? null : diffs.errorOf(current)),
     title: () => (current === null ? null : `commit ${current.abbreviatedOid || current.oid.slice(0, 7)}`),
     retry,
