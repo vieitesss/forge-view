@@ -7,7 +7,7 @@ import { RateLimited, type GhTransport } from "../github/index.ts";
 import type { Store } from "../store/index.ts";
 import type { RefreshPoller } from "./screen.ts";
 
-export type FirstReadState =
+type FirstReadState =
   | { kind: "idle" }
   | { kind: "backed-off"; sha: string }
   | { kind: "failed"; sha: string; message: string };
@@ -24,7 +24,7 @@ export interface CommitReadDeps {
 
 /** One SHA-keyed first read: its state, the SHA wanted, and the operations both panes run. */
 export function createFirstRead<T>(
-  deps: CommitReadDeps,
+  deps: Pick<CommitReadDeps, "poller" | "redraw">,
   actions: { read(sha: string, keep: () => boolean): Promise<T | null>; adopt(sha: string, value: T): void },
 ) {
   let state: FirstReadState = { kind: "idle" };
