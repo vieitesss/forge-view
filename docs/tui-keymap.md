@@ -130,8 +130,8 @@ failure).
 | `c` | toggle Open or Closed for the active list tab only; the tab label shows which (`PRs · closed`) |
 | `p` | pin or unpin the Issue |
 | `x` | untrack the repository, after `Untrack owner/name? y/n` |
-| `o` | open the focused Item, History commit, README, open file or commit Diff line on GitHub |
-| `y` | copy the link to the focused Item, History commit, README, open file or commit Diff line |
+| `o` | open the focused Item, History commit, README, open file, commit Diff line, or the open commit when it has no Diff line under the cursor, on GitHub |
+| `y` | copy the link to the focused Item, History commit, README, open file, commit Diff line, or the open commit when it has no Diff line under the cursor |
 
 ### Code
 
@@ -155,7 +155,10 @@ commit and a second `enter` on the same commit reads nothing more. The pane's ti
 commit, the top-right corner keeps naming the branch's commit, and the History keeps a marked row
 while the head of the keys is elsewhere. `esc` and `gr` close the commit; leaving the tab keeps it,
 as it keeps an open file. The Files and Diff keys are the Diff's below, and
-without Notes or Comments their Note and box keys do nothing. The tree's width is the one the Item
+without Notes or Comments their Note and box keys do nothing. While a commit is open, `o`/`y` name
+the Diff line under the cursor when there is one, else the commit's GitHub page — in its Files pane,
+while it loads, after a failure and on an empty commit; the README's page is never used while a
+commit is open, and from History they name the row under the cursor. The tree's width is the one the Item
 page and the Diff remember.
 
 | Key | Action |
@@ -295,7 +298,7 @@ The keys that work whichever pane has the focus.
 | `c` | write a Note on the selection, or on the cursor's line |
 | `r` / `e` / `d` / `x` | on a box: reply to the Note, edit or delete one of its rows, or resolve it (see below) |
 | `j`/`k` | while a selection is held, take it a line further, stopping at its hunk's edge |
-| `o`/`y` | open or copy a link to the file at the cursor's line on GitHub |
+| `o`/`y` | open or copy a link to the file at the cursor's line on GitHub; with a commit open on Code and no line under the cursor (its Files pane, while it loads, after a failure or on an empty commit), the commit's GitHub page |
 | `esc` | cancel the selection; otherwise go back |
 
 #### Diff, tree focused

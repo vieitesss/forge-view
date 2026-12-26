@@ -202,6 +202,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         return `https://github.com/${deps.repo}/blob/${at}/${encodeSegments(path)}`;
       }
     }
+    if (commit.isOpen()) return commit.commit()?.url ?? null;
     return view.kind === "readme" ? view.readme.htmlUrl : null;
   }
 
@@ -459,8 +460,11 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       if (history.key(input)) return true;
     } else if (commit.isOpen()) {
       const view = commit.view();
+      // `o`/`y` with no Diff line under the cursor name the commit below, not the README and not the
+      // patch's cursor while the keys are in Files.
+      const namesCommit = plain && input.alone && (input.text === "o" || input.text === "y");
       if (filesFocused()) {
-        if (view !== null) {
+        if (view !== null && !namesCommit) {
           view.focus = "tree";
           const answered = answerDiff(view, input, frame);
           const focusAfter: string = view.focus;
@@ -476,7 +480,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         if (answered !== false) return answered;
       }
       if (plain && input.alone && input.text === "x") return false;
-      if (diffOwns(input)) return true;
+      if (diffOwns(input) && !namesCommit) return true;
     } else if (filesFocused()) {
       if (
         files.key(input, (entry, path) => {
@@ -633,7 +637,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         ["space", "fold/unfold a folder or a file in the tree, or the file under the patch's cursor"],
         ["s", "Split / Stacked (remembered)"],
         ["w", "wrap on/off (remembered)"],
-        ["o / y", "open / copy the file at the cursor's line on GitHub"],
+        ["o / y", "open / copy the Diff line under the cursor, or the commit, on GitHub"],
       ],
     },
     ...DIFF_SECTIONS.filter((section) => section.name === "Diff, tree focused" || section.name === "Diff, diff focused"),
@@ -730,7 +734,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
             inHistory
               ? "open the selected commit on GitHub"
               : commitOpen && !open
-                ? "open the file at the cursor's line on GitHub"
+                ? "open the commit or the Diff line under the cursor on GitHub"
                 : `open the ${pane} on GitHub`,
           ],
           [
@@ -738,7 +742,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
             inHistory
               ? "copy the selected commit's link"
               : commitOpen && !open
-                ? "copy the file's link at the cursor's line on GitHub"
+                ? "copy the link to the commit or the Diff line under the cursor"
                 : `copy the ${panePossessive} link`,
           ],
         ] as HelpEntry[],

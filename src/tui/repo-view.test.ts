@@ -5695,6 +5695,136 @@ test("Code says a commit read failed, retries it on R, and backs off on a rate l
   expect(afterLimit).not.toContain("could not load commit:");
 });
 
+test("with a commit open, o and y use the Diff line, or the commit when its Files have the keys", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const first = "a".repeat(40);
+  const second = "b".repeat(40);
+  const commits = [
+    { oid: first, abbreviatedOid: "aaaaaaa", headline: "First subject", author: "ada", committedDate: "2026-11-30T22:00:00.000Z", url: `https://github.com/acme/busy/commit/${first}`, message: "First subject", pullRequest: null },
+    { oid: second, abbreviatedOid: "bbbbbbb", headline: "Second subject", author: "grace", committedDate: "2026-11-30T23:00:00.000Z", url: `https://github.com/acme/busy/commit/${second}`, message: "Second subject", pullRequest: null },
+  ];
+  store.putCommitHistory("acme/busy", { sha: CODE_SHA, commits, nextCursor: null });
+  store.putCommitFiles("acme/busy", second, {
+    parent: null,
+    files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,2 +1,3 @@\n context\n+line" }],
+  });
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+
+  // From History the row's commit is used, even while it is the open one.
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("j");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("commit bbbbbbb");
+  screen.app.press("k");
+  screen.app.press("o");
+  screen.app.press("y");
+  expect(screen.opened).toEqual([`https://github.com/acme/busy/commit/${first}`]);
+  expect(screen.app.copied()).toEqual([`https://github.com/acme/busy/commit/${first}`]);
+
+  // On a line of the Diff they name the file at that line.
+  screen.app.press("g");
+  screen.app.press("d");
+  screen.app.press("o");
+  screen.app.press("y");
+  const fileUrl = `https://github.com/acme/busy/blob/${second}/src/commit-only.ts`;
+  expect(screen.opened).toEqual([`https://github.com/acme/busy/commit/${first}`, fileUrl]);
+  expect(screen.app.copied()).toEqual([`https://github.com/acme/busy/commit/${first}`, fileUrl]);
+
+  // With the keys in the commit's Files pane the cursor names no Diff line: the commit is used.
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("o");
+  screen.app.press("y");
+  const secondUrl = `https://github.com/acme/busy/commit/${second}`;
+  expect(screen.opened).toEqual([`https://github.com/acme/busy/commit/${first}`, fileUrl, secondUrl]);
+  expect(screen.app.copied()).toEqual([`https://github.com/acme/busy/commit/${first}`, fileUrl, secondUrl]);
+  expect(screen.opened).not.toContain(cachedReadme.htmlUrl);
+  expect(screen.app.copied()).not.toContain(cachedReadme.htmlUrl);
+
+  // Help names both: the Diff line under the cursor, and the commit.
+  screen.app.resize(240, 60);
+  screen.app.press("?");
+  const help = screen.text();
+  expect(help).toContain("open the commit or the Diff line under the cursor on GitHub");
+  expect(help).toContain("copy the link to the commit or the Diff line under the cursor");
+  expect(help).toContain("open / copy the Diff line under the cursor, or the commit, on GitHub");
+});
+
+test("with a commit open, o and y use the commit while it loads, fails, or is empty", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const sha = "b".repeat(40);
+  const commitUrl = `https://github.com/acme/busy/commit/${sha}`;
+  store.putCommitHistory("acme/busy", {
+    sha: CODE_SHA,
+    nextCursor: null,
+    commits: [{ oid: sha, abbreviatedOid: "bbbbbbb", headline: "Second subject", author: "grace", committedDate: "2026-11-30T23:00:00.000Z", url: commitUrl, message: "Second subject", pullRequest: null }],
+  });
+  let mode: "fail" | "ok" = "fail";
+  const transport = branchTransport({
+    requests: [],
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    trees: { [CODE_SHA]: rawTree(["README.md"]) },
+    onRequest: (request) => {
+      if (!request.path.startsWith(`repos/acme/busy/commits/${sha}`)) return undefined;
+      if (mode === "fail") return jsonAnswer({ message: "commit boom" }, 500);
+      return jsonAnswer({ sha, files: [], parents: [] });
+    },
+  });
+  const screen = await openCode(transport, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("o");
+  screen.app.press("y");
+  expect(screen.opened).toEqual([commitUrl]);
+  expect(screen.app.copied()).toEqual([commitUrl]);
+  screen.app.press("g");
+  screen.app.press("d");
+  expect(screen.text()).toContain("loading…");
+  screen.app.press("o");
+  screen.app.press("y");
+  expect(screen.opened).toEqual([commitUrl, commitUrl]);
+  expect(screen.app.copied()).toEqual([commitUrl, commitUrl]);
+
+  const failed = (await screen.tick()).join("\n");
+  expect(failed).toContain("could not load commit:");
+  screen.app.press("o");
+  screen.app.press("y");
+  expect(screen.opened).toEqual([commitUrl, commitUrl, commitUrl]);
+  expect(screen.app.copied()).toEqual([commitUrl, commitUrl, commitUrl]);
+
+  mode = "ok";
+  screen.app.press("R");
+  const landed = (await screen.tick()).join("\n");
+  expect(landed).toContain("commit bbbbbbb");
+  expect(landed).not.toContain("could not load commit:");
+  screen.app.press("o");
+  screen.app.press("y");
+  expect(screen.opened).toEqual([commitUrl, commitUrl, commitUrl, commitUrl]);
+  expect(screen.app.copied()).toEqual([commitUrl, commitUrl, commitUrl, commitUrl]);
+  expect(screen.opened).not.toContain(cachedReadme.htmlUrl);
+  expect(screen.app.copied()).not.toContain(cachedReadme.htmlUrl);
+});
+
 test("Code closes a commit on esc, gr and a tab switch, and keeps its History row banded", async () => {
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const store = openStore(":memory:", fakeClock());
