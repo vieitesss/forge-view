@@ -192,8 +192,6 @@ export interface DiffView {
   scope: DiffScope;
   /** The Code tab commit's section above its files, when this Diff has one. */
   commitSection: CommitSection | null;
-  /** The commit's GitHub page, which `o`/`y` name on the section above its files. */
-  commitUrl: string | null;
   files: DiffFile[];
   /** Paths whose patch is folded in the diff, so only the file's header line shows. */
   folded: Set<string>;
@@ -306,7 +304,6 @@ export function createDiffView(scope: DiffScope, files: readonly ChangedFile[], 
   return {
     scope,
     commitSection: options.section ?? null,
-    commitUrl: options.section?.info.url ?? null,
     files: entries,
     folded,
     closed: new Set(),
@@ -1997,7 +1994,7 @@ function linkAt(view: DiffView): string | null {
   const lines = diffLines(view);
   const at = clamp(view.diff.cursor, lines.length - 1);
   const line = lines[at];
-  if (line?.kind === "commit") return view.commitUrl;
+  if (line?.kind === "commit") return view.commitSection?.info.url ?? null;
   if (!view.repo || !view.commit) return null;
   const entry = line?.kind === "file" ? line.entry : fileAt(lines, at);
   if (!line || !entry) return null;
