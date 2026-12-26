@@ -54,6 +54,8 @@ export interface CodeTab {
   shownHead(): DefaultBranchHead | null;
   /** The open file's path and commit, or null while the README is shown. */
   shownFile(): { path: string; commit: string } | null;
+  /** The open commit's full sha, or null while no commit is open. */
+  shownCommit(): string | null;
   /** What the footer says on the Code tab: the focused pane's keys, the left column's own keys
    * where they work, then the app's common tail. */
   hints(): string;
@@ -205,6 +207,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         return `https://github.com/${deps.repo}/blob/${at}/${encodeSegments(path)}`;
       }
     }
+    if (commit.isOpen()) return commit.commit()?.url ?? null;
     return view.kind === "readme" ? view.readme.htmlUrl : null;
   }
 
@@ -367,7 +370,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         title,
         log,
         column.focus !== "history",
-        paneTitleWords(FILES_TITLE),
+        FILES_TITLE,
       );
       return;
     }
@@ -509,7 +512,9 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         if (answered !== false) return answered;
       }
       if (plain && input.alone && input.text === "x") return false;
-      if (diffOwns(input)) return true;
+      // `o`/`y` fall through to the commit's page when the Diff has no link to give.
+      const link = plain && input.alone && (input.text === "o" || input.text === "y");
+      if (diffOwns(input) && !link) return true;
     } else if (filesFocused()) {
       if (
         files.key(input, (entry, path) => {
@@ -560,6 +565,8 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     const commit = file.commit();
     return path === null || commit === null ? null : { path, commit };
   };
+
+  const shownCommit = (): string | null => commit.commit()?.oid ?? null;
 
   function needsHeadRefresh(check: Exclude<DefaultBranchCheck, { status: "failed" }>): boolean {
     if (check.status === "unchanged") return false;
@@ -667,22 +674,19 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     return keys;
   }
 
-  /** The commit Diff's help tables: the Diff's sections that act on a commit's files. */
-  const COMMIT_SECTIONS: readonly HelpSection[] = [
-    {
-      name: "Diff",
-      entries: [
-        ["] / [", "next / previous file"],
-        ["} / {", "next / previous hunk"],
-        ["zz / z space / z enter", "scroll so the cursor's row is centred, at the bottom, or at the top of the pane"],
-        ["space", "fold/unfold a folder or a file in the tree, or the file under the patch's cursor"],
-        ["s", "Split / Stacked (remembered)"],
-        ["w", "wrap on/off (remembered)"],
-        ["o / y", "open / copy the file at the cursor's line on GitHub"],
-      ],
-    },
-    ...DIFF_SECTIONS.filter((section) => section.name === "Diff, tree focused" || section.name === "Diff, diff focused"),
-  ];
+  /** The commit Diff's help tables: the Diff's sections that act on a commit's files, without the
+   * PR and Note keys Code does not answer and with its own `space` and `o`/`y` wording. */
+  const COMMIT_SECTIONS: readonly HelpSection[] = DIFF_SECTIONS
+    .filter((section) => section.name !== "Diff, on a box")
+    .map((section) => ({
+      ...section,
+      entries: section.entries.flatMap(([key, meaning]): HelpEntry[] => {
+        if (key === "a" || key === "n / N" || key === "V" || key === "c") return [];
+        if (key === "space") return [[key, "fold/unfold a folder or a file in the tree, or the file under the patch's cursor"]];
+        if (key === "o / y") return [[key, "open / copy the Diff's file, or the commit when there is none, on GitHub"]];
+        return [[key, meaning]];
+      }),
+    }));
 
   /** What the footer says on the Code tab: the focused pane's most useful keys, then the app's
    * common tail. `o y link` and `R reload` are the tail's, as on every screen. */
@@ -779,7 +783,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
             inHistory
               ? "open the selected commit on GitHub"
               : commitOpen && !open
-                ? "open the file at the cursor's line on GitHub"
+                ? "open the Diff's file, or the commit when there is none, on GitHub"
                 : `open the ${pane} on GitHub`,
           ],
           [
@@ -787,7 +791,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
             inHistory
               ? "copy the selected commit's link"
               : commitOpen && !open
-                ? "copy the file's link at the cursor's line on GitHub"
+                ? "copy the link to the Diff's file, or the commit when there is none"
                 : `copy the ${panePossessive} link`,
           ],
         ] as HelpEntry[],
@@ -865,6 +869,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     checked,
     shownHead,
     shownFile,
+    shownCommit,
     hints,
     pinnedHints,
     help,

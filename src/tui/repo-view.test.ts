@@ -6139,6 +6139,228 @@ test("Code says a commit read failed, retries it on R, and backs off on a rate l
   expect(afterLimit).not.toContain("could not load commit:");
 });
 
+test("with a commit open, o and y use the Diff line, or the commit when the Diff has none", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const first = "a".repeat(40);
+  const second = "b".repeat(40);
+  const commits = [
+    { oid: first, abbreviatedOid: "aaaaaaa", headline: "First subject", author: "ada", committedDate: "2026-11-30T22:00:00.000Z", url: `https://github.com/acme/busy/commit/${first}`, message: "First subject", pullRequest: null },
+    { oid: second, abbreviatedOid: "bbbbbbb", headline: "Second subject", author: "grace", committedDate: "2026-11-30T23:00:00.000Z", url: `https://github.com/acme/busy/commit/${second}`, message: "Second subject", pullRequest: null },
+  ];
+  store.putCommitHistory("acme/busy", { sha: CODE_SHA, commits, nextCursor: null });
+  store.putCommitFiles("acme/busy", second, {
+    parent: null,
+    files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,2 +1,3 @@\n context\n+line" }],
+  });
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+
+  // From History the row's commit is used, even while it is the open one.
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("j");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("commit bbbbbbb");
+  screen.app.press("k");
+  screen.app.press("o");
+  screen.app.press("y");
+  expect(screen.opened).toEqual([`https://github.com/acme/busy/commit/${first}`]);
+  expect(screen.app.copied()).toEqual([`https://github.com/acme/busy/commit/${first}`]);
+
+  // On the section's rows they name the open commit's page, not a file.
+  const commitUrl = `https://github.com/acme/busy/commit/${second}`;
+  screen.app.press("g");
+  screen.app.press("d");
+  screen.app.press("o");
+  screen.app.press("y");
+  expect(screen.opened).toEqual([`https://github.com/acme/busy/commit/${first}`, commitUrl]);
+  expect(screen.app.copied()).toEqual([`https://github.com/acme/busy/commit/${first}`, commitUrl]);
+
+  // On a line of the Diff they name the file at that line.
+  screen.app.press("]");
+  screen.app.press("o");
+  screen.app.press("y");
+  const fileUrl = `https://github.com/acme/busy/blob/${second}/src/commit-only.ts`;
+  expect(screen.opened).toEqual([`https://github.com/acme/busy/commit/${first}`, commitUrl, fileUrl]);
+  expect(screen.app.copied()).toEqual([`https://github.com/acme/busy/commit/${first}`, commitUrl, fileUrl]);
+
+  // From the commit's Files pane too, o and y name the Diff's line.
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("o");
+  screen.app.press("y");
+  expect(screen.opened).toEqual([`https://github.com/acme/busy/commit/${first}`, commitUrl, fileUrl, fileUrl]);
+  expect(screen.app.copied()).toEqual([`https://github.com/acme/busy/commit/${first}`, commitUrl, fileUrl, fileUrl]);
+  expect(screen.opened).not.toContain(cachedReadme.htmlUrl);
+  expect(screen.app.copied()).not.toContain(cachedReadme.htmlUrl);
+
+  // Help names both: the Diff's file, and the commit when there is none.
+  screen.app.resize(240, 60);
+  screen.app.press("?");
+  const help = screen.text();
+  expect(help).toContain("open the Diff's file, or the commit when there is none, on GitHub");
+  expect(help).toContain("copy the link to the Diff's file, or the commit when there is none");
+  expect(help).toContain("open / copy the Diff's file, or the commit when there is none, on GitHub");
+});
+
+test("with a commit open, o and y use the commit while it loads, fails, or is empty", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const sha = "b".repeat(40);
+  const commitUrl = `https://github.com/acme/busy/commit/${sha}`;
+  store.putCommitHistory("acme/busy", {
+    sha: CODE_SHA,
+    nextCursor: null,
+    commits: [{ oid: sha, abbreviatedOid: "bbbbbbb", headline: "Second subject", author: "grace", committedDate: "2026-11-30T23:00:00.000Z", url: commitUrl, message: "Second subject", pullRequest: null }],
+  });
+  let mode: "fail" | "ok" = "fail";
+  const transport = branchTransport({
+    requests: [],
+    head: BRANCH_HEAD,
+    readmes: { [CODE_SHA]: cachedReadme },
+    trees: { [CODE_SHA]: rawTree(["README.md"]) },
+    onRequest: (request) => {
+      if (!request.path.startsWith(`repos/acme/busy/commits/${sha}`)) return undefined;
+      if (mode === "fail") return jsonAnswer({ message: "commit boom" }, 500);
+      return jsonAnswer({ sha, files: [], parents: [] });
+    },
+  });
+  const screen = await openCode(transport, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  screen.app.press("g");
+  screen.app.press("f");
+  screen.app.press("o");
+  screen.app.press("y");
+  expect(screen.opened).toEqual([commitUrl]);
+  expect(screen.app.copied()).toEqual([commitUrl]);
+  screen.app.press("g");
+  screen.app.press("d");
+  expect(screen.text()).toContain("loading…");
+  screen.app.press("o");
+  screen.app.press("y");
+  expect(screen.opened).toEqual([commitUrl, commitUrl]);
+  expect(screen.app.copied()).toEqual([commitUrl, commitUrl]);
+
+  const failed = (await screen.tick()).join("\n");
+  expect(failed).toContain("could not load commit:");
+  screen.app.press("o");
+  screen.app.press("y");
+  expect(screen.opened).toEqual([commitUrl, commitUrl, commitUrl]);
+  expect(screen.app.copied()).toEqual([commitUrl, commitUrl, commitUrl]);
+
+  mode = "ok";
+  screen.app.press("R");
+  const landed = (await screen.tick()).join("\n");
+  expect(landed).toContain("commit bbbbbbb");
+  expect(landed).not.toContain("could not load commit:");
+  screen.app.press("o");
+  screen.app.press("y");
+  expect(screen.opened).toEqual([commitUrl, commitUrl, commitUrl, commitUrl]);
+  expect(screen.app.copied()).toEqual([commitUrl, commitUrl, commitUrl, commitUrl]);
+  expect(screen.opened).not.toContain(cachedReadme.htmlUrl);
+  expect(screen.app.copied()).not.toContain(cachedReadme.htmlUrl);
+});
+
+test("a commit's Files title keeps its F key hint bold", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const sha = "b".repeat(40);
+  store.putCommitHistory("acme/busy", {
+    sha: CODE_SHA,
+    nextCursor: null,
+    commits: [{ oid: sha, abbreviatedOid: "bbbbbbb", headline: "Second subject", author: "grace", committedDate: "2026-11-30T23:00:00.000Z", url: `https://github.com/acme/busy/commit/${sha}`, message: "Second subject", pullRequest: null }],
+  });
+  store.putCommitFiles("acme/busy", sha, {
+    parent: null,
+    files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,2 @@\n+line" }],
+  });
+  const screen = await openCode(NO_COMMITS, {
+    columns: 150,
+    rows: 24,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  const row = screen.screen().findIndex((line) => line.includes("F Files"));
+  const column = (screen.screen()[row] ?? "").indexOf("F");
+  expect(screen.app.cell(column, row).bold).toBe(true);
+  expect(screen.app.cell(column + 2, row).bold).toBe(false);
+});
+
+test("a commit's ? help is the Diff's without the keys Code does not answer", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const sha = "b".repeat(40);
+  store.putCommitHistory("acme/busy", {
+    sha: CODE_SHA,
+    nextCursor: null,
+    commits: [{ oid: sha, abbreviatedOid: "bbbbbbb", headline: "Second subject", author: "grace", committedDate: "2026-11-30T23:00:00.000Z", url: `https://github.com/acme/busy/commit/${sha}`, message: "Second subject", pullRequest: null }],
+  });
+  store.putCommitFiles("acme/busy", sha, {
+    parent: null,
+    files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,2 @@\n+line" }],
+  });
+  const screen = await openCode(NO_COMMITS, {
+    columns: 240,
+    rows: 60,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: treeOf(["README.md"]) } },
+  });
+
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("enter");
+  screen.app.press("g");
+  screen.app.press("d");
+  screen.app.press("?");
+  const help = screen.text();
+  for (const words of [
+    "next / previous file",
+    "next / previous hunk",
+    "scroll so the cursor's row is centred, at the bottom, or at the top of the pane",
+    "fold/unfold a folder or a file in the tree, or the file under the patch's cursor",
+    "Split / Stacked (remembered)",
+    "wrap on/off (remembered)",
+    "open / copy the Diff's file, or the commit when there is none, on GitHub",
+    "folder: unfold it; file: jump to its patch, focus the diff",
+    "file: jump to its patch",
+    "open folder: close it; a closed one or a file: go to the folder that holds it",
+    "scroll sideways (nothing to scroll when wrapping)",
+    "back to the first column",
+  ]) expect(help).toContain(words);
+  for (const words of [
+    "show all of the pull request's changes",
+    "next / previous Note or GitHub Comment",
+    "select the cursor's line, to write a Note",
+    "write a Note on the selection",
+    "Note's box",
+    "reply to the Note",
+    "edit the Note",
+    "delete the Note",
+    "resolve the Note",
+  ]) expect(help).not.toContain(words);
+});
+
 test("Code closes a commit on esc, gr and a tab switch, and keeps its History row banded", async () => {
   const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const store = openStore(":memory:", fakeClock());
@@ -6811,6 +7033,80 @@ test("the Code tab draws the whole screen with Files beside the README at 150 co
   `);
 });
 
+test("the Code tab draws the whole screen with a commit open at 126 columns", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const first = "a".repeat(40);
+  const second = "b".repeat(40);
+  const commits = [
+    { oid: first, abbreviatedOid: "aaaaaaa", headline: "First subject", author: "ada", committedDate: "2026-11-30T22:00:00.000Z", url: `https://github.com/acme/busy/commit/${first}`, message: "First subject", pullRequest: null },
+    { oid: second, abbreviatedOid: "bbbbbbb", headline: "Second subject", author: "grace", committedDate: "2026-11-30T23:00:00.000Z", url: `https://github.com/acme/busy/commit/${second}`, message: "Second subject", pullRequest: null },
+  ];
+  store.putCommitHistory("acme/busy", { sha: CODE_SHA, commits, nextCursor: null });
+  store.putCommitFiles("acme/busy", second, {
+    parent: null,
+    files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,2 +1,3 @@\n context\n+line" }],
+  });
+  const tree = treeOf(["src/", "src/app.ts", "README.md"]);
+  const screen = await openCode(NO_COMMITS, {
+    columns: 126,
+    rows: 42,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("j");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("commit bbbbbbb");
+  expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
+    "Home › acme/busy                                                                             main @ a1b2c3d · fetched just now
+     1 Code    2 PRs · open · 1    3 Issues · open · 0
+     ┏ H History ━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ commit bbbbbbb ─────────────────────────────────────────────────────────────────────┐
+     ┃aaaaaaa  First subject      2h ago┃ │Second subject                                                                       │
+     ┃bbbbbbb  Second subject     1h ago┃ │grace · 1h ago                                                                       │
+     ┃                                  ┃ │1 file · +1 −0                                                                       │
+     ┃                                  ┃ │                                                                                     │
+     ┃                                  ┃ │▾ src/commit-only.ts                                                            +1 −0│
+     ┃                                  ┃ │@@ -1,2 +1,3 @@                                                                      │
+     ┃                                  ┃ │   1    1  context                                                                   │
+     ┃                                  ┃ │        2 +line                                                                      │
+     ┃                                  ┃ │                                                                                     │
+     ┃                                  ┃ │                                                                                     │
+     ┃                                  ┃ │                                                                                     │
+     ┃                                  ┃ │                                                                                     │
+     ┃                                  ┃ │                                                                                     │
+     ┃                                  ┃ │                                                                                     │
+     ┃                                  ┃ │                                                                                     │
+     ┃                                  ┃ │                                                                                     │
+     ┃                                  ┃ │                                                                                     │
+     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ │                                                                                     │
+     ┌ F Files ─────────────────────────┐ │                                                                                     │
+     │                             +1 −0│ │                                                                                     │
+     │▾ src/                            │ │                                                                                     │
+     │    commit-only.ts           +1 −0│ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     └──────────────────────────────────┘ └─────────────────────────────────────────────────────────────────────────────────────┘
+    ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    gr readme · enter diff · j/k move · d/u page · gg/G ends · tab · H history · o y link · R reload · / search · ? help · q back"
+  `);
+});
+
 test("Code says the files failed over the old tree when a moved head's tree fails", async () => {
   const oldReadme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
   const newReadme = readmeOf("# New\n\nNew body.", "README.md", NEXT_SHA);
@@ -6905,6 +7201,39 @@ test("a Repository view on Code writes its Debug comment without tab or list and
   expect(paneOf(comment, "tree")).toMatchObject({ bd: "s", t: "F Files" });
   expect(paneOf(comment, "code")).toMatchObject({ p: "code", bd: "s", t: "README.md" });
   expect(paneOf(comment, "code")["rows"]).toContain("Cached body.");
+});
+
+test("a commit open on Code records the commit in the Debug comment with no path", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const first = "a".repeat(40);
+  const second = "b".repeat(40);
+  const commits = [
+    { oid: first, abbreviatedOid: "aaaaaaa", headline: "First subject", author: "ada", committedDate: "2026-11-30T22:00:00.000Z", url: `https://github.com/acme/busy/commit/${first}`, message: "First subject", pullRequest: null },
+    { oid: second, abbreviatedOid: "bbbbbbb", headline: "Second subject", author: "grace", committedDate: "2026-11-30T23:00:00.000Z", url: `https://github.com/acme/busy/commit/${second}`, message: "Second subject", pullRequest: null },
+  ];
+  store.putCommitHistory("acme/busy", { sha: CODE_SHA, commits, nextCursor: null });
+  store.putCommitFiles("acme/busy", second, {
+    parent: null,
+    files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,2 +1,3 @@\n context\n+line" }],
+  });
+  const tree = treeOf(["src/", "src/app.ts", "README.md"]);
+  const screen = await openCode(NO_COMMITS, {
+    columns: 126,
+    rows: 24,
+    debug: true,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("j");
+  screen.app.press("enter");
+
+  const comment = await debugComment(screen, "the commit's Diff starts one row too low");
+  expect(comment["stack"]).toEqual([{ s: "home" }, { s: "repo", r: "acme/busy", commit: second }]);
 });
 
 test("the History pane records its cursor, scroll and drawn rows in the Debug comment", async () => {
