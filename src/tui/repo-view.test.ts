@@ -5586,7 +5586,10 @@ test("Code opens a History commit's Diff beside its files, and enter again reads
   screen.app.press("h");
   screen.app.press("j");
   screen.app.press("enter");
+  expect(screen.text()).toContain("Second subject");
+  expect(screen.text()).toContain("grace · ");
   expect(screen.text()).toContain("loading…");
+  expect(screen.text()).not.toContain("1 file");
   const landed = (await screen.tick()).join("\n");
   expect(landed).toContain("commit bbbbbbb");
   expect(landed).toContain(`main @ ${CODE_SHA.slice(0, 7)}`);
@@ -5710,7 +5713,10 @@ test("Code says a commit read failed, retries it on R, and backs off on a rate l
   screen.app.press("enter");
   expect(screen.text()).toContain("loading…");
   const failed = (await screen.tick()).join("\n");
+  expect(failed).toContain("Second subject");
+  expect(failed).toContain("grace · ");
   expect(failed).toContain("could not load commit:");
+  expect(failed).not.toContain("1 file");
   expect(failed).toContain("commit boom");
   expect(commitCalls).toBe(1);
   expect(screen.store.getCommitFiles("acme/busy", second)).toBeNull();

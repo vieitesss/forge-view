@@ -3,7 +3,7 @@
 // background, off the first frame's turn, and once per entry. A new head's README replaces the old
 // only when it lands. The scrolling body is the Item page's Overview's, shared in scroll-body.ts.
 
-import { text, wrap, type Frame, type Key, type Rect } from "tui";
+import { text, truncate, wrap, type Frame, type Key, type Rect } from "tui";
 
 import type { Clock } from "../clock.ts";
 import { defaultBranchHead, readme as readReadme } from "../default-branch.ts";
@@ -16,6 +16,7 @@ import { createCodeCommit } from "./code-commit.ts";
 import { createCodeFile } from "./code-file.ts";
 import { createCodeFiles, FILES_TITLE } from "./code-files.ts";
 import { createCodeHistory, HISTORY_TITLE } from "./code-history.ts";
+import { commitLineText, layoutCommitSection } from "./commit-info.ts";
 import { diffOwns } from "./diff-keys.ts";
 import { DIFF_SECTIONS, diffAnswer, diffTop, drawDiffPanes, encodeSegments, forgetDiff, type DiffView } from "./diff-view.ts";
 import type { PaneSink } from "./encode.ts";
@@ -329,7 +330,27 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       const diffBox = readmeBox;
       const title = commit.title()!;
       if (commitView === null) {
-        wordPane("patch", diffBox, title, commitWord(), column.focus === "diff", commit.error() !== null);
+        const border = paneTitleWords(title);
+        const roomy = diffBox.columns >= 3 && diffBox.rows >= 3;
+        log.open("patch", diffBox, roomy ? { bd: "s", t: border } : {});
+        const inner = roomy ? drawPane(frame, diffBox, { title, focused: column.focus === "diff" }) : diffBox;
+        const section = commit.section();
+        if (inner.rows > 0 && inner.columns > 0 && section !== null) {
+          layoutCommitSection(section, inner.columns, null);
+          let y = inner.y;
+          const bottom = inner.y + inner.rows;
+          for (const row of section.rows) {
+            if (y >= bottom) break;
+            const words = truncate(commitLineText(row, deps.clock()), inner.columns);
+            const style = row.role === "message" ? frame.styles.style({}) : frame.styles.style(frame.theme.muted);
+            text(frame, inner.x, y, words, style, inner);
+            log.line(words);
+            y++;
+          }
+          if (y < bottom) {
+            drawWord(frame, { x: inner.x, y, columns: inner.columns, rows: bottom - y }, commitWord(), log, commit.error() === null ? undefined : "bad");
+          }
+        }
         return;
       }
       if (column.focus === "files") commitView.focus = "tree";
