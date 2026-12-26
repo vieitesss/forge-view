@@ -6581,6 +6581,80 @@ test("the Code tab draws the whole screen with Files beside the README at 150 co
   `);
 });
 
+test("the Code tab draws the whole screen with a commit open at 126 columns", async () => {
+  const cachedReadme = readmeOf("# Cached README\n\nCached body.", "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const first = "a".repeat(40);
+  const second = "b".repeat(40);
+  const commits = [
+    { oid: first, abbreviatedOid: "aaaaaaa", headline: "First subject", author: "ada", committedDate: "2026-11-30T22:00:00.000Z", url: `https://github.com/acme/busy/commit/${first}`, message: "First subject", pullRequest: null },
+    { oid: second, abbreviatedOid: "bbbbbbb", headline: "Second subject", author: "grace", committedDate: "2026-11-30T23:00:00.000Z", url: `https://github.com/acme/busy/commit/${second}`, message: "Second subject", pullRequest: null },
+  ];
+  store.putCommitHistory("acme/busy", { sha: CODE_SHA, commits, nextCursor: null });
+  store.putCommitFiles("acme/busy", second, {
+    parent: null,
+    files: [{ path: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,2 +1,3 @@\n context\n+line" }],
+  });
+  const tree = treeOf(["src/", "src/app.ts", "README.md"]);
+  const screen = await openCode(NO_COMMITS, {
+    columns: 126,
+    rows: 42,
+    store,
+    cached: { head: BRANCH_HEAD, readme: cachedReadme, trees: { [CODE_SHA]: tree } },
+  });
+
+  screen.app.press("g");
+  screen.app.press("h");
+  screen.app.press("j");
+  screen.app.press("enter");
+  expect(screen.text()).toContain("commit bbbbbbb");
+  expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
+    "Home › acme/busy                                                                             main @ a1b2c3d · fetched just now
+     1 Code    2 PRs · open · 1    3 Issues · open · 0
+     ┏ H History ━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ commit bbbbbbb ─────────────────────────────────────────────────────────────────────┐
+     ┃aaaaaaa  First subject      2h ago┃ │▾ src/commit-only.ts                                                            +1 −0│
+     ┃bbbbbbb  Second subject     1h ago┃ │@@ -1,2 +1,3 @@                                                                      │
+     ┃                                  ┃ │   1    1  context                                                                   │
+     ┃                                  ┃ │        2 +line                                                                      │
+     ┃                                  ┃ │                                                                                     │
+     ┃                                  ┃ │                                                                                     │
+     ┃                                  ┃ │                                                                                     │
+     ┃                                  ┃ │                                                                                     │
+     ┃                                  ┃ │                                                                                     │
+     ┃                                  ┃ │                                                                                     │
+     ┃                                  ┃ │                                                                                     │
+     ┃                                  ┃ │                                                                                     │
+     ┃                                  ┃ │                                                                                     │
+     ┃                                  ┃ │                                                                                     │
+     ┃                                  ┃ │                                                                                     │
+     ┃                                  ┃ │                                                                                     │
+     ┃                                  ┃ │                                                                                     │
+     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ │                                                                                     │
+     ┌ F Files ─────────────────────────┐ │                                                                                     │
+     │                             +1 −0│ │                                                                                     │
+     │▾ src/                            │ │                                                                                     │
+     │    commit-only.ts           +1 −0│ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     │                                  │ │                                                                                     │
+     └──────────────────────────────────┘ └─────────────────────────────────────────────────────────────────────────────────────┘
+    ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    gr readme · enter diff · j/k move · d/u page · gg/G ends · tab · H history · o y link · R reload · / search · ? help · q back"
+  `);
+});
+
 test("Code says the files failed over the old tree when a moved head's tree fails", async () => {
   const oldReadme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
   const newReadme = readmeOf("# New\n\nNew body.", "README.md", NEXT_SHA);
