@@ -19,10 +19,12 @@ export async function commitTree(
   clock: Clock = systemClock,
 ): Promise<CommitTree | null> {
   const { id } = requireRepo(repo);
-  if (!store.trackedRepositories().includes(id)) return null;
+  const tracked = (): boolean => store.trackedRepositories().includes(id);
+  if (!tracked()) return null;
   const cached = store.getCommitTree(id, sha);
   if (cached !== null) return cached.value;
   const fresh = await fetchCommitTree(id, sha, transport, clock);
+  if (!tracked()) return null;
   store.putCommitTree(id, sha, fresh);
   return fresh;
 }
