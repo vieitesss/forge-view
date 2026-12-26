@@ -191,6 +191,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     clock: deps.clock,
     open: deps.open,
     redraw: deps.redraw,
+    emitNotice: deps.emitNotice,
     githubTransport: deps.githubTransport,
   });
   const unwatch = deps.poller.watchDefaultBranch(deps.repo, (check) => code.checked(check));
@@ -497,6 +498,7 @@ export function repoScreen(deps: RepoDeps): Screen {
       const tab = state.tab;
       const list = tab === "code" ? "open" : state.list[tab];
       const openFile = tab === "code" ? code.shownFile() : null;
+      const openCommit = tab === "code" ? code.shownCommit() : null;
       return {
         stack: {
           s: "repo",
@@ -505,6 +507,7 @@ export function repoScreen(deps: RepoDeps): Screen {
           ...(list === "open" ? {} : { list }),
           ...(tab === "code" || pane.focus() === "list" ? {} : { f: pane.focus() }),
           ...(openFile === null ? {} : { path: openFile.path, commit: openFile.commit }),
+          ...(openCommit === null ? {} : { commit: openCommit }),
         },
         panes: log.panes(),
       };

@@ -55,10 +55,13 @@ interface CodeHistory {
   retry(sha: string): void;
   /** Drops the list when the repository has no commits or is no longer tracked. */
   clear(): void;
-  /** Draws the pane, or the word that stands in its place while the page has none. */
-  draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null, focused?: boolean): void;
+  /** Draws the pane, or the word that stands in its place while the page has none. The commit whose
+   * Diff is open keeps a mark band on its row while the History is unfocused. */
+  draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null, focused?: boolean, activeOid?: string | null): void;
   /** Applies the commit list's keys. False when it is not one of them. */
   key(input: Key): boolean;
+  /** The commit under the cursor, when a page is loaded. */
+  commit(): HistoryCommit | null;
   /** `gg`: the cursor to the first row. */
   top(): true;
   /** The URL of the commit under the cursor, when a page is loaded. */
@@ -288,12 +291,12 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
 
   /** Draws one commit's row: sha, subject cut to the room, author when room beside the subject
    * remains, and the age pinned to the right edge. */
-  function drawCommit(frame: Frame, inner: Rect, commit: HistoryCommit, y: number, cursorHere: boolean, now: number, log: PaneSink): void {
+  function drawCommit(frame: Frame, inner: Rect, commit: HistoryCommit, y: number, cursorHere: boolean, marked: boolean, now: number, log: PaneSink): void {
     const { styles, theme } = frame;
-    const band = cursorHere ? { bg: palette().focusBg } : {};
+    const band = cursorHere ? { bg: palette().focusBg } : marked ? { bg: palette().markBg } : {};
     const paint = (input: Parameters<typeof styles.style>[0]): number => styles.style({ ...input, ...band });
     const row: Rect = { x: inner.x, y, columns: inner.columns, rows: 1 };
-    if (cursorHere) text(frame, inner.x, y, " ".repeat(inner.columns), paint({}), row);
+    if (cursorHere || marked) text(frame, inner.x, y, " ".repeat(inner.columns), paint({}), row);
     const age = ago(commit.committedDate, now);
     const ageX = inner.x + inner.columns - widthOf(age);
     const sha = commit.abbreviatedOid;
@@ -318,7 +321,7 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
     log.line(said, said === whole ? undefined : whole);
   }
 
-  function draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null, focused = false): void {
+  function draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null, focused = false, activeOid: string | null = null): void {
     const border = paneTitleWords(HISTORY_TITLE);
     const roomy = box.columns >= 3 && box.rows >= 3;
     log.open("hist", box, roomy ? { bd: "s", t: border } : {});
@@ -351,7 +354,7 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
       const now = deps.clock();
       const end = Math.min(loaded.commits.length, loaded.top + rowsHeight);
       for (let index = loaded.top; index < end; index += 1) {
-        drawCommit(frame, inner, loaded.commits[index]!, inner.y + index - loaded.top, focused && index === loaded.cursor, now, log);
+        drawCommit(frame, inner, loaded.commits[index]!, inner.y + index - loaded.top, focused && index === loaded.cursor, activeOid === loaded.commits[index]!.oid, now, log);
       }
       log.at({ cur: loaded.cursor, ...(loaded.top > 0 ? { sc: loaded.top } : {}) });
       if (roomy) {
@@ -372,5 +375,10 @@ export function createCodeHistory(deps: CodeHistoryDeps): CodeHistory {
     return loaded?.commits[loaded.cursor]?.url ?? null;
   }
 
-  return { sync, readAfterTree, retry, clear, draw, key, top, url };
+  /** The commit under the cursor, when a page is loaded. */
+  function commit(): HistoryCommit | null {
+    return loaded?.commits[loaded.cursor] ?? null;
+  }
+
+  return { sync, readAfterTree, retry, clear, draw, key, commit, top, url };
 }

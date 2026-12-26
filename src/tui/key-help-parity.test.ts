@@ -263,6 +263,11 @@ const build = async (columns: number): Promise<Tui> => {
     },
   ];
   store.putCommitHistory("acme/busy", { sha: HEAD.oid, commits, nextCursor: null });
+  // Cached files for the first commit, so enter opens its Diff without a GitHub read.
+  store.putCommitFiles("acme/busy", HEAD.oid, {
+    files: [{ path: "src/thing.ts", additions: 1, deletions: 1, patch: FILES[0]!.patch }],
+    parent: null,
+  });
   // A long cached blob so the open file answers its own scroll, wrap and sideways keys.
   store.putBlobContents("acme/busy", "app-sha", {
     kind: "text",
@@ -349,7 +354,24 @@ const STATES: readonly State[] = [
     name: "the Repository view's Code with the History pane focused",
     reach: ["r", "g", "h"],
     headings: ["Repository view", "Code", "Code, History focused"],
-    refused: FILES_KEYS,
+    // `enter` now opens the selected commit's Diff; `l` still works only in the Files tree.
+    refused: ["l"],
+  },
+  {
+    name: "the Repository view's Code with a commit open, keys in History",
+    reach: ["r", "g", "h", "enter"],
+    headings: ["Repository view", "Code", "Code, History focused"],
+    refused: ["l"],
+  },
+  {
+    name: "the Repository view's Code with a commit open, keys in the Diff",
+    reach: ["r", "g", "h", "enter", "g", "d"],
+    headings: ["Repository view", "Code", "Diff", "Diff, tree focused", "Diff, diff focused"],
+  },
+  {
+    name: "the Repository view's Code with a commit open, keys in its Files",
+    reach: ["r", "g", "h", "enter", "g", "f"],
+    headings: ["Repository view", "Code", "Code, Files focused", "Diff", "Diff, tree focused", "Diff, diff focused"],
   },
   {
     name: "the Repository view's Code with both left panes hidden",
