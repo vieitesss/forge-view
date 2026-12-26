@@ -9,7 +9,6 @@ import type { RefreshPoller } from "./screen.ts";
 
 export type FirstReadState =
   | { kind: "idle" }
-  | { kind: "reading"; sha: string }
   | { kind: "backed-off"; sha: string }
   | { kind: "failed"; sha: string; message: string };
 
@@ -31,7 +30,7 @@ export function createFirstRead<T>(
   let state: FirstReadState = { kind: "idle" };
   let wanted: string | null = null;
   let generation = 0;
-  let pending: Promise<void> | null = null;
+  let pending: { sha: string; run: Promise<void> } | null = null;
 
   function stoppedFor(): string | null {
     return state.kind === "backed-off" || state.kind === "failed" ? state.sha : null;
@@ -47,7 +46,7 @@ export function createFirstRead<T>(
       return Promise.resolve();
     }
     const mine = ++generation;
-    state = { kind: "reading", sha };
+    state = { kind: "idle" };
     const run = (async (): Promise<void> => {
       try {
         const value = await actions.read(sha, () => mine === generation && wanted === sha);
@@ -60,13 +59,12 @@ export function createFirstRead<T>(
         state = { kind: "failed", sha, message };
       } finally {
         if (mine === generation) {
-          if (state.kind === "reading") state = { kind: "idle" };
           pending = null;
           deps.redraw();
         }
       }
     })();
-    pending = run;
+    pending = { sha, run };
     return run;
   }
 
@@ -83,10 +81,10 @@ export function createFirstRead<T>(
       wanted = sha;
     },
     state: () => state,
-    reading: (sha: string) => state.kind === "reading" && state.sha === sha,
+    reading: (sha: string) => pending?.sha === sha,
     stoppedFor,
     forget,
-    pending: () => pending,
+    pending: () => pending?.run ?? null,
     start,
     clear,
   };

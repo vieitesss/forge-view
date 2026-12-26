@@ -4,6 +4,7 @@ import { createTestApp } from "tui";
 import { fakeClock } from "../fake-clock.ts";
 import { RateLimited, type GhRequest, type GhResponse, type GhTransport, type HistoryCommit } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
+import { createCodeFiles } from "./code-files.ts";
 import { createCodeHistory, HISTORY_TITLE } from "./code-history.ts";
 import { paneLog } from "./encode.ts";
 import { palette } from "./palette.ts";
@@ -465,4 +466,71 @@ test("a next page sends no request during a back-off, and a rate limit starts it
   app.press("G");
   expect(app.screen().join("\n")).toContain("Commit 13");
   expect(app.screen().join("\n")).not.toContain("could not load the history:");
+});
+
+const headUnderBackOff = async (
+  sync: (sha: string, ready: boolean) => void,
+  clock: ReturnType<typeof fakeClock>,
+  poll: ReturnType<typeof fakePoller>,
+  pending: Array<(response: GhResponse) => void>,
+): Promise<string> => {
+  const A = "a".repeat(40);
+  const B = "b".repeat(40);
+  sync(A, true);
+  expect(pending).toHaveLength(1);
+  poll.state.backedOffUntil = new Date(clock() + 60_000);
+  sync(B, true);
+  poll.state.backedOffUntil = null;
+  sync(A, true);
+  await flush();
+  expect(pending).toHaveLength(1);
+  return A;
+};
+
+test("an in-flight first page for a head is kept through a back-off and another head", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const pending: Array<(response: GhResponse) => void> = [];
+  const transport: GhTransport = async () => new Promise<GhResponse>((resolve) => pending.push(resolve));
+  const poll = fakePoller();
+  const history = createCodeHistory({ store, repo: "acme/busy", poller: poll.poller, clock, redraw: () => {}, githubTransport: transport });
+  const app = paneApp(history);
+  const A = await headUnderBackOff((sha, ready) => history.sync(sha, ready), clock, poll, pending);
+
+  pending.shift()!(pageAnswer([commitOf(A, "Head A", "ada", "2026-11-30T22:00:00.000Z")]));
+  await flush();
+  app.resize(60, 5);
+  expect(app.screen().join("\n")).toContain("Head A");
+  expect(pending).toHaveLength(0);
+});
+
+test("an in-flight first tree for a head is kept through a back-off and another head", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  const pending: Array<(response: GhResponse) => void> = [];
+  const transport: GhTransport = async () => new Promise<GhResponse>((resolve) => pending.push(resolve));
+  const poll = fakePoller();
+  const files = createCodeFiles({ store, repo: "acme/busy", poller: poll.poller, clock, redraw: () => {}, githubTransport: transport });
+  const app = createTestApp({
+    columns: 60,
+    rows: 5,
+    view: (frame) => {
+      files.draw(frame, { x: 0, y: 0, columns: 56, rows: 4 }, paneLog(), null, true);
+    },
+    keys: () => false,
+  });
+  await headUnderBackOff((sha, ready) => files.sync(sha, ready), clock, poll, pending);
+
+  pending.shift()!({
+    status: 200,
+    body: JSON.stringify({ tree: [{ path: "header.ts", mode: "100644", sha: "f".repeat(40), size: 12 }] }),
+    stderr: "",
+    headers: {},
+  });
+  await flush();
+  app.resize(60, 5);
+  expect(app.screen().join("\n")).toContain("header.ts");
+  expect(pending).toHaveLength(0);
 });
