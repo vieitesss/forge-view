@@ -64,3 +64,19 @@ test("an untracked repository makes no tree request", async () => {
   expect(await commitTree(store, "acme/widgets", SHA, transport)).toBeNull();
   expect(calls()).toBe(0);
 });
+
+test("a repository untracked while its tree is read caches nothing", async () => {
+  const store = openStore(":memory:");
+  store.track("acme/widgets");
+  let resolveRead: (response: GhResponse) => void = () => {};
+  const gate = new Promise<GhResponse>((resolve) => {
+    resolveRead = resolve;
+  });
+  const transport: GhTransport = async () => gate;
+  const read = commitTree(store, "acme/widgets", SHA, transport);
+  store.untrack("acme/widgets");
+  resolveRead(answer({ tree: [{ path: "src/a.ts", mode: "100644", sha: "file-sha", size: 12, type: "blob" }] }));
+
+  expect(await read).toBeNull();
+  expect(store.getCommitTree("acme/widgets", SHA)).toBeNull();
+});

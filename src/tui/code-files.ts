@@ -3,34 +3,20 @@
 
 import { text, wrap, type Frame, type Key, type Rect } from "tui";
 
-import type { Clock } from "../clock.ts";
 import { commitTree } from "../commit-tree.ts";
-import type { CommitTree, GhTransport, TreeEntry } from "../github/index.ts";
-import { RateLimited } from "../github/index.ts";
-import type { Store } from "../store/index.ts";
+import type { CommitTree, TreeEntry } from "../github/index.ts";
 import { drawPane, drawPaneMarks, drawWord, paneTitleWords, type TabTitle } from "./chrome.ts";
 import type { PaneSink } from "./encode.ts";
 import { buildTree, clamp, drawTreeRows, markOf, treeKey, treeRows, type TreeNode, type TreeRow, type TreeScroll } from "./file-tree.ts";
+import { createFirstRead, type CommitReadDeps } from "./first-read.ts";
 import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
-import type { RefreshPoller } from "./screen.ts";
 
 /** The Files pane's title on the Code tab, as `4` is the Item's. */
 export const FILES_TITLE: TabTitle = { number: "F", words: "Files" };
 
 const LOADING = "loading…";
 const SHORTENED = "GitHub shortened this list; some files are missing.";
-
-/** What the Files pane reads: the cache, the poller that takes a rate limit, and the transport and
- * clock the tree read runs through. */
-export interface CodeFilesDeps {
-  store: Store;
-  repo: string;
-  poller: RefreshPoller;
-  clock: Clock;
-  redraw: () => void;
-  githubTransport?: GhTransport;
-}
 
 /** The folder paths a merged row under `parentPath` stands for, from its first segment to its path. */
 function mergedPaths(parentPath: string, path: string): string[] {
@@ -93,14 +79,12 @@ export interface CodeFiles {
   top(): true;
 }
 
-export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
+export function createCodeFiles(deps: CommitReadDeps): CodeFiles {
+  const read = createFirstRead<CommitTree>(deps, {
+    read: (sha) => commitTree(deps.store, deps.repo, sha, deps.githubTransport, deps.clock),
+    adopt,
+  });
   let loaded: LoadedTree | null = null;
-  let failedFor: string | null = null;
-  let failedMessage: string | null = null;
-  let reading: string | null = null;
-  let pending: Promise<void> | null = null;
-  let wanted: string | null = null;
-  let generation = 0;
 
   const isTracked = (): boolean => deps.store.trackedRepositories().includes(deps.repo);
 
@@ -148,8 +132,7 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
       scroll: { cursor, top, page: before?.scroll.page ?? 1 },
       truncated: tree.truncated,
     };
-    failedFor = null;
-    failedMessage = null;
+    read.forget();
   }
 
   /** Adopts the cached tree for `sha` when there is one; true when it did. */
@@ -160,69 +143,31 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
     return true;
   }
 
-  function startRead(sha: string): Promise<void> {
-    if (deps.poller.status().backedOffUntil !== null) {
-      // No tree request leaves while the poller is backed off. Remember the tree wants a read so
-      // the first head check after the back-off retries it.
-      if (failedFor !== sha) {
-        failedFor = sha;
-        failedMessage = null;
-      }
-      return Promise.resolve();
-    }
-    const mine = ++generation;
-    reading = sha;
-    failedFor = null;
-    failedMessage = null;
-    const run = (async (): Promise<void> => {
-      try {
-        const tree = await commitTree(deps.store, deps.repo, sha, deps.githubTransport, deps.clock);
-        if (mine !== generation || wanted !== sha || tree === null) return;
-        adopt(sha, tree);
-      } catch (failure) {
-        if (mine !== generation || wanted !== sha) return;
-        if (failure instanceof RateLimited) deps.poller.backOff(failure);
-        failedFor = sha;
-        failedMessage = failure instanceof Error ? failure.message : String(failure);
-      } finally {
-        if (mine === generation) {
-          reading = null;
-          pending = null;
-          deps.redraw();
-        }
-      }
-    })();
-    pending = run;
-    return run;
-  }
-
   function sync(headSha: string | null, ready: boolean): void {
-    wanted = headSha;
+    read.want(headSha);
     if (headSha === null || !isTracked()) return;
-    if (loaded?.sha === headSha || reading === headSha) return;
+    if (loaded?.sha === headSha || read.reading(headSha)) return;
     if (adoptCached(headSha)) return;
-    if (ready && failedFor !== headSha) void startRead(headSha);
+    if (ready && read.stoppedFor() !== headSha) void read.start(headSha);
   }
 
   function readAfterReadme(sha: string): Promise<void> {
-    wanted = sha;
+    read.want(sha);
     if (!isTracked()) return Promise.resolve();
     if (loaded?.sha === sha) {
-      failedFor = null;
-      failedMessage = null;
+      read.forget();
       return Promise.resolve();
     }
     if (adoptCached(sha)) return Promise.resolve();
-    if (reading !== sha) return startRead(sha);
-    return pending ?? Promise.resolve();
+    if (!read.reading(sha)) return read.start(sha);
+    return read.pending() ?? Promise.resolve();
   }
 
   function retry(sha: string): void {
-    if (failedFor !== sha) return;
-    wanted = sha;
+    if (read.stoppedFor() !== sha) return;
+    read.want(sha);
     if (loaded?.sha === sha) {
-      failedFor = null;
-      failedMessage = null;
+      read.forget();
       deps.redraw();
       return;
     }
@@ -230,17 +175,12 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
       deps.redraw();
       return;
     }
-    if (reading !== sha) void startRead(sha);
+    if (!read.reading(sha)) void read.start(sha);
   }
 
   function clear(): void {
-    generation += 1;
+    read.clear();
     loaded = null;
-    failedFor = null;
-    failedMessage = null;
-    reading = null;
-    pending = null;
-    wanted = null;
   }
 
   function key(input: Key, open?: (entry: TreeEntry, path: string) => void): boolean {
@@ -281,17 +221,19 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
       drawWord(frame, inner, baseWord, log);
       return;
     }
+    const readState = read.state();
+    const wanted = read.wanted();
     if (loaded === null) {
-      if (failedFor !== null && failedFor === wanted && failedMessage !== null) {
-        drawWord(frame, inner, `could not load the files: ${failedMessage}`, log, "bad");
+      if (readState.kind === "failed" && readState.sha === wanted) {
+        drawWord(frame, inner, `could not load the files: ${readState.message}`, log, "bad");
       } else {
         drawWord(frame, inner, LOADING, log);
       }
       return;
     }
     const notes: { words: string; tone: "bad" | "wait" }[] = [];
-    if (failedFor !== null && failedFor === wanted && loaded.sha !== wanted && failedMessage !== null) {
-      notes.push({ words: `could not load the files: ${failedMessage}`, tone: "bad" });
+    if (readState.kind === "failed" && readState.sha === wanted && loaded.sha !== wanted) {
+      notes.push({ words: `could not load the files: ${readState.message}`, tone: "bad" });
     }
     if (loaded.truncated) notes.push({ words: SHORTENED, tone: "wait" });
     const noteLines = notes
@@ -321,7 +263,7 @@ export function createCodeFiles(deps: CodeFilesDeps): CodeFiles {
 
   return {
     loadedSha: () => loaded?.sha ?? null,
-    settled: (sha) => loaded?.sha === sha || failedFor === sha,
+    settled: (sha) => loaded?.sha === sha || read.stoppedFor() === sha,
     entry: (path) => loaded?.entries.get(path) ?? null,
     loadedTruncated: () => loaded?.truncated ?? false,
     sync,
