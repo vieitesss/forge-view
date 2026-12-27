@@ -81,7 +81,7 @@ The Screen for one Tracked Repository, with Code, PRs and Issues tabs. Code show
 _Avoid_: Repo view, repo page
 
 **Code**:
-The Repository view's tab that shows the default branch: its README, files and history.
+The Repository view's tab that shows the default branch: its README, files and history. It has two columns at every width: History over Files on the left, and on the right one pane showing the README, an open file, or an open commit with its message and Diff.
 
 **Default branch**:
 The branch GitHub names as a Tracked Repository's default; the Repository view shows it as GitHub holds it.
