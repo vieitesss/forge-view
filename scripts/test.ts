@@ -47,6 +47,12 @@ const failedTest = (line: string): string | null => {
   return COLOURED_FAIL.test(line) ? Bun.stripANSI(line.replace(COLOURED_FAIL, "(fail)")) : null;
 };
 
+/** What bun writes in place of `(pass)` when colour is on, up to the test's name. */
+const COLOURED_PASS = /^\x1b\[0m\x1b\[32m✓\x1b\[0m(?=\x1b\[0m\x1b\[1m | \x1b\[0m)/;
+
+/** Whether `line` reports a passed test. */
+const isPassed = (line: string): boolean => line.startsWith("(pass) ") || COLOURED_PASS.test(line);
+
 /** Whether `line`, without colour, heads an error thrown outside any test. */
 const isUnhandled = (line: string): boolean => line.startsWith("# Unhandled error between tests");
 
@@ -110,8 +116,8 @@ const blockFailed = (lines: string[]): boolean =>
   });
 
 /**
- * The full blocks of the files that failed, then bun's counts. Falls back to the whole output when
- * no file block names a failure, so a failure outside a file is never hidden.
+ * The blocks of the files that failed, less their passed tests, then bun's counts. Falls back to
+ * the whole output when no file block names a failure, so a failure outside a file is never hidden.
  */
 const failureOutput = (output: string): string => {
   const { body, counts } = splitCounts(output);
@@ -132,7 +138,7 @@ const failureOutput = (output: string): string => {
   while (kept.at(-1)?.trim() === "") kept.pop();
   for (const block of failed) {
     if (kept.length > 0) kept.push("");
-    const lines = [...block.lines];
+    const lines = block.lines.filter((line) => !isPassed(line));
     while (lines.at(-1)?.trim() === "") lines.pop();
     kept.push(block.header, ...lines);
   }

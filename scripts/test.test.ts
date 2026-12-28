@@ -177,7 +177,13 @@ test("a coloured failed run names the same failures as a plain one", async () =>
 describe("outer", () => { test("times out", async () => { await new Promise(() => {}); }, 10); });`,
     "a.test.ts",
   );
-  const throws = testFile('test("✗ throws", () => { throw new Error("no"); });', "b.test.ts");
+  const throws = testFile(
+    `import { describe } from "bun:test";
+test("✗ throws", () => { throw new Error("no"); });
+test("passes", () => {});
+describe("outer", () => { test("passes nested", () => {}); });`,
+    "b.test.ts",
+  );
   const unhandled = testFile('import "./missing";', "y.test.ts");
   let output = "";
   await withColour(async () => {
@@ -188,6 +194,7 @@ describe("outer", () => { test("times out", async () => { await new Promise(() =
     ).toBe(1);
   });
   expect(output).toContain("\x1b[31m✗\x1b[0m");
+  expect(output).not.toContain("\x1b[32m✓\x1b[0m");
   expect(output).toContain("a.test.ts:");
   expect(output).toContain("this test timed out after 10ms.");
   const closing = output.slice(output.lastIndexOf("test: bun test exited"));
@@ -223,7 +230,7 @@ test("a passing test that prints ✗ in a coloured run is not reported as failed
   expect(closing).toMatch(/^test: bun test exited 1\. Failures:\n {2}\(fail\) fails[^\n]*\n$/);
 }, 15_000);
 
-test("a failed run prints each failing file in full and the counts", async () => {
+test("a failed run prints each failing file without its passed tests, and the counts", async () => {
   let output = "";
   const failing = testFile(
     'test("fails", () => { throw new Error("no"); });\ntest("passes in the failing file", () => {});',
@@ -240,7 +247,7 @@ test("a failed run prints each failing file in full and the counts", async () =>
   });
   expect(output).toContain("a.test.ts:");
   expect(output).toContain("(fail) fails");
-  expect(output).toContain("(pass) passes in the failing file");
+  expect(output).not.toContain("(pass)");
   expect(output).toContain("y.test.ts:");
   expect(output).toContain("# Unhandled error between tests");
   expect(output).toContain("Cannot find module './missing'");
