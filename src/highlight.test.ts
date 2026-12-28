@@ -62,6 +62,17 @@ test("a TypeScript block comes back as the same text, one colour per scheme", as
   expect(colours(block, "light")).not.toEqual(colours(block, "dark"));
 });
 
+test("Blood, whose grammar is this repository's own copy, is coloured in a file and in a fence", async () => {
+  const text = ['/// Greets.', 'pub fn greet(name: str) -> str {', '  "hello ${name}"', "}"].join("\n");
+  const block = await chunkOf("src/greet.blood", text);
+
+  expect(block.map((line) => line.map((token) => token.text).join("")).join("\n")).toBe(text);
+  // The comment, the keyword, the function's name and the string each have a colour of their own.
+  const colourOf = (word: string): string => block.flat().find((token) => token.text.includes(word))!.light;
+  expect(new Set(["Greets", "fn", "greet", "hello"].map(colourOf)).size).toBe(4);
+  expect(await ready(() => highlightFence("blood", text))).toEqual(block);
+});
+
 test("a fenced block is tokenised once, however many frames ask for it", async () => {
   const text = SNIPPET.join("\n");
   const first = await ready(() => highlightFence("ts", text));

@@ -66,6 +66,7 @@ const LANGUAGES = {
   lua: () => import("shiki/langs/lua.mjs"),
   hcl: () => import("shiki/langs/hcl.mjs"),
   graphql: () => import("shiki/langs/graphql.mjs"),
+  blood: () => import("./grammars/blood/index.ts"),
 } as const;
 
 type Language = keyof typeof LANGUAGES;
@@ -128,6 +129,7 @@ const EXTENSIONS = new Map<string, Language>([
   ["tf", "hcl"],
   ["graphql", "graphql"],
   ["gql", "graphql"],
+  ["blood", "blood"],
 ]);
 
 /** The names a fence gives its language in full, which no extension spells: a body writes
