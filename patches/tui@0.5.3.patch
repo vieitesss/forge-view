@@ -1,0 +1,33 @@
+diff --git a/dist/markdown/markdown.js b/dist/markdown/markdown.js
+index ec83f64f0152acbae9460b49f6114140f05f4545..f710709f75aae71cb7ad52fdfed9ed33cd683bb5 100644
+--- a/dist/markdown/markdown.js
++++ b/dist/markdown/markdown.js
+@@ -590,7 +590,7 @@ function linkAt(source, open, label, ahead) {
+         : null;
+ }
+ /**
+- * Draws a link or image: its text links to the address, and the address follows in muted text.
++ * Draws a link or image: its text links to the address, kept for the terminal to open.
+  * With no text, the address is the linked text. A `#fragment` has no target.
+  */
+ function emitLink(link, flags, out, depth) {
+@@ -613,9 +613,6 @@ function emitLink(link, flags, out, depth) {
+             piece.url = url;
+         }
+     }
+-    if (url !== label) {
+-        out.push({ text: ` (${url})`, flags: flags | MUTED });
+-    }
+ }
+ /**
+  * The inline parts of a paragraph: code spans, strong and emphasis with `*` or `_`, `~~`
+@@ -874,7 +871,8 @@ function paragraphs(lines) {
+  * Turns Markdown into rows of styled text that fit a width, for a chat's messages or a document.
+  * It reads what agents write: paragraphs, headings, lists and task lists, quotes, code blocks,
+  * tables, rules, and the inline code, strong, emphasis, strikethrough and links in them. A link
+- * shows its address after its text. Each source is laid out once for each width it's drawn at.
++ * shows its text, with its address kept for the terminal to open. Each source is laid out once for
++ * each width it's drawn at.
+  * Its styles come from `theme`: pass the frame's, `frame.theme`, to match the app.
+  * @experimental
+  */

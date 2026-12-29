@@ -22,9 +22,9 @@
   },
   "dependencies": {
     "shiki": "4.6.1",
-    "tui": "0.2.1"
+    "tui": "0.5.3"
   },
   "patchedDependencies": {
-    "tui@0.2.1": "patches/tui@0.2.1.patch"
+    "tui@0.5.3": "patches/tui@0.5.3.patch"
   }
 }
