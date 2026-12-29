@@ -129,6 +129,12 @@ test("a table draws its columns parted by bars, with no box around it and no rul
   expect(screen.map((line) => line.trimEnd()).filter(Boolean)).toEqual(["a │ b", "──┼──", "1 │ 2", "3 │ 4"]);
 });
 
+test("a paragraph wraps at a no-break space as at any other", () => {
+  const { screen } = show("aaaa bbbb\u00a0cccc dddd", 10);
+
+  expect(screen.map((line) => line.trimEnd()).filter(Boolean)).toEqual(["aaaa bbbb", "cccc dddd"]);
+});
+
 test("a ```diff block draws each line the way GitHub does", () => {
   for (const columns of [60, 30]) {
     const { app, screen, rowOf, band } = show(DIFF, columns);

@@ -934,7 +934,8 @@ export function markdownLines(): Lay {
     if (known !== undefined) return known;
     let body = bodies.get(source);
     if (body === undefined) {
-      body = htmlToMarkdown(source);
+      // `tui` keeps the words beside a no-break space on one row; a body wraps there.
+      body = htmlToMarkdown(source).replaceAll("\u00a0", " ");
       remember(bodies, source, body);
     }
     const layout = layoutBody(markdown, body, frame, columns, wrap, readings);
