@@ -1,8 +1,16 @@
 diff --git a/dist/markdown/markdown.js b/dist/markdown/markdown.js
-index ec83f64f0152acbae9460b49f6114140f05f4545..f710709f75aae71cb7ad52fdfed9ed33cd683bb5 100644
+index ec83f64f0152acbae9460b49f6114140f05f4545..3ae06239958fd5eba71e4b6a6c08f7a9906affc9 100644
 --- a/dist/markdown/markdown.js
 +++ b/dist/markdown/markdown.js
-@@ -590,7 +590,7 @@ function linkAt(source, open, label, ahead) {
+@@ -141,6 +141,7 @@ function completeTag(line) {
+  * CommonMark rules end at a blank line.
+  */
+ function htmlKind(line) {
++    return null; // No line starts an HTML block: a tag is text.
+     const raw = HTML_RAW ?? (HTML_RAW = /^ {0,3}<(script|pre|style|textarea)(?:\s|>|$)/i);
+     const rawMatch = raw.exec(line);
+     if (rawMatch) {
+@@ -590,7 +591,7 @@ function linkAt(source, open, label, ahead) {
          : null;
  }
  /**
@@ -11,7 +19,7 @@ index ec83f64f0152acbae9460b49f6114140f05f4545..f710709f75aae71cb7ad52fdfed9ed33
   * With no text, the address is the linked text. A `#fragment` has no target.
   */
  function emitLink(link, flags, out, depth) {
-@@ -613,9 +613,6 @@ function emitLink(link, flags, out, depth) {
+@@ -613,9 +614,6 @@ function emitLink(link, flags, out, depth) {
              piece.url = url;
          }
      }
@@ -21,7 +29,16 @@ index ec83f64f0152acbae9460b49f6114140f05f4545..f710709f75aae71cb7ad52fdfed9ed33
  }
  /**
   * The inline parts of a paragraph: code spans, strong and emphasis with `*` or `_`, `~~`
-@@ -874,7 +871,8 @@ function paragraphs(lines) {
+@@ -818,7 +816,7 @@ function inline(source, flags, out, depth = 0) {
+                 index = plainEnd + 1;
+                 continue;
+             }
+-            const end = table.tagEnd[index + 1] ?? -1;
++            const end = -1; // No inline tag is read: it stays text.
+             if (end >= 0) {
+                 const inner = source.slice(index + 1, end);
+                 if (isTag(inner)) {
+@@ -874,7 +872,8 @@ function paragraphs(lines) {
   * Turns Markdown into rows of styled text that fit a width, for a chat's messages or a document.
   * It reads what agents write: paragraphs, headings, lists and task lists, quotes, code blocks,
   * tables, rules, and the inline code, strong, emphasis, strikethrough and links in them. A link

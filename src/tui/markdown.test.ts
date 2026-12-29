@@ -111,6 +111,12 @@ test("a link whose text is only whitespace draws its address, so it still shows 
   }
 });
 
+test("a tag the body conversion leaves alone draws as the text it is, inline or on a line of its own", () => {
+  const { screen } = show('<custom-el>\n**hello**\n</custom-el>\n\nUse <x-a id="1">this</x-a> here.', 60);
+
+  expect(screen.map((line) => line.trimEnd()).filter(Boolean)).toEqual(["<custom-el> hello </custom-el>", 'Use <x-a id="1">this</x-a> here.']);
+});
+
 test("a ```diff block draws each line the way GitHub does", () => {
   for (const columns of [60, 30]) {
     const { app, screen, rowOf, band } = show(DIFF, columns);
