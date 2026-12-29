@@ -1,5 +1,5 @@
 diff --git a/dist/markdown/markdown.js b/dist/markdown/markdown.js
-index ec83f64f0152acbae9460b49f6114140f05f4545..3ae06239958fd5eba71e4b6a6c08f7a9906affc9 100644
+index ec83f64f0152acbae9460b49f6114140f05f4545..2742dd383b1fec3fd803bfef65b1d85c143e162c 100644
 --- a/dist/markdown/markdown.js
 +++ b/dist/markdown/markdown.js
 @@ -141,6 +141,7 @@ function completeTag(line) {
@@ -29,6 +29,17 @@ index ec83f64f0152acbae9460b49f6114140f05f4545..3ae06239958fd5eba71e4b6a6c08f7a9
  }
  /**
   * The inline parts of a paragraph: code spans, strong and emphasis with `*` or `_`, `~~`
+@@ -784,8 +782,8 @@ function inline(source, flags, out, depth = 0) {
+             index += run;
+             continue;
+         }
+-        if (char === "[" || (char === "!" && source[index + 1] === "[")) {
+-            const open = char === "[" ? index : index + 1;
++        if (char === "[") {
++            const open = index; // An image's ! is text before its link.
+             const label = spotAt(ahead.label, source, open + 1);
+             const link = label >= 0 ? linkAt(source, open, label, ahead) : null;
+             if (link) {
 @@ -818,7 +816,7 @@ function inline(source, flags, out, depth = 0) {
                  index = plainEnd + 1;
                  continue;

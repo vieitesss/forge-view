@@ -117,6 +117,12 @@ test("a tag the body conversion leaves alone draws as the text it is, inline or 
   expect(screen.map((line) => line.trimEnd()).filter(Boolean)).toEqual(["<custom-el> hello </custom-el>", 'Use <x-a id="1">this</x-a> here.']);
 });
 
+test("an image draws as its ! and its text, so it does not read as a link", () => {
+  const { screen } = show("See ![a diagram](https://x.test/img.png) here.", 60);
+
+  expect(screen[0]?.trimEnd()).toBe("See !a diagram here.");
+});
+
 test("a ```diff block draws each line the way GitHub does", () => {
   for (const columns of [60, 30]) {
     const { app, screen, rowOf, band } = show(DIFF, columns);
