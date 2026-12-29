@@ -123,6 +123,12 @@ test("an image draws as its ! and its text, so it does not read as a link", () =
   expect(screen[0]?.trimEnd()).toBe("See !a diagram here.");
 });
 
+test("a table draws its columns parted by bars, with no box around it and no rule between its rows", () => {
+  const { screen } = show("| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |", 40);
+
+  expect(screen.map((line) => line.trimEnd()).filter(Boolean)).toEqual(["a │ b", "──┼──", "1 │ 2", "3 │ 4"]);
+});
+
 test("a ```diff block draws each line the way GitHub does", () => {
   for (const columns of [60, 30]) {
     const { app, screen, rowOf, band } = show(DIFF, columns);

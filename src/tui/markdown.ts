@@ -919,7 +919,7 @@ export function markdownLines(): Lay {
    * for the frame the next piece lands on, reads on where the last frame left. */
   let readings = new Map<string, Readings>();
   return (frame, source, columns, wrap = true) => {
-    markdown ??= createMarkdown(frame.styles, frame.theme);
+    markdown ??= createMarkdown(frame.styles, frame.theme, { tables: { border: "open" } });
     const paletteNow = palette();
     if (scheme !== paletteNow) {
       scheme = paletteNow;
