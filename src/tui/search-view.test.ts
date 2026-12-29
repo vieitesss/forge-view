@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createTestApp, text, type Frame, type Key } from "tui";
+import { createKeyReader, createTestApp, text, type Frame, type Key } from "tui";
 
 import { EPOCH } from "../fake-clock.ts";
 import { search, type SearchIndex, type SearchItem } from "../search.ts";
@@ -433,6 +433,16 @@ test("ctrl-w deletes the word before the caret while the results have the keys",
   // The rest of the results' keys are the results': a letter is still a key, not a letter.
   shown.app.type("j");
   expect(shown.state().query).toBe("");
+});
+
+test("a terminal that sends Backspace as the byte 0x08 still deletes, a word of it with alt", () => {
+  const typed = (query: string, bytes: string): string => {
+    const state = { ...EMPTY_SEARCH, query, caret: query.length };
+    return key(state, createKeyReader().read(bytes)[0]!, search(index, query)).state.query;
+  };
+
+  expect(typed("token refresh", "\x08")).toBe("token refres");
+  expect(typed("token refresh", "\x1b\x08")).toBe("token ");
 });
 
 test("backspace deletes before the caret, not at the end of the query", () => {

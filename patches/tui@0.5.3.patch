@@ -59,3 +59,16 @@ index ec83f64f0152acbae9460b49f6114140f05f4545..2742dd383b1fec3fd803bfef65b1d85c
   * Its styles come from `theme`: pass the frame's, `frame.theme`, to match the app.
   * @experimental
   */
+diff --git a/dist/terminal/keys.js b/dist/terminal/keys.js
+index 8b7c47637d70b84b94b2d59670c946d64cc1fd91..763b0c1b6979e9415920257e80fdb3cb1686bdb3 100644
+--- a/dist/terminal/keys.js
++++ b/dist/terminal/keys.js
+@@ -79,7 +79,7 @@ function controlKey(code, alt) {
+     if (code === 0x09) {
+         return key("tab", "", modifiers);
+     }
+-    if (code === 0x7f) {
++    if (code === 0x7f || code === 0x08) {
+         return key("backspace", "", modifiers);
+     }
+     if (code === 0x00) {
