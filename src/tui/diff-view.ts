@@ -656,7 +656,7 @@ export function clickPatch(view: DiffView, row: number): ClickedRow | null {
   view.diff.held = on.whole;
   view.diff.cursor = on.line;
   const clicked = rowWords(view, on.line);
-  const drag = view.notes !== null && isCode(diffLines(view)[on.line]!) ? { drag: lineDrag(on.line, clicked) } : {};
+  const drag = isCode(diffLines(view)[on.line]!) ? { drag: lineDrag(on.line, clicked) } : {};
   return { row: clicked, again: "enter", ...drag };
 }
 
