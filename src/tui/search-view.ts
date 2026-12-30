@@ -72,9 +72,10 @@ interface Recall {
 /** Search with nothing typed and nothing focused: the state Search opens on. */
 export const EMPTY_SEARCH: SearchState = { query: "", caret: 0, cursor: null, focus: "query", top: 0, halfG: false, page: 1, recall: null };
 
-/** One result row: a hit Search found, the offer to track a repository, or the clone a path query
+/** One row: a past query, a hit Search found, the offer to track a repository, or the clone a path query
  * names. The offer and the clone are the row-only states Search itself returns apart from its hits. */
 export type SearchRow =
+  | { kind: "past"; query: string }
   | SearchHit
   | { kind: "untracked"; ref: UntrackedRef }
   | { kind: "clone"; clone: CloneRef };
@@ -116,7 +117,8 @@ type SearchLine =
   | { kind: "heading"; label: string; count: number }
   | { kind: "row"; row: SearchRow; index: number };
 
-/** What the overlay draws, top to bottom: the open row, then every group that has rows. */
+/** What the overlay draws, top to bottom: the past queries, the open row, then every group that has
+ * rows. */
 function searchLines(groups: SearchGroups): SearchLine[] {
   const lines: SearchLine[] = [];
   // The offer to track a repository stands alone: it is the only row the query has. A path query's
@@ -124,15 +126,19 @@ function searchLines(groups: SearchGroups): SearchLine[] {
   if (groups.clone) return [{ kind: "row", row: { kind: "clone", clone: groups.clone }, index: 0 }];
   if (groups.untracked) return [{ kind: "row", row: { kind: "untracked", ref: groups.untracked }, index: 0 }];
   let index = 0;
-  if (groups.open) lines.push({ kind: "row", row: groups.open, index: index++ });
-  for (const [label, hitsOf] of GROUP_LABELS) {
-    const hits = hitsOf(groups);
-    if (!hits.length) continue;
-    // A blank line between groups, so every heading opens its own block.
+  // A blank line between blocks, so every heading opens its own.
+  const gap = (): void => {
     if (lines.length) lines.push({ kind: "blank" });
-    lines.push({ kind: "heading", label, count: hits.length });
-    for (const hit of hits) lines.push({ kind: "row", row: hit, index: index++ });
-  }
+  };
+  const group = (label: string, rows: readonly SearchRow[]): void => {
+    if (!rows.length) return;
+    gap();
+    lines.push({ kind: "heading", label, count: rows.length });
+    for (const row of rows) lines.push({ kind: "row", row, index: index++ });
+  };
+  group("Past queries", groups.past.map((query) => ({ kind: "past", query })));
+  if (groups.open) lines.push({ kind: "row", row: groups.open, index: index++ });
+  for (const [label, hitsOf] of GROUP_LABELS) group(label, hitsOf(groups));
   return lines;
 }
 
@@ -153,7 +159,7 @@ export function searchLineCount(groups: SearchGroups): number {
 }
 
 /** What a row names, for the keys that act on it. */
-const refOf = (row: Exclude<SearchRow, { kind: "clone" }>): SearchRef => {
+const refOf = (row: Exclude<SearchRow, { kind: "clone" | "past" }>): SearchRef => {
   if (row.kind === "untracked") return { repo: row.ref.repo, number: row.ref.number };
   if (row.kind === "repo" || row.kind === "local") return { repo: row.repo, number: null };
   return { repo: row.repo, number: row.number };
@@ -176,6 +182,7 @@ const codesOf = (hit: SearchItem): string =>
 /** The row's label: an Item's short repository and number, a repository's name, or a Local branch's
  * branch name. */
 const labelOf = (row: SearchRow): string => {
+  if (row.kind === "past") return row.query;
   if (row.kind === "untracked") return row.ref.repo;
   if (row.kind === "clone") return row.clone.tracked ? `Tracked clone ${row.clone.path}` : `Track this clone ${row.clone.path}`;
   if (row.kind === "repo") return row.repo;
@@ -196,6 +203,7 @@ const rightOf = (row: SearchRow, now: number): string => {
 
 /** What `enter` does on each row, in words for the footer. */
 function enterWords(row: SearchRow): string {
+  if (row.kind === "past") return "enter put it in the query";
   if (row.kind === "untracked") return `enter track ${row.ref.repo} and open its repo view`;
   if (row.kind === "clone") return row.clone.tracked ? `enter say it is tracked` : `enter track clone ${row.clone.path}`;
   if (row.kind === "repo") return `enter open ${row.repo}`;
@@ -384,6 +392,12 @@ function drawResults(
     if (focused) text(frame, inner.x, y, " ".repeat(inner.columns), paint({}), inner);
 
     if (row.kind === "untracked" || row.kind === "clone") continue;
+    if (row.kind === "past") {
+      const shownQuery = truncate(row.query, Math.max(0, inner.x + inner.columns - 2 - labelX));
+      text(frame, labelX, y, shownQuery, paint({ bold: focused }), inner);
+      log?.line(["past", shownQuery], shownQuery === row.query ? undefined : row.query);
+      continue;
+    }
     // The row's mark: an Item's own state, the open row's own, or the repository's octicon.
     const mark = row.kind === "open" ? OPEN_MARK : isItemHit(row) ? drawn(itemMark(row)) : null;
     if (row.kind === "repo") text(frame, inner.x + 2, y, NF.repo, paint({}), inner);
@@ -502,7 +516,7 @@ function drawUntracked(frame: Frame, inner: Rect, ref: UntrackedRef, log?: PaneS
 const plainAlone = (input: Key): boolean => !input.ctrl && !input.alt && input.alone;
 
 /** What `enter` opens, or the offer to track, for the row under the cursor. */
-function enterIntent(row: SearchRow): SearchIntent | null {
+function enterIntent(row: Exclude<SearchRow, { kind: "past" }>): SearchIntent | null {
   if (row.kind === "clone") {
     return row.clone.tracked ? { trackedClone: row.clone.path } : { trackClone: row.clone.path };
   }
@@ -514,6 +528,7 @@ function enterIntent(row: SearchRow): SearchIntent | null {
 
 /** What a result key asks for on its row: nothing where the row has nothing to act on. */
 function rowIntent(row: SearchRow, typed: string): SearchIntent | null {
+  if (row.kind === "past") return null;
   if (row.kind === "clone") {
     return typed === "x" && row.clone.tracked ? { untrackClone: row.clone.path } : null;
   }
@@ -614,6 +629,12 @@ export function key(state: SearchState, input: Key, groups: SearchGroups): Searc
   const edited = (edit: Edit): SearchState =>
     edit.reason === "input-change" ? typed(edit.value, edit.cursor) : change({ caret: edit.cursor });
 
+  /** `enter` on the row: a past query goes into the query row, as if typed, and opens nothing. */
+  const enter = (): SearchKeyAnswer => {
+    if (row?.kind === "past") return answer({ ...typed(row.query), focus: "query" });
+    return answer(base, row ? enterIntent(row) : null);
+  };
+
   if (input.name === "escape" || (input.ctrl && input.text === "c")) return answer(base, { close: true });
   if (input.ctrl && input.text === "r") return answer(base, { recall: true });
   if (input.name === "tab") return answer(change({ focus: base.focus === "query" ? "results" : "query" }));
@@ -646,10 +667,10 @@ export function key(state: SearchState, input: Key, groups: SearchGroups): Searc
     if (plain && input.text === "/") return answer(change({ focus: "query" }));
     const moved = movedTo(cursor, base.page, input, last);
     if (moved !== null) return answer(move(moved === "last" ? last : moved));
-    if (plain && input.text === "l") return answer(base, row ? enterIntent(row) : null);
+    if (plain && input.text === "l") return enter();
   }
 
-  if (input.name === "enter") return answer(base, row ? enterIntent(row) : null);
+  if (input.name === "enter") return enter();
   if (base.focus === "results" && plainAlone(input) && row) return answer(base, rowIntent(row, input.text));
   return answer(base);
 }

@@ -1523,3 +1523,78 @@ test("a recall reads the store when it starts, so a query added after Search ope
   tui.store.rememberQuery("three", "acme/busy");
   expect(queryRow(await tui.press("ctrl+r"))).toBe("three▉");
 });
+
+/** The rows under the `Past queries` heading, down to the blank line or the border that ends them. */
+const pastRows = (screen: string): string[] => {
+  const lines = screen.split("\n").map((line) => /┃(.*)┃/.exec(line)?.[1]?.trim() ?? "");
+  const head = lines.findIndex((line) => line.startsWith("Past queries"));
+  if (head < 0) return [];
+  const end = lines.indexOf("", head + 1);
+  return lines.slice(head + 1, end < 0 ? lines.length : end).filter(Boolean);
+};
+
+const footerOf = (screen: string): string => screen.split("\n").at(-1) ?? "";
+
+/** A busy TUI that remembers `queries`, the last of them the latest. */
+const withPast = async (queries: readonly string[], size: { columns?: number; rows?: number } = {}): Promise<Tui> => {
+  const tui = await busy(size);
+  for (const query of queries) tui.store.rememberQuery(query, "acme/busy");
+  return tui;
+};
+
+const SEVEN = ["one", "two", "three", "four", "five", "six", "seven"];
+
+test("with nothing typed, or only spaces, Search shows the latest five past queries", async () => {
+  const tui = await withPast(SEVEN);
+  await tui.text();
+
+  const opened = await tui.press("/");
+  expect(pastRows(opened)).toEqual(["seven", "six", "five", "four", "three"]);
+  expect(opened).not.toContain("type to search");
+  expect(opened).not.toContain("results ┓");
+  expect(footerOf(opened)).toContain("enter put it in the query");
+
+  expect(pastRows(await tui.type("  "))).toEqual(["seven", "six", "five", "four", "three"]);
+});
+
+test("`enter` or `l` on a past query puts it in the query row, opening and remembering nothing", async () => {
+  const tui = await withPast(["Epic", "the thing"]);
+  await tui.press("/");
+
+  // Only past queries: the cursor is on the latest.
+  const put = await tui.press("enter");
+  expect(queryRow(put)).toBe("the thing▉");
+  expect(footerOf(put)).toContain("enter open busy#7");
+  expect(tui.store.queryHistory()).toEqual(["the thing", "Epic"]);
+
+  await tui.press("ctrl+u");
+  await tui.press("tab");
+  await tui.press("j");
+  const second = await tui.press("l");
+  expect(queryRow(second)).toBe("Epic▉");
+  expect(footerOf(second)).toContain("enter open busy#280");
+  expect(second).toContain("tab focus results");
+  // The caret is at the query's end, where the next letter lands.
+  expect(queryRow(await tui.type("!"))).toBe("Epic!▉");
+});
+
+test("`o`, `y`, `p` and `x` do nothing on a past query", async () => {
+  const tui = await withPast(["Epic"]);
+  await tui.press("/");
+  const before = await tui.press("tab");
+
+  for (const key of ["o", "y", "p", "x"]) expect(await tui.press(key), key).toBe(before);
+  expect(tui.opened).toEqual([]);
+});
+
+test("a long past query is cut to the box", async () => {
+  const long = `${"long ".repeat(30)}end`;
+  const tui = await withPast([long], { columns: 60 });
+  await tui.press("/");
+
+  const [row] = pastRows(await tui.text());
+
+  expect(row).toStartWith("long long");
+  expect(row).toEndWith("…");
+  expect(widthOf(row!)).toBeLessThanOrEqual(48);
+});
