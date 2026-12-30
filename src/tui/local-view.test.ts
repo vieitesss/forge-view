@@ -1745,3 +1745,30 @@ test("the wheel scrolls the History, the Files tree and the Diff under the point
   tui.app.press("3");
   await wheels("4 Files", 2);
 });
+
+test("a click moves the keys and the cursor on each pane, and a second click opens a commit", async () => {
+  const repo = copyRepo();
+  gitIn(repo.worktree, ["commit", "-q", "--no-verify", "--allow-empty", "-m", "Step one"]);
+  const tui = show({ repo, snapshot: branchSnapshot(repo.worktree), store: storeFor() });
+  await tui.waitFor("Step one");
+
+  const click = async (words: string): Promise<string> => {
+    const lines = (await tui.text()).split("\n");
+    const y = lines.findIndex((line) => line.includes(words));
+    tui.app.click(lines[y]!.indexOf(words), y);
+    return tui.text();
+  };
+  // The History's footer offers `enter`, and the Diff's does not.
+  await click("Step one");
+  expect(tui.app.screen().at(-1)).toContain("enter");
+  await click("hello");
+  expect(tui.app.screen().at(-1)).not.toContain("enter");
+  tui.app.press("4");
+  tui.app.press("3");
+  await click("4 Files");
+  const once = await click("Step one");
+  const twice = await click("Step one");
+  tui.app.press("enter");
+  expect(twice).not.toBe(once);
+  expect(await tui.text()).toBe(twice);
+});

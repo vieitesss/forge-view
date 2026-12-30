@@ -29,6 +29,8 @@ import {
   DIFF_SECTIONS,
   createDiffView,
   diffAnswer,
+  clickPatch,
+  clickTree,
   diffTop,
   drawDiffPanes,
   forgetDiff,
@@ -41,6 +43,7 @@ import { paneLog } from "./encode.ts";
 import {
   createHistoryTab,
   drawHistory,
+  clickHistory,
   historyToTop,
   keyHistory,
   refreshLocalHistory,
@@ -494,7 +497,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       const roomy = box.columns >= 3 && box.rows >= 3;
       log.open("hist", box, roomy ? { bd: "s", t: border } : {});
       const inner = roomy ? drawPane(frame, box, { title: border, hint: title.number, focused }) : box;
-      column.mousePane(box, { to: "history", wheel: (ticks) => wheelView(historyTab, ticks) });
+      column.mousePane(box, { to: "history", wheel: (ticks) => wheelView(historyTab, ticks), click: (row) => clickHistory(historyTab, row) });
       if (branch === null) {
         loading(inner);
         return;
@@ -507,6 +510,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       const title = titleOf("diff", branch);
       if (branch === null || files === null) {
         wordPane("diff", box, title, LOADING, column.focus === "diff", title.number);
+        column.mousePane(box, { to: "diff" });
         return;
       }
       if (box.rows <= 0) return;
@@ -520,8 +524,8 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       if (view.composer !== null && writing === null) view.composer = null;
       if (writing) coverPanes(frame);
       drawDiffPanes(frame, { area: box, tree: treeBox, patch: box }, view, theme, now, title, log, focused);
-      column.mousePane(box, { to: "diff", wheel: (ticks) => wheelView(view.diff, ticks) });
-      if (view.treeShown && treeBox !== null) column.mousePane(treeBox, { to: "files", wheel: (ticks) => wheelView(view.tree, ticks) });
+      column.mousePane(box, { to: "diff", wheel: (ticks) => wheelView(view.diff, ticks), click: (row) => clickPatch(view, row) });
+      if (view.treeShown && treeBox !== null) column.mousePane(treeBox, { to: "files", wheel: (ticks) => wheelView(view.tree, ticks), click: (row) => clickTree(view, row) });
       if (writing !== null && view.composer !== null) drawComposer(frame, writing, view.composer, "", log);
     };
 
@@ -545,7 +549,10 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     let treeRect: Rect | null = null;
     if (layout.files !== null) {
       if (filesFolded) folded(layout.files, "files");
-      else if (files === null) wordPane("tree", layout.files, titleOf("files", branch), LOADING, column.focus === "files", "4");
+      else if (files === null) {
+        wordPane("tree", layout.files, titleOf("files", branch), LOADING, column.focus === "files", "4");
+        column.mousePane(layout.files, { to: "files" });
+      }
       else treeRect = layout.files;
     }
     openDiffTab(layout.right, column.focus === "diff" || column.focus === "files", treeRect);
