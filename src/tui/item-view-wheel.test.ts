@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 
 import { fullPR } from "../fixtures.ts";
-import { bandOf, detail, FILES, holdsKeys, longBody, notes, scrollable, show, type Page } from "./item-view-testing.ts";
+import { commit, HEAD } from "./history-testing.ts";
+import { bandOf, detail, FILES, holdsKeys, longBody, notes, scrollable, show, type Page, manyFiles } from "./item-view-testing.ts";
 
 /** Where `words` first stands on the drawn frame. */
 const spot = (page: Page, words: string): { x: number; y: number } => {
@@ -120,4 +121,80 @@ test("the wheel over a border, the footer or the page behind the help moves noth
   wheel(page, { x: title.x + 2, y: title.y + 2 }, "down", 3);
   page.app.press("escape");
   expect(page.text()).toBe(before);
+});
+
+/** A PR with more files than the tree can hold, under one folder, drawn once. */
+const forest = (): Page => {
+  const page = show({ rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: longBody() }), { files: manyFiles(40), commits: [commit(HEAD)] }));
+  page.screen();
+  return page;
+};
+
+/** The Files pane's own rows, without the borders, which say who has the keys. */
+const tree = (page: Page): string[] => page.screen().slice(spot(page, "4 Files").y + 1, -3).map((line) => line.slice(2, 35));
+
+test("the wheel over the Files tree moves its view, and `j` brings it back to the cursor", () => {
+  const page = forest();
+  const before = tree(page);
+
+  wheel(page, inside(page, "4 Files"), "down", 3);
+  const moved = tree(page);
+  expect(moved).not.toEqual(before);
+  page.app.press("4");
+  expect(tree(page)).toEqual(moved);
+
+  page.app.press("j");
+  // The cursor went from the first file to the second, which the view now leads with.
+  expect(tree(page)[1]).toContain("file1.ts");
+});
+
+test("`k` on the tree's first row brings a moved view back", () => {
+  const page = forest();
+  page.app.press("4");
+  const before = tree(page);
+
+  wheel(page, inside(page, "4 Files"), "down", 3);
+  expect(tree(page)).not.toEqual(before);
+  page.app.press("k");
+
+  expect(tree(page)).toEqual(before);
+});
+
+test("the wheel stops at the tree's first row and last page", () => {
+  const page = forest();
+  const at = inside(page, "4 Files");
+  const top = tree(page);
+
+  wheel(page, at, "down", 100);
+  const bottom = tree(page);
+  expect(bottom.join("\n")).toContain("file9.ts");
+  wheel(page, at, "up", 100);
+  expect(tree(page)).toEqual(top);
+});
+
+test("gg, `zz` and a fold place a moved tree", () => {
+  const page = forest();
+  page.app.press("4");
+  for (let i = 0; i < 20; i++) page.app.press("j");
+  const followed = tree(page);
+  const at = inside(page, "4 Files");
+
+  wheel(page, at, "up", 100);
+  page.app.press("z");
+  page.app.press("z");
+  expect(tree(page)).not.toEqual(followed);
+  expect(tree(page).join("\n")).toContain("file27.ts");
+
+  wheel(page, at, "down", 100);
+  page.app.press("g");
+  page.app.press("g");
+  const top = tree(page);
+  expect(top.join("\n")).toContain("file0.ts");
+
+  page.app.press("j");
+  wheel(page, at, "down", 100);
+  page.app.press("h");
+  expect(tree(page).join("\n")).toContain("src/app/");
 });

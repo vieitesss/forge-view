@@ -27,6 +27,7 @@ import { buildTree, clamp, drawTreeRows, flip, markOf, treeKey as keyTree, treeR
 import type { DiffScope } from "./diff-scope.ts";
 import { drawInked } from "./draw-ink.ts";
 import type { PaneRow, PaneSink } from "./encode.ts";
+import { followedTop, release, type Followed } from "./follow.ts";
 import { CONTINUED, FOLD } from "./icons.ts";
 import { movedTo, pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
@@ -177,7 +178,7 @@ interface DeleteTarget {
 
 /** Where the keys are in one pane: the row the cursor is on, the first row on screen, and how many
  * rows one `d` or `u` moves through, which the draw sets from the pane's height. */
-interface Scroll {
+interface Scroll extends Followed {
   cursor: number;
   top: number;
   page: number;
@@ -539,8 +540,14 @@ function anchoredTop(heightOf: (index: number) => number, cursor: number, height
  * pane, never for the whole patch: a line is wrapped when it is asked about.
  */
 function settle(scroll: Scroll, heightOf: (index: number) => number, count: number, height: number): void {
+  scroll.cursor = clamp(scroll.cursor, Math.max(0, count - 1));
+  scroll.top = followedTop(scroll, count, height, () => cursorTop(scroll, heightOf, count, height));
+  scroll.page = pageOf(height);
+}
+
+/** The top line that keeps the cursor's line in view, after any `z` chord. */
+function cursorTop(scroll: Scroll, heightOf: (index: number) => number, count: number, height: number): number {
   const last = Math.max(0, count - 1);
-  scroll.cursor = clamp(scroll.cursor, last);
   // A `z` chord says where the cursor's line goes; the clamps below keep it inside the patch, so a
   // key at the start or the end of it leaves no empty rows the frame would have to draw.
   const anchor = scroll.anchor;
@@ -570,8 +577,7 @@ function settle(scroll: Scroll, heightOf: (index: number) => number, count: numb
       rest += above;
     }
   }
-  scroll.top = top;
-  scroll.page = pageOf(height);
+  return top;
 }
 
 /**
@@ -1447,6 +1453,7 @@ const Z_CHORD: Readonly<Record<string, Anchor>> = { z: "centre", " ": "bottom" }
  */
 function anchorKey(view: DiffView, anchor: Anchor): boolean {
   const scroll = view.focus === "tree" ? view.tree : view.diff;
+  release(scroll);
   scroll.anchor = anchor;
   return true;
 }
@@ -1524,7 +1531,9 @@ function followPatch(view: DiffView, rows = treeRows(view)): void {
   const entry = fileAt(diffLines(view), view.diff.cursor);
   if (!entry) return;
   const at = markOf(rows, entry.file.path);
-  if (at !== null) view.tree.cursor = at;
+  if (at === null || at === view.tree.cursor) return;
+  view.tree.cursor = at;
+  release(view.tree);
 }
 
 /**
@@ -1544,7 +1553,9 @@ function moveKey(scroll: Scroll, key: Key, last: number): boolean {
  * tree's first row. The page feeds the chord and calls this, so the Diff owns one key of it here. */
 export function diffTop(view: DiffView): true {
   followSettings(view);
-  (view.focus === "tree" ? view.tree : view.diff).cursor = 0;
+  const scroll = view.focus === "tree" ? view.tree : view.diff;
+  release(scroll);
+  scroll.cursor = 0;
   // The selection names the rows it was started on, and this is another one; so is a question about a
   // box the cursor has just left.
   view.selection = null;
@@ -1907,8 +1918,12 @@ function openComposer(view: DiffView, title: ComposeTitle, save: ComposeSave, bo
   return true;
 }
 
+/** A key on the tree. One that asks to move its cursor, even past an end, or that moves it or folds a
+ * folder, brings a view the wheel moved back to the cursor. */
 function treeKey(view: DiffView, key: Key): boolean {
-  return keyTree(treeRows(view), view.tree, view.closed, key, {
+  const was = [view.tree.cursor, view.closed.size];
+  const asks = movedTo(view.tree.cursor, view.tree.page, key, 0) !== null;
+  const answer = keyTree(treeRows(view), view.tree, view.closed, key, {
     fold: (node) => flip(view.folded, node.path),
     open: (node) => {
       const entry = node.entry;
@@ -1919,6 +1934,8 @@ function treeKey(view: DiffView, key: Key): boolean {
       view.diff.top = view.diff.cursor;
     },
   });
+  if (asks || view.tree.cursor !== was[0] || view.closed.size !== was[1]) release(view.tree);
+  return answer;
 }
 
 function patchKey(view: DiffView, key: Key, plain: boolean): boolean {
