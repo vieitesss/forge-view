@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 
 import { fullPR } from "../fixtures.ts";
 import { commit, HEAD } from "./history-testing.ts";
-import { selected } from "./mouse-testing.ts";
+import { drag, selected } from "./mouse-testing.ts";
 import { palette } from "./palette.ts";
 import { bandOf, changed, context, detail, FILES, holdsKeys, LONG, longBody, notes, scrollable, show, type Page, manyFiles } from "./item-view-testing.ts";
 
@@ -363,4 +363,18 @@ test("a patch the wheel moved stays over a key in another pane and a refresh, un
   wheel(page, inside(page, "3 Diff"), "down", 5);
   page.app.press("{");
   expect(patch(page).join("\n")).toContain("@@ -1,80");
+});
+
+test("with both left panes hidden the wheel still scrolls the Diff, and a drag selects its lines", () => {
+  const page = patched();
+  page.app.press("H");
+  page.app.press("F");
+  page.screen();
+
+  const before = patch(page);
+  wheel(page, "line 10", "down");
+  expect(patch(page).slice(0, -3)).toEqual(before.slice(3));
+  drag(page, "line 10", "line 12");
+
+  expect(selected(page)).toEqual(["line 10", "line 11", "line 12"]);
 });

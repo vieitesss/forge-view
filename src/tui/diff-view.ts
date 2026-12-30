@@ -2144,18 +2144,6 @@ function linkAt(view: DiffView): string | null {
 export const DIFF_HINTS =
   "j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · h l scroll · F files · r e d x box · a all changes";
 
-/** `DIFF_SECTIONS` on a page that shows its divider, which is when the mouse can do what `V` does, or
- * as they stand on a page without one. */
-export const diffSections = (mouse: boolean): readonly HelpSection[] =>
-  mouse
-    ? DIFF_SECTIONS.map((section) => ({
-        ...section,
-        entries: section.entries.flatMap((entry): HelpEntry[] =>
-          entry[0] === "V" ? [entry, ["drag", "select lines with the mouse, as `V` does"]] : [entry],
-        ),
-      }))
-    : DIFF_SECTIONS;
-
 /** Every key the Diff answers, for `?`, in the sections the keymap names: the keys that work
  * wherever the Diff has the focus, and the ones each pane answers on its own. The keys every screen
  * answers are the page's, in its `Everywhere` section. */
@@ -2201,3 +2189,9 @@ export const DIFF_SECTIONS: readonly HelpSection[] = [
     ],
   },
 ];
+
+/** `DIFF_SECTIONS` on the pages that take the mouse, which can do what `V` does. */
+export const MOUSE_DIFF_SECTIONS: readonly HelpSection[] = DIFF_SECTIONS.map((section) => ({
+  ...section,
+  entries: section.entries.flatMap((entry): HelpEntry[] => (entry[0] === "V" ? [entry, ["drag", "select lines with the mouse, as `V` does"]] : [entry])),
+}));

@@ -5463,7 +5463,7 @@ test("a key that opens Help or Search ends a drag on Code's divider", async () =
   }
 });
 
-test("Code asks for the mouse only while its divider shows, at every width", async () => {
+test("Code keeps the mouse with its left panes hidden, at every width", async () => {
   const readme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const tree = treeOf(["src/", "src/app.ts", "README.md"]);
   const store = openStore(":memory:", fakeClock());
@@ -5486,42 +5486,17 @@ test("Code asks for the mouse only while its divider shows, at every width", asy
   screen.text();
   expect(screen.mouse).toEqual([true, false, true]);
 
-  // Folding Files leaves History and the divider; hiding History too gives the rail and the mouse.
+  // Hiding both left panes leaves the rail, and the README keeps the mouse.
   screen.app.press("F");
-  screen.text();
-  expect(screen.mouse).toEqual([true, false, true]);
   screen.app.press("H");
   screen.text();
-  expect(screen.mouse).toEqual([true, false, true, false]);
-  screen.app.press("H");
-  screen.text();
-  expect(screen.mouse).toEqual([true, false, true, false, true]);
-  screen.app.press("F");
-  screen.text();
-  expect(screen.mouse).toEqual([true, false, true, false, true]);
-
-  // Resizing while the divider draws keeps the mouse requested.
-  screen.app.resize(149, 24);
-  screen.text();
-  expect(screen.mouse).toEqual([true, false, true, false, true]);
   screen.app.resize(40, 24);
   screen.text();
-  expect(screen.mouse).toEqual([true, false, true, false, true]);
-
-  // Hiding both left panes at 40 columns gives the mouse back, and showing History asks again.
-  screen.app.press("H");
-  screen.text();
-  expect(screen.mouse).toEqual([true, false, true, false, true]);
-  screen.app.press("F");
-  screen.text();
-  expect(screen.mouse).toEqual([true, false, true, false, true, false]);
-  screen.app.press("H");
-  screen.text();
-  expect(screen.mouse).toEqual([true, false, true, false, true, false, true]);
+  expect(screen.mouse).toEqual([true, false, true]);
 
   // Quitting gives the mouse back once.
   screen.stop();
-  expect(screen.mouse).toEqual([true, false, true, false, true, false, true, false]);
+  expect(screen.mouse).toEqual([true, false, true, false]);
 });
 
 test("Code at 40 columns takes the mouse and clamps its divider", async () => {
@@ -7611,6 +7586,13 @@ test("Code's wheel scrolls the README and an open file under the pointer", async
   wheelDown(screen, "line 02");
   expect(screen.text()).not.toContain("line 03");
   expect(screen.text()).toContain("line 04");
+
+  // With both left panes hidden the open file still takes the wheel, and the `?` still says so.
+  press(screen, "H", "F");
+  wheelDown(screen, "line 05");
+  expect(screen.text()).not.toContain("line 06");
+  press(screen, "?");
+  expect(screen.text()).toContain("move a list's cursor, or scroll the text");
 });
 
 /** Holds a wheel over `words` to `keys` on a second Code tab: `focus` takes the keys to the list and

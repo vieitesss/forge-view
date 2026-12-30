@@ -70,7 +70,7 @@ export interface CodeTab {
   /** Ends a divider drag and forgets the first click a second one would follow: on a key, and when
    * the Code tab stops drawing the divider. */
   forgetMouse(): void;
-  /** Whether the Code tab wants the terminal's mouse reports: only while the divider shows. */
+  /** Whether the Code tab wants the terminal's mouse reports: not while a File jump is open. */
   wantsMouse(): boolean;
 }
 
@@ -306,8 +306,6 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         });
       }
     }
-    // A drag the Code tab left mid-air and hiding Files ends it with the divider.
-    if (!column.columnShown()) column.forgetMouse();
     syncWrap();
     syncFiles();
     syncFile();
@@ -863,7 +861,8 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
           ["gf", "focus the Files tree, showing it when hidden"],
           [";", "as gf, then type a file name's start to jump to it"],
           ["go / gd", `focus the ${pane}`],
-          ...(column.columnShown() ? [["< > =", "narrow, widen or reset the left column"], ...MOUSE_HELP] as HelpEntry[] : []),
+          ...(column.columnShown() ? [["< > =", "narrow, widen or reset the left column"]] as HelpEntry[] : []),
+          ...MOUSE_HELP,
         ] as HelpEntry[],
       },
       ...(focused
@@ -910,6 +909,6 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     footer: (columns) => jump.footer(columns),
     help,
     forgetMouse: () => column.forgetMouse(),
-    wantsMouse: () => column.columnShown() && !jump.isOpen(),
+    wantsMouse: () => !jump.isOpen(),
   };
 }

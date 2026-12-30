@@ -843,7 +843,8 @@ test("the rail has no divider: width keys and a drag there move nothing", async 
   tui.app.input("\x1b[<0;60;10m");
   expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe(kept);
   expect(await tui.text()).toContain("H ┏ 3 Diff");
-  expect(tui.top().wantsMouse?.()).toBe(false);
+  // The right pane keeps the mouse.
+  expect(tui.top().wantsMouse?.()).toBe(true);
 });
 
 test("in fewer than six rows one left pane opens, nothing is written, and both open once there is room", async () => {
@@ -1785,6 +1786,12 @@ test("a drag over the Local Diff's lines selects them", async () => {
   drag(page, "hello", "unstaged");
 
   expect(selected(page)).toEqual(["hello", "two", "unstaged"]);
+
+  // The same with both left panes hidden.
+  for (const key of ["escape", "H", "F"]) tui.app.press(key);
+  page.screen();
+  drag(page, "hello", "two");
+  expect(selected(page)).toEqual(["hello", "two"]);
 });
 
 test("a click moves the keys and the cursor on each pane, and a second click opens a commit", async () => {

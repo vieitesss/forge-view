@@ -28,7 +28,7 @@ import {
   DIFF_HINTS,
   createDiffView,
   diffAnswer,
-  diffSections,
+  MOUSE_DIFF_SECTIONS,
   clickPatch,
   clickTree,
   wheelTree,
@@ -442,14 +442,14 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       ["F", "show or hide the Files pane (remembered)"],
       ["a", "show All changes in the Diff"],
     ];
-    if (column) entries.splice(6, 0, ["< > =", "resize the left column / reset its share (remembered)"], ...MOUSE_HELP);
+    entries.splice(6, 0, ...(column ? [["< > =", "resize the left column / reset its share (remembered)"] as HelpEntry] : []), ...MOUSE_HELP);
     return { name: "Local branch page", entries };
   };
 
   const diffHelp = (column = false): readonly HelpSection[] => [
     { name: EVERYWHERE, entries: everywhere("move in the tree, scroll the diff", "first / last row or line", { back: "q esc", reload: "reload the branch's clone" }) },
     pageKeys(column),
-    ...diffSections(column),
+    ...MOUSE_DIFF_SECTIONS,
   ];
 
   const historyHelp = (column = false): readonly HelpSection[] => [
@@ -479,7 +479,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     }
     const muted = styles.style(theme.muted);
     const rect = pageRect(frame, body);
-    if (!column.columnShown()) column.forgetMouse();
 
     const loading = (pane: Rect): void => {
       if (pane.rows <= 0) return;
@@ -707,7 +706,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       const columnKeys = column.columnShown();
       return column.focus === "history" ? historyHelp(columnKeys) : diffHelp(columnKeys);
     },
-    wantsMouse: () => column.columnShown() && !jump.isOpen(),
+    wantsMouse: () => !jump.isOpen(),
     stop: () => {
       if (stopped) return;
       stopped = true;

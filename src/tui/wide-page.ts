@@ -201,8 +201,7 @@ export interface WideColumn {
   forgetPanes(): void;
   /** A pane the draw put in the box `rect`, which the mouse inside its border reaches. */
   mousePane(rect: Rect, pane: MousePane): void;
-  /** Ends a divider or line drag and forgets the first click a second one would follow: on a key, and when
-   * the column loses the divider, as when it becomes the rail. */
+  /** Ends a divider or line drag and forgets the first click a second one would follow: on a key. */
   forgetMouse(): void;
 }
 
@@ -235,7 +234,7 @@ export interface ClickedRow {
   drag?: RowDrag;
 }
 
-/** What the `?` says of the mouse on a page that shows its divider, which is when it has the mouse. */
+/** What the `?` says of the mouse on the pages that take it. */
 export const MOUSE_HELP: readonly HelpEntry[] = [
   ["wheel", "move a list's cursor, or scroll the text under the pointer"],
   ["click", "focus the pane and pick the row; again: open it, or fold a folder"],
@@ -434,9 +433,8 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     if (action !== "drag" && action !== "release") pressed = null;
     if (action === "press") rowDrag = null;
     if (input.mouse?.action.startsWith("scroll-")) return wheelKey(input.mouse);
-    if (!columnShown()) return false;
     const held: Divider = { width: widthNow(), dragging };
-    const answer = dividerMouse(held, input, columnRoom(frame), rememberWidth);
+    const answer = columnShown() ? dividerMouse(held, input, columnRoom(frame), rememberWidth) : null;
     if (answer !== null) {
       draggedWidth = answer.state.width;
       dragging = answer.state.dragging;

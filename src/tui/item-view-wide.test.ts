@@ -840,20 +840,21 @@ test("the mouse is the terminal's while the column shows at every width", () => 
   expect(page.mouse).toEqual([true, false]);
 });
 
-test("a page whose left column is the rail never asks for the mouse", () => {
+test("a page whose left column is the rail keeps the mouse, with no divider to drag", () => {
   const page = show({ columns: 120 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withHistory());
   page.text();
   expect(page.mouse).toEqual([true]);
 
-  // Hiding both left panes leaves the rail: there is no divider, and the mouse stays the
-  // terminal's own.
   page.app.press("H");
   page.app.press("F");
   page.text();
-  expect(page.mouse).toEqual([true, false]);
-  page.app.press(">");
+  page.app.input("\x1b[<0;3;10M");
+  page.app.input("\x1b[<32;20;10M");
+  page.app.input("\x1b[<0;20;10m");
+  page.text();
+  expect(page.mouse).toEqual([true]);
   expect(page.store.setting("tui.diff.treeWidth")).toBeNull();
   page.stop();
   expect(page.mouse).toEqual([true, false]);
@@ -865,36 +866,6 @@ const treeBox = (page: Page): { left: number; edge: number } => {
   const corners = [...row].flatMap((cell, at) => (cell === "┏" || cell === "┌" || cell === "┓" || cell === "┐" ? [at] : []));
   return { left: corners[0] ?? 0, edge: corners[1] ?? 0 };
 };
-
-test("the mouse is the terminal's while the left column shows, and no longer", () => {
-  const page = show({ columns: 160 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withFiles());
-  page.text();
-  // The column takes it first.
-  expect(page.mouse).toEqual([true]);
-
-  // Beside the open Diff the column still has the edge to drag, so the mouse stays.
-  page.app.press("3");
-  page.text();
-  expect(page.mouse).toEqual([true]);
-  page.app.press("F");
-  page.text();
-  expect(page.mouse).toEqual([true]);
-  page.app.press("H");
-  page.text();
-  expect(page.mouse).toEqual([true, false]);
-  page.app.press("H");
-  page.text();
-  expect(page.mouse).toEqual([true, false, true]);
-
-  // The Overview's panes take it again, and quitting gives it back once.
-  page.app.press("1");
-  page.text();
-  expect(page.mouse).toEqual([true, false, true]);
-  page.stop();
-  expect(page.mouse).toEqual([true, false, true, false]);
-});
 
 test("a drag on the column's edge moves the Files tree, and the store keeps the width", () => {
   const page = show({ columns: 160 });

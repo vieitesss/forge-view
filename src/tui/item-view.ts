@@ -50,7 +50,7 @@ import {
   jumpFiles,
   createDiffView,
   diffAnswer,
-  diffSections,
+  MOUSE_DIFF_SECTIONS,
   diffTop,
   drawDiffPanes,
   drawDiffTree,
@@ -152,14 +152,15 @@ const FILES_PANE: HelpEntry = ["F", "show or hide the Files pane (remembered)"];
  * no divider. */
 const COLUMN_WIDTH: HelpEntry = ["< > =", "narrow, widen or reset the left column"];
 
-/** The page's own keys on a pane: the tabs themselves, `tab` across the drawn panes, `H`/`F` and
- * the column width while the column shows, and that pane's other keys. */
+/** The page's own keys on a pane: the tabs themselves, `tab` across the drawn panes, `H`/`F`, the
+ * column width while the column shows, the mouse, and that pane's other keys. */
 const pageKeys = (issue: boolean, column: boolean, rest: readonly HelpEntry[]): readonly HelpEntry[] => [
   ...tabKeys(issue),
   tabPanes(issue),
   HISTORY_PANE,
   ...(issue ? [] : [FILES_PANE]),
-  ...(column ? [COLUMN_WIDTH, ...MOUSE_HELP] : []),
+  ...(column ? [COLUMN_WIDTH] : []),
+  ...MOUSE_HELP,
   ...rest,
 ];
 
@@ -186,7 +187,7 @@ const diffHelp = (issue: boolean, column: boolean): readonly HelpSection[] => [
     entries: everywhere("move in the tree, scroll the diff", "first / last row or line", { back: "q esc", reload: "reload this Item from GitHub" }),
   },
   { name: "Item page", entries: pageKeys(issue, column, []) },
-  ...diffSections(column),
+  ...MOUSE_DIFF_SECTIONS,
 ];
 
 /** The History's overlay: the keys every tab answers, the page's own, then every key the list does. */
@@ -650,10 +651,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const cached = deps.store.getItem(repo, number);
     const detail = cached?.value ?? null;
     const muted = styles.style(theme.muted);
-    // Mouse reporting follows the panes, so a drag the page left mid-air — a hidden column — never
-    // gets the release it waits for: the drag ends with the panes, and a later drag with no press
-    // since moves nothing.
-    if (!column.columnShown()) column.forgetMouse();
     const rect: Rect = pageRect(frame, body);
     // An Item the page has said is not there has no age to report: the corner ages data, and there is none.
     const corner = state.missing ? null : cornerText(deps.poller.status(), cached?.fetchedAt ?? null, state.reloading, now);
@@ -1120,10 +1117,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
             : overviewHelp(issue, columnKeys);
       return [...sections, ...links.help(), ...labels.help()];
     },
-    // Only a screen with an edge to drag takes the mouse: the left column whenever it shows a pane or
-    // a fold (never the rail, and not under the composer).
+    // The page takes the mouse, but for a File jump or the composer.
     wantsMouse: () => {
-      if (!column.columnShown() || jump.isOpen()) return false;
+      if (jump.isOpen()) return false;
       if (state.right === "diff" && diffView !== null && diffView.composer !== null) return false;
       return true;
     },
