@@ -31,9 +31,24 @@ function extensionAt(name: string): number {
  * to the whole name (`file…name`) rather than to its own start drawn twice (`file…file`).
  */
 export function truncateMiddle(name: string, columns: number): string {
-  if (widthOf(name) <= columns) return name;
+  return cutMiddle(name, columns).map((part) => part.text).join("");
+}
+
+/** A stretch of a cut name: its text, and where it starts in the name it was cut from, or null for
+ * the ellipsis, which is no part of the name. */
+interface NamePart {
+  text: string;
+  from: number | null;
+}
+
+/** `truncateMiddle`'s cut as its stretches, in the order they are drawn. */
+function cutMiddle(name: string, columns: number): NamePart[] {
+  if (widthOf(name) <= columns) return [{ text: name, from: 0 }];
   // No room for a start, a mark and a tail: cut the tail, as any label too long for its pane goes.
-  if (columns < 3) return truncate(name, columns);
+  if (columns < 3) {
+    const cut = truncate(name, columns);
+    return cut.endsWith("…") ? [{ text: cut.slice(0, -1), from: 0 }, { text: "…", from: null }] : [{ text: cut, from: 0 }];
+  }
   const room = columns - 1;
   const dot = extensionAt(name);
   const own = dot > 0 ? name.slice(dot) : "";
@@ -47,7 +62,13 @@ export function truncateMiddle(name: string, columns: number): string {
   // instead (`file…name`), where cutting the stem alone drew its start at both ends (`file…file`).
   const source = widthOf(stem) > rest ? stem : name;
   const head = Math.floor(rest / 2);
-  return `${cutText(source, 0, head).text}…${tailOf(source, rest - head)}${whole ? own : ""}`;
+  const tail = tailOf(source, rest - head);
+  return [
+    { text: cutText(source, 0, head).text, from: 0 },
+    { text: "…", from: null },
+    { text: tail, from: source.length - tail.length },
+    ...(whole ? [{ text: own, from: dot }] : []),
+  ];
 }
 
 /**
