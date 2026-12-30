@@ -636,7 +636,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // Mouse reporting follows the panes, so a drag the page left mid-air — a hidden column — never
     // gets the release it waits for: the drag ends with the panes, and a later drag with no press
     // since moves nothing.
-    if (!column.columnShown()) column.endDrag();
+    if (!column.columnShown()) column.forgetMouse();
     const rect: Rect = pageRect(frame, body);
     // An Item the page has said is not there has no age to report: the corner ages data, and there is none.
     const corner = state.missing ? null : cornerText(deps.poller.status(), cached?.fetchedAt ?? null, state.reloading, now);
@@ -1053,7 +1053,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     breadcrumb: () => [`${repo}#${number}`],
     draw,
     key,
-    endDrag: () => column.endDrag(),
+    forgetMouse: () => column.forgetMouse(),
     hints: () => keysLine(),
     // What a Debug comment writes of this page: the repository and the Item it is, the right pane
     // on screen when it is not the Overview it opens on, the left column's focus, and the panes the

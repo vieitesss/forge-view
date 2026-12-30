@@ -201,9 +201,9 @@ export interface WideColumn {
   forgetPanes(): void;
   /** A pane the draw put in the box `rect`, which the mouse inside its border reaches. */
   mousePane(rect: Rect, pane: MousePane): void;
-  /** Ends a drag the column loses, as when the column becomes the rail, and a key ends it too, with
-   * the click a second one would follow. */
-  endDrag(): void;
+  /** Ends a divider drag and forgets the first click a second one would follow: on a key, and when
+   * the column loses the divider, as when it becomes the rail. */
+  forgetMouse(): void;
 }
 
 /** What the mouse does to one pane. */
@@ -450,7 +450,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     return widthKey(input, frame);
   };
 
-  const endDrag = (): void => {
+  const forgetMouse = (): void => {
     dragging = false;
     pressed = null;
   };
@@ -474,6 +474,6 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     mouseKey,
     forgetPanes: () => void (panes = []),
     mousePane: (rect, pane) => void panes.push({ rect, ...pane }),
-    endDrag,
+    forgetMouse,
   };
 };

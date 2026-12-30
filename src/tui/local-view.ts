@@ -462,7 +462,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     }
     const muted = styles.style(theme.muted);
     const rect = pageRect(frame, body);
-    if (!column.columnShown()) column.endDrag();
+    if (!column.columnShown()) column.forgetMouse();
 
     const loading = (pane: Rect): void => {
       if (pane.rows <= 0) return;
@@ -660,7 +660,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     breadcrumb: () => [repo, branchName],
     draw,
     key,
-    endDrag: () => column.endDrag(),
+    forgetMouse: () => column.forgetMouse(),
     hints: () =>
       column.focus === "history" ? LOCAL_HISTORY_HINTS : DIFF_HINTS,
     encode: () => {

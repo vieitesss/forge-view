@@ -64,8 +64,9 @@ export interface CodeTab {
   pinnedHints(): readonly string[];
   /** Every key the Code tab answers, for `?`, in the sections the keymap names. */
   help(): readonly HelpSection[];
-  /** Ends a divider drag when the Code tab stops drawing the divider. */
-  endDrag(): void;
+  /** Ends a divider drag and forgets the first click a second one would follow: on a key, and when
+   * the Code tab stops drawing the divider. */
+  forgetMouse(): void;
   /** Whether the Code tab wants the terminal's mouse reports: only while the divider shows. */
   wantsMouse(): boolean;
 }
@@ -294,7 +295,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       }
     }
     // A drag the Code tab left mid-air and hiding Files ends it with the divider.
-    if (!column.columnShown()) column.endDrag();
+    if (!column.columnShown()) column.forgetMouse();
     syncWrap();
     syncFiles();
     syncFile();
@@ -887,7 +888,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     hints,
     pinnedHints,
     help,
-    endDrag: () => column.endDrag(),
+    forgetMouse: () => column.forgetMouse(),
     wantsMouse: () => column.columnShown(),
   };
 }
