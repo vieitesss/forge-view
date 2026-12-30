@@ -2,7 +2,10 @@
 // file whose name starts with it. The page says which tree its Files draws; this module owns what is
 // typed, which folders open for the match and what `esc` puts back.
 
-import type { Key } from "tui";
+import { widthOf, type Key } from "tui";
+
+import { tailOf } from "./cells.ts";
+import { SEPARATOR } from "./chrome.ts";
 
 import { clamp, treeRows, type TreeNode, type TreeScroll } from "./file-tree.ts";
 import { release } from "./follow.ts";
@@ -50,6 +53,26 @@ const matchesOf = ({ tree }: JumpFiles, text: string): string[] =>
   text === ""
     ? []
     : treeRows(tree, new Set()).flatMap(({ node }) => (node.kind === "file" && node.name.toLowerCase().startsWith(text.toLowerCase()) ? [node.path] : []));
+
+/** The footer's keys, the first to go on a narrow terminal first. */
+const KEYS = ["ctrl-n ↓ next", "ctrl-p ↑ previous", "backspace erase", "enter open", "esc cancel"];
+
+/**
+ * The footer's words in `columns`: the text, the count and the keys. Narrowing drops the keys one by
+ * one, then the label, then the start of the text, so what was last typed and the count stay longest.
+ */
+const jumpLine = (text: string, count: string, columns: number): string => {
+  const line = (label: string, words: string, keys: readonly string[]): string => [`${label}${words}`, count, ...keys].filter((part) => part !== "").join(SEPARATOR);
+  for (let from = 0; from <= KEYS.length; from += 1) {
+    const whole = line("Jump: ", text, KEYS.slice(from));
+    if (widthOf(whole) <= columns) return whole;
+  }
+  for (const label of ["Jump: ", ""]) {
+    const room = columns - widthOf(line(label, "…", []));
+    if (room > 0) return line(label, widthOf(text) <= room + 1 ? text : `…${tailOf(text, room)}`, []);
+  }
+  return line("", "…", []);
+};
 
 /** Closes what the owner had closed, less the folders that hold `match`. */
 const fold = ({ closed }: JumpFiles, was: Before, match: string | null): void => {
@@ -145,12 +168,12 @@ export const createFileJump = (page: FileJumpPage) => {
       return "taken";
     },
 
-    footer(): string | null {
+    footer(columns: number): string | null {
       if (jump === null) return null;
       const files = page.files();
       const matches = files === null ? [] : matchesOf(files, jump.text);
       const count = jump.text === "" ? "" : matches.length === 0 ? "no match" : `${matches.indexOf(jump.match!) + 1} of ${matches.length}`;
-      return [`Jump: ${jump.text}`, count, "ctrl-n ↓ next", "ctrl-p ↑ previous", "backspace erase", "enter open", "esc cancel"].filter((part) => part !== "").join(" · ");
+      return jumpLine(jump.text, count, columns);
     },
   };
 };

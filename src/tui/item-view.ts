@@ -1097,8 +1097,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // While a list or `U`'s question holds the page the footer is that line alone, and an Item that
     // is not there says its own; otherwise the page's keys are `hints()` and the app adds the keys
     // every screen answers.
-    footer: () =>
-      jump.footer() ??
+    footer: (columns) =>
+      jump.footer(columns) ??
       heldNoticeWords(state.notice) ??
       (state.confirming ? CONFIRM_LINE : composing() ? COMPOSER_LINE : (labels.footer() ?? links.footer() ?? (state.missing ? MISSING_KEYS : null))),
     helpTitle: () => `Keys on the ${TAB_LABEL[activeTab()]}`,

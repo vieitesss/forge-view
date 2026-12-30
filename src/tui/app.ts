@@ -418,7 +418,7 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       // A screen that says its whole footer is drawn as it wrote it: the app adds nothing to it.
       // While the `?` box is open the footer is the box's own keys: the screen behind it is not
       // what the keys reach.
-      const own = screen.footer?.() ?? null;
+      const own = screen.footer?.(foot.columns) ?? null;
       const hints = help
         ? HELP_FOOTER
         : (own ??

@@ -164,3 +164,17 @@ test("ctrl-c stays the app's while the jump is open", () => {
   page.app.press("ctrl+c");
   expect(page.quits).toEqual([true]);
 });
+
+test("the footer gives up its keys, then the start of the text, and keeps the count", () => {
+  const typed = (columns: number, text: string): string => {
+    const page = jumpPage(columns);
+    page.app.press(";");
+    page.app.type(text);
+    return footer(page);
+  };
+  expect(typed(50, "al")).toBe("Jump: al · 1 of 2 · enter open · esc cancel");
+  expect(typed(30, "al")).toBe("Jump: al · 1 of 2 · esc cancel");
+  expect(typed(20, "al")).toBe("Jump: al · 1 of 2");
+  expect(typed(30, "abcdefghijklmnopqrstuvwxyz")).toBe("Jump: …opqrstuvwxyz · no match");
+  expect(typed(16, "abcdefghij")).toBe("…ghij · no match");
+});
