@@ -111,6 +111,30 @@ test("a link whose text is only whitespace draws its address, so it still shows 
   }
 });
 
+test("a tag the body conversion leaves alone draws as the text it is, inline or on a line of its own", () => {
+  const { screen } = show('<custom-el>\n**hello**\n</custom-el>\n\nUse <x-a id="1">this</x-a> here.', 60);
+
+  expect(screen.map((line) => line.trimEnd()).filter(Boolean)).toEqual(["<custom-el> hello </custom-el>", 'Use <x-a id="1">this</x-a> here.']);
+});
+
+test("an image draws as its ! and its text, so it does not read as a link", () => {
+  const { screen } = show("See ![a diagram](https://x.test/img.png) here.", 60);
+
+  expect(screen[0]?.trimEnd()).toBe("See !a diagram here.");
+});
+
+test("a table draws its columns parted by bars, with no box around it and no rule between its rows", () => {
+  const { screen } = show("| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |", 40);
+
+  expect(screen.map((line) => line.trimEnd()).filter(Boolean)).toEqual(["a │ b", "──┼──", "1 │ 2", "3 │ 4"]);
+});
+
+test("a paragraph wraps at a no-break space as at any other", () => {
+  const { screen } = show("aaaa bbbb\u00a0cccc dddd", 10);
+
+  expect(screen.map((line) => line.trimEnd()).filter(Boolean)).toEqual(["aaaa bbbb", "cccc dddd"]);
+});
+
 test("a ```diff block draws each line the way GitHub does", () => {
   for (const columns of [60, 30]) {
     const { app, screen, rowOf, band } = show(DIFF, columns);

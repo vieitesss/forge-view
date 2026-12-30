@@ -1,0 +1,74 @@
+diff --git a/dist/markdown/markdown.js b/dist/markdown/markdown.js
+index ec83f64f0152acbae9460b49f6114140f05f4545..2742dd383b1fec3fd803bfef65b1d85c143e162c 100644
+--- a/dist/markdown/markdown.js
++++ b/dist/markdown/markdown.js
+@@ -141,6 +141,7 @@ function completeTag(line) {
+  * CommonMark rules end at a blank line.
+  */
+ function htmlKind(line) {
++    return null; // No line starts an HTML block: a tag is text.
+     const raw = HTML_RAW ?? (HTML_RAW = /^ {0,3}<(script|pre|style|textarea)(?:\s|>|$)/i);
+     const rawMatch = raw.exec(line);
+     if (rawMatch) {
+@@ -590,7 +591,7 @@ function linkAt(source, open, label, ahead) {
+         : null;
+ }
+ /**
+- * Draws a link or image: its text links to the address, and the address follows in muted text.
++ * Draws a link or image: its text links to the address, kept for the terminal to open.
+  * With no text, the address is the linked text. A `#fragment` has no target.
+  */
+ function emitLink(link, flags, out, depth) {
+@@ -613,9 +614,6 @@ function emitLink(link, flags, out, depth) {
+             piece.url = url;
+         }
+     }
+-    if (url !== label) {
+-        out.push({ text: ` (${url})`, flags: flags | MUTED });
+-    }
+ }
+ /**
+  * The inline parts of a paragraph: code spans, strong and emphasis with `*` or `_`, `~~`
+@@ -784,8 +782,8 @@ function inline(source, flags, out, depth = 0) {
+             index += run;
+             continue;
+         }
+-        if (char === "[" || (char === "!" && source[index + 1] === "[")) {
+-            const open = char === "[" ? index : index + 1;
++        if (char === "[") {
++            const open = index; // An image's ! is text before its link.
+             const label = spotAt(ahead.label, source, open + 1);
+             const link = label >= 0 ? linkAt(source, open, label, ahead) : null;
+             if (link) {
+@@ -818,7 +816,7 @@ function inline(source, flags, out, depth = 0) {
+                 index = plainEnd + 1;
+                 continue;
+             }
+-            const end = table.tagEnd[index + 1] ?? -1;
++            const end = -1; // No inline tag is read: it stays text.
+             if (end >= 0) {
+                 const inner = source.slice(index + 1, end);
+                 if (isTag(inner)) {
+@@ -874,7 +872,8 @@ function paragraphs(lines) {
+  * Turns Markdown into rows of styled text that fit a width, for a chat's messages or a document.
+  * It reads what agents write: paragraphs, headings, lists and task lists, quotes, code blocks,
+  * tables, rules, and the inline code, strong, emphasis, strikethrough and links in them. A link
+- * shows its address after its text. Each source is laid out once for each width it's drawn at.
++ * shows its text, with its address kept for the terminal to open. Each source is laid out once for
++ * each width it's drawn at.
+  * Its styles come from `theme`: pass the frame's, `frame.theme`, to match the app.
+  * @experimental
+  */
+diff --git a/dist/terminal/keys.js b/dist/terminal/keys.js
+index 8b7c47637d70b84b94b2d59670c946d64cc1fd91..763b0c1b6979e9415920257e80fdb3cb1686bdb3 100644
+--- a/dist/terminal/keys.js
++++ b/dist/terminal/keys.js
+@@ -79,7 +79,7 @@ function controlKey(code, alt) {
+     if (code === 0x09) {
+         return key("tab", "", modifiers);
+     }
+-    if (code === 0x7f) {
++    if (code === 0x7f || code === 0x08) {
+         return key("backspace", "", modifiers);
+     }
+     if (code === 0x00) {
