@@ -5,7 +5,6 @@
 import { paint, text, truncate, widthOf, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import { cutText, tailOf } from "./cells.ts";
-import { release, type Followed } from "./follow.ts";
 import { FOLD } from "./icons.ts";
 import { movedTo } from "./page.ts";
 import { palette } from "./palette.ts";
@@ -193,8 +192,10 @@ export function markOf<T>(rows: readonly TreeRow<T>[], path: string): number | n
 }
 
 /** Where the keys are in the tree, and how far a page of it moves. */
-export interface TreeScroll extends Followed {
+export interface TreeScroll {
   cursor: number;
+  /** The first row on screen. */
+  top: number;
   page: number;
 }
 
@@ -203,7 +204,6 @@ export interface TreeScroll extends Followed {
 export function clickTreeRow<T>(rows: readonly TreeRow<T>[], scroll: TreeScroll, closed: ReadonlySet<string>, at: number): ClickedRow | null {
   const node = rows[at]?.node;
   if (node === undefined) return null;
-  release(scroll);
   scroll.cursor = at;
   const all = rows.map(({ node }) => [node.path, closed.has(node.path)]);
   return { row: JSON.stringify([at, all]), again: node.kind === "folder" ? "space" : "enter" };
@@ -230,9 +230,7 @@ export const flip = (set: Set<string>, name: string): boolean => {
  * What the tree's keys do to its cursor and folded folders: the motion keys, `space` toggling a
  * folder's fold, `l` unfolding it, and `h` closing an open folder or climbing to the one that holds
  * the row, folding as it goes. A file's `space` toggles its own fold and `enter`/`l` opens it,
- * through the caller's callbacks. One that asks to move the cursor, even past an end, or that moves
- * it or folds a folder, brings a view the wheel moved back to the cursor. True when the key was the
- * tree's.
+ * through the caller's callbacks. True when the key was the tree's.
  */
 export function treeKey<T>(
   rows: readonly TreeRow<T>[],
@@ -240,21 +238,6 @@ export function treeKey<T>(
   closed: Set<string>,
   key: Key,
   file: TreeFileKeys<T> = {},
-): boolean {
-  const { cursor } = scroll;
-  const folded = closed.size;
-  const asks = movedTo(cursor, scroll.page, key, 0) !== null;
-  const handled = applyTreeKey(rows, scroll, closed, key, file);
-  if (asks || scroll.cursor !== cursor || closed.size !== folded) release(scroll);
-  return handled;
-}
-
-function applyTreeKey<T>(
-  rows: readonly TreeRow<T>[],
-  scroll: TreeScroll,
-  closed: Set<string>,
-  key: Key,
-  file: TreeFileKeys<T>,
 ): boolean {
   const last = rows.length - 1;
   const moved = movedTo(scroll.cursor, scroll.page, key, last);

@@ -150,6 +150,9 @@ export interface ScreenStack {
   key(key: Key, frame: Frame): boolean;
   /** The screens from Home up, innermost last: what the breadcrumb draws. */
   screens(): readonly Screen[];
+  /** Gives the mouse back if the terminal is reporting it; the next frame asks again if the screen
+   * on top wants it. */
+  releaseMouse(): void;
   /** Stops what every screen on the stack holds. */
   stop(): void;
 }
@@ -251,6 +254,12 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
     report(wanted);
   }
 
+  function releaseMouse(): void {
+    if (!reporting) return;
+    reporting = false;
+    report(false);
+  }
+
   /** Pops one screen; false on Home, which has nowhere to go back to. */
   function back(): boolean {
     if (stack.length < 2) return false;
@@ -300,7 +309,9 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
     // when the screen says the key did nothing.
     const answering = top();
     // A key the screen sees puts the last timed notice away; a key that earns a new one hands it
-    // back through the emitter before it answers.
+    // back through the emitter before it answers. A mouse report the screen leaves alone keeps it:
+    // it can be the words of a question that is still up.
+    const shown = input.name === "mouse" ? notices.current() : null;
     notices.clear();
     // A key that throws — a screen reading the store that just failed under it — answered
     // nothing: the frame says what happened, and the app still answers the keys below.
@@ -311,6 +322,7 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       failure = wordsOf(error);
       deps.redraw?.();
     }
+    if (step === false && shown !== null) notices.emit(shown);
     // A screen may answer once the work the key started lands: it says which screen to open after
     // the Track it asked GitHub for, not before.
     if (step instanceof Promise) {
@@ -366,7 +378,8 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       // it was frozen on, so the poll cannot move what the owner is describing. Over them the Debug
       // session draws the rectangle, the footer's keys and the box that holds the keys, which is the
       // `?` box while pointing and the composer while writing.
-      if (debug?.draw(frame) === true) return;
+      // A frozen frame can be the one that resumes a ctrl-z, so it asks for the mouse too.
+      if (debug?.draw(frame) === true) return follow();
       // A box that takes the keys covers this frame's panes, and none does until one says it draws:
       // the `?` box here when the body has room for it, and each screen's own before its panes draw.
       // The pass starts with no box over them, so a box no room lets draw never leaves the panes
@@ -445,14 +458,12 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       return done;
     },
     screens: () => stack,
+    releaseMouse,
     stop: () => {
       stopped = true;
       for (const screen of stack) screen.stop?.();
       // The app is giving the terminal back: the mouse goes with it.
-      if (reporting) {
-        reporting = false;
-        report(false);
-      }
+      releaseMouse();
     },
   };
 }
@@ -543,11 +554,12 @@ export function tuiParts(deps: TuiDeps): TuiParts {
       // `tui` stops the process on ctrl-z only when the key goes unanswered, so the app answers it
       // here, before any screen, popup or overlay hears it: ctrl-z suspends from every screen, the
       // `?` box and the warning included, and leaving them up is the owner's business on the way
-      // back. The scheme mode goes back with the terminal, so a theme change while the app is
-      // stopped is no notice typed into the shell that holds it; the frame after the resume asks the
-      // mode and the scheme again.
+      // back. The mouse and the scheme mode go back with the terminal, so no mouse code or notice of
+      // a theme change is typed into the shell that holds it while the app is stopped; the frame
+      // after the resume asks for them again.
       if (matchesShortcut(key, "ctrl+z")) {
         suspended = true;
+        stack.releaseMouse();
         scheme(ASK_SCHEME_OFF);
         return false;
       }

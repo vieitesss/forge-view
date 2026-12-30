@@ -29,6 +29,8 @@ const LINKS_HELP: readonly HelpSection[] = [
       ["enter l", "open the Link"],
       ["o y", "open or copy the Link's Item on GitHub"],
       ["h esc L q", "close the Links list"],
+      ["wheel", "move"],
+      ["click", "pick a Link; again: open it"],
     ],
   },
 ];
@@ -139,6 +141,15 @@ function drawLinks(tab: LinksTab, frame: Frame, boxed: LinksBox, cache: LinksCac
       log?.line(line.heading);
     } else drawLink(frame, inner, line, y, line.at === focus, item, cache, log);
   }
+}
+
+/** Puts the list's keys on the Link drawn on `row` of the box, either of its two rows; a group's
+ * title holds none. */
+function clickLink(tab: LinksTab, boxed: LinksBox, row: number): string | null {
+  const line = boxed.lines[tab.top + row];
+  if (line === undefined || "heading" in line) return null;
+  tab.focus = line.at;
+  return JSON.stringify([line.at, boxed.rows.map(({ repo, number }) => [repo, number])]);
 }
 
 /** The PR a Link names, as its repository's cached listing carries it: the fields its three flag
@@ -370,6 +381,10 @@ export function createLinksOverlay(deps: LinksOverlayDeps): LinksOverlay {
       const link = linkKey(tab, input, rows, cache);
       return link === false ? false : answerLink(link, frame, deps.open, deps.item);
     },
+    wheel: (boxed, ticks) => {
+      tab.focus = Math.max(0, Math.min(boxed.rows.length - 1, tab.focus + ticks));
+    },
+    click: (boxed, row) => clickLink(tab, boxed, row),
     footer: LINKS_KEYS,
     help: LINKS_HELP,
   });

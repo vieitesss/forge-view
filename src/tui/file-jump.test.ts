@@ -249,15 +249,15 @@ test("; works from the History and the patch, and esc gives each its keys back",
   }
 });
 
-test("esc puts back the view, one the wheel moved included", () => {
+test("esc puts back the cursor and the view, those the wheel moved included", () => {
   const page = show({ rows: 24 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files: [...manyFiles(30), changed("zebra.ts", context(2))], commits: [commit(HEAD)] }));
   page.text();
   page.app.press("4");
-  // Three wheel reports down over the tree, away from the cursor's row.
+  // Enough wheel reports down over the tree to scroll it.
   const top = page.screen().findIndex((line) => line.includes("4 Files"));
-  for (let i = 0; i < 3; i += 1) page.app.input(`\x1b[<65;5;${top + 4}M`);
+  for (let i = 0; i < 20; i += 1) page.app.input(`\x1b[<65;5;${top + 4}M`);
   const before = page.text();
   page.app.press(";");
   page.app.type("zeb");

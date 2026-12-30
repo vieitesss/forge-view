@@ -5,6 +5,7 @@ import type { BranchUpdateResult, CheckRun, ItemDetail, ListedPR, RepoItems } fr
 import { NOTICE_MS } from "./chrome.ts";
 import { commit, HEAD } from "./history-testing.ts";
 import { NF } from "./icons.ts";
+import { click, wheel } from "./mouse-testing.ts";
 import { detail, flush, holdsKeys, link, panesOf, show, withFiles } from "./item-view-testing.ts";
 import { LIGHT, usePalette } from "./palette.ts";
 
@@ -771,4 +772,19 @@ test("on an Item GitHub says is not there, ? shows only the keys that work, as i
   expect(box).not.toContain("narrow, widen or reset the left column");
   expect(box).not.toContain("the Links list");
   expect(box).not.toContain("scroll the body");
+});
+
+test("no mouse report answers or cancels U's question", async () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, behind("acme/busy", 7));
+
+  page.app.press("U");
+  wheel(page, "behind base", "down");
+  click(page, "behind base");
+  expect(page.screen().at(-1)).toContain("Update branch? y/n");
+
+  page.app.press("y");
+  await flush();
+  expect(page.updates).toEqual(["acme/busy#7"]);
 });

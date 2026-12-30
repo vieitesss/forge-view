@@ -32,7 +32,7 @@ import { NO_COMMITS } from "./github-testing.ts";
 import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
 import { ITEM_HISTORY_SETTING } from "./item-view.ts";
-import { drag, selected } from "./mouse-testing.ts";
+import { banded, click, drag, selected, spot, wheel } from "./mouse-testing.ts";
 import { LIGHT, palette } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import { repoScreen } from "./repo-view.ts";
@@ -2152,7 +2152,8 @@ test("Code pages History on demand and retries a failed next page on R", async (
   screen.app.press("g");
   screen.app.press("h");
   screen.app.press("j");
-  screen.app.press("j");
+  // A wheel report over the commits moves as the second `j` would, so it reads ahead as that does.
+  wheelDown(screen, "Commit 2");
   await screen.tick();
   expect(historyRequests()).toBe(2);
   expect(screen.text()).toContain("could not load the history:");
@@ -5462,7 +5463,7 @@ test("a key that opens Help or Search ends a drag on Code's divider", async () =
   }
 });
 
-test("Code asks for the mouse only while its divider shows, at every width", async () => {
+test("Code keeps the mouse with its left panes hidden, at every width", async () => {
   const readme = readmeOf("# Cached README\n\nCached body.", "README.md");
   const tree = treeOf(["src/", "src/app.ts", "README.md"]);
   const store = openStore(":memory:", fakeClock());
@@ -5474,53 +5475,24 @@ test("Code asks for the mouse only while its divider shows, at every width", asy
   });
   expect(screen.mouse).toEqual([true]);
 
-  // PRs and Issues draw no divider and take no mouse.
-  screen.app.press("2");
-  screen.text();
-  expect(screen.mouse).toEqual([true, false]);
-  screen.app.press("3");
-  screen.text();
-  expect(screen.mouse).toEqual([true, false]);
-  screen.app.press("1");
-  screen.text();
-  expect(screen.mouse).toEqual([true, false, true]);
+  // PRs and Issues draw a list, which takes the mouse too.
+  for (const tab of ["2", "3", "1"]) {
+    screen.app.press(tab);
+    screen.text();
+    expect(screen.mouse).toEqual([true]);
+  }
 
-  // Folding Files leaves History and the divider; hiding History too gives the rail and the mouse.
+  // Hiding both left panes leaves the rail, and the README keeps the mouse.
   screen.app.press("F");
-  screen.text();
-  expect(screen.mouse).toEqual([true, false, true]);
   screen.app.press("H");
   screen.text();
-  expect(screen.mouse).toEqual([true, false, true, false]);
-  screen.app.press("H");
-  screen.text();
-  expect(screen.mouse).toEqual([true, false, true, false, true]);
-  screen.app.press("F");
-  screen.text();
-  expect(screen.mouse).toEqual([true, false, true, false, true]);
-
-  // Resizing while the divider draws keeps the mouse requested.
-  screen.app.resize(149, 24);
-  screen.text();
-  expect(screen.mouse).toEqual([true, false, true, false, true]);
   screen.app.resize(40, 24);
   screen.text();
-  expect(screen.mouse).toEqual([true, false, true, false, true]);
-
-  // Hiding both left panes at 40 columns gives the mouse back, and showing History asks again.
-  screen.app.press("H");
-  screen.text();
-  expect(screen.mouse).toEqual([true, false, true, false, true]);
-  screen.app.press("F");
-  screen.text();
-  expect(screen.mouse).toEqual([true, false, true, false, true, false]);
-  screen.app.press("H");
-  screen.text();
-  expect(screen.mouse).toEqual([true, false, true, false, true, false, true]);
+  expect(screen.mouse).toEqual([true]);
 
   // Quitting gives the mouse back once.
   screen.stop();
-  expect(screen.mouse).toEqual([true, false, true, false, true, false, true, false]);
+  expect(screen.mouse).toEqual([true, false]);
 });
 
 test("Code at 40 columns takes the mouse and clamps its divider", async () => {
@@ -7595,40 +7567,81 @@ const wheelDown = (screen: Screen, over: string): void => {
   screen.app.wheel(x, y, "down");
 };
 
-test("Code's wheel scrolls History, Files, the README and an open file, each under the pointer", async () => {
+test("Code's wheel scrolls the README and an open file under the pointer", async () => {
   const screen = await busyCode();
-  wheelDown(screen, "subject 02");
-  expect(screen.text()).not.toContain("subject 03");
-  expect(screen.text()).toContain("subject 04");
-  expect(screen.text()).toContain("f01.ts");
-  wheelDown(screen, "f02.ts");
-  expect(screen.text()).not.toContain("f03.ts");
-  expect(screen.text()).toContain("f04.ts");
-  expect(screen.text()).toContain("subject 04");
   wheelDown(screen, "readme 02");
   expect(screen.text()).not.toContain("readme 03");
   expect(screen.text()).toContain("readme 04");
 
   press(screen, "?");
-  expect(screen.text()).toContain("scroll the pane under the pointer");
+  expect(screen.text()).toContain("move a list's cursor, or scroll the text");
   expect(screen.text()).toContain("focus the pane and pick the row");
   press(screen, "escape");
 
-  // A key takes the cursor's view back to it.
-  press(screen, "g", "f", "j");
-  expect(screen.text()).toContain("f02.ts");
-  press(screen, "g", "g", "enter");
+  press(screen, "g", "f", "enter");
   wheelDown(screen, "line 02");
   expect(screen.text()).not.toContain("line 03");
   expect(screen.text()).toContain("line 04");
+
+  // With both left panes hidden the open file still takes the wheel, and the `?` still says so.
+  press(screen, "H", "F");
+  wheelDown(screen, "line 05");
+  expect(screen.text()).not.toContain("line 06");
+  press(screen, "?");
+  expect(screen.text()).toContain("move a list's cursor, or scroll the text");
 });
 
-test("Code's wheel scrolls an open commit's tree and patch", async () => {
+/** Holds a wheel over `words` to `keys` on a second Code tab: `focus` takes the keys to the list and
+ * `go` brings them back to the README, where they start. */
+const wheeledAsKeys = async (words: string, focus: string): Promise<void> => {
   const screen = await busyCode();
+  const keyed = await busyCode();
+  const { x, y } = spotOf(screen, words);
+  const wheel = (direction: "up" | "down", times: number): void => {
+    for (let i = 0; i < times; i++) screen.app.wheel(x, y, direction);
+  };
+  const same = (...keys: string[]): void => {
+    for (const key of ["g", focus, ...keys, "g", "o"]) {
+      press(keyed, key);
+      keyed.screen();
+    }
+    expect(screen.screen(), keys.join("")).toEqual(keyed.screen());
+  };
+  wheel("up", 3);
+  same();
+  wheel("down", 30);
+  same(...Array<string>(30).fill("j"));
+  wheel("up", 5);
+  same(...Array<string>(5).fill("k"));
+  wheel("down", 100);
+  same("G");
+  wheel("up", 100);
+  same("g", "g");
+};
+
+test("Code's wheel moves the commit cursor one commit a report, as `j` and `k` do", async () => {
+  await wheeledAsKeys("subject 02", "h");
+});
+
+test("Code's wheel moves the Files cursor one row a report, as `j` and `k` do", async () => {
+  await wheeledAsKeys("f02.ts", "f");
+});
+
+test("Code's wheel moves an open commit's tree cursor and scrolls its patch", async () => {
+  const screen = await busyCode();
+  const keyed = await busyCode();
   press(screen, "g", "h", "enter");
-  wheelDown(screen, "c02.ts");
-  expect(screen.text()).not.toContain("c03.ts");
-  expect(screen.text()).toContain("c04.ts");
+  press(keyed, "g", "h", "enter", "g", "f");
+  const { x, y } = spotOf(screen, "c02.ts");
+  for (let i = 0; i < 30; i++) screen.app.wheel(x, y, "down");
+  screen.screen();
+  press(screen, "g", "f");
+  for (let i = 0; i < 30; i++) {
+    keyed.app.press("j");
+    keyed.screen();
+  }
+  expect(screen.screen()).toEqual(keyed.screen());
+  press(screen, "g", "d");
   const before = spotOf(screen, "patch 05").y;
   wheelDown(screen, "patch 05");
   expect(spotOf(screen, "patch 05").y).toBe(before - 3);
@@ -7646,10 +7659,6 @@ test("a drag on an open commit's patch, which takes no Notes, selects nothing", 
 const clickOn = (screen: Screen, words: string): void => {
   const { x, y } = spotOf(screen, words);
   screen.app.click(x, y);
-};
-const banded = (screen: Screen, words: string): boolean => {
-  const { x, y } = spotOf(screen, words);
-  return screen.app.cell(x, y).bg === palette().focusBg;
 };
 
 test("a click on Code's History moves its cursor there, and a second one opens the commit", async () => {
@@ -7694,54 +7703,6 @@ test("a second click in Code's Files opens a file, and folds or unfolds a folder
   clickOn(screen, "line 05");
   press(screen, "j");
   expect(screen.text()).not.toContain("line 01");
-});
-
-test("a key at an end of Code's History brings a wheeled view back to the cursor", async () => {
-  const screen = await busyCode();
-  press(screen, "g", "h");
-  wheelDown(screen, "subject 02");
-  expect(screen.text()).not.toContain("subject 01");
-  press(screen, "k");
-  expect(screen.text()).toContain("subject 01");
-  press(screen, "G");
-  screen.app.wheel(spotOf(screen, "subject 39").x, spotOf(screen, "subject 39").y, "up");
-  expect(screen.text()).not.toContain("subject 40");
-  press(screen, "j");
-  expect(screen.text()).toContain("subject 40");
-
-});
-
-test("a key at an end of Code's Files brings a wheeled view back to the cursor", async () => {
-  const screen = await busyCode();
-  press(screen, "g", "f");
-  wheelDown(screen, "f02.ts");
-  expect(screen.text()).not.toContain("f01.ts");
-  press(screen, "k");
-  expect(screen.text()).toContain("f01.ts");
-  press(screen, "G");
-  screen.app.wheel(spotOf(screen, "f39.ts").x, spotOf(screen, "f39.ts").y, "up");
-  expect(screen.text()).not.toContain("f40.ts");
-  press(screen, "j");
-  expect(screen.text()).toContain("f40.ts");
-});
-
-// The row is in sight where the wheel left it, so only a shorter pane shows the view follows again.
-test("a click on the row Code's History cursor is on makes its view follow the cursor again", async () => {
-  const screen = await busyCode();
-  press(screen, "g", "h", "j", "j", "j", "j", "j", "j", "j");
-  wheelDown(screen, "subject 02");
-  clickOn(screen, "subject 08");
-  screen.app.resize(150, 14);
-  expect(screen.text()).toContain("subject 08");
-});
-
-test("a click on the row Code's Files cursor is on makes its view follow the cursor again", async () => {
-  const screen = await busyCode();
-  press(screen, "g", "f", "j", "j", "j", "j", "j", "j", "j");
-  wheelDown(screen, "f02.ts");
-  clickOn(screen, "f08.ts");
-  screen.app.resize(150, 14);
-  expect(screen.text()).toContain("f08.ts");
 });
 
 const JUMP_PATHS = ["docs/guide.md", "src/app/alpha.ts", "src/app/beta.ts", "src/lib/alto.ts", "README.md"];
@@ -7905,4 +7866,83 @@ test("a new head in the middle of the Code tab's jump folds its new folders, and
   screen.press("escape");
   expect(jumpCursor(screen)).toBe("guide.md");
   expect(jumpRows(screen).join("\n")).toMatch(/▸ aaa\/[^]*▾ docs\/[^]*▸ src\//u);
+});
+
+/** The PRs tab over two PRs, the first with a body longer than the Preview. */
+const twoPRs = async (): Promise<Screen> => {
+  const body = Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of the body`).join("\n\n");
+  return repoView({}, { openPRs: [pr("acme/busy", 7, { title: "Fix the thing", body }), pr("acme/busy", 8, { title: "Second thing" })] });
+};
+
+test("the wheel moves a list tab's cursor over the list, and scrolls over the Preview", async () => {
+  const screen = await twoPRs();
+
+  wheel(screen, "Fix the thing", "down", 4);
+  expect(banded(screen, "Second thing")).toBe(true);
+  wheel(screen, "#8 Second", "up");
+  expect(banded(screen, "Fix the thing")).toBe(true);
+
+  const { x, y } = spot(screen, "Line 1 of the body");
+  wheel(screen, { x, y }, "down");
+  expect(screen.text()).not.toContain("Line 1 of the body");
+  expect(banded(screen, "Fix the thing")).toBe(true);
+});
+
+test("a list tab asks the terminal for the mouse, and keeps it under Search", async () => {
+  const screen = await twoPRs();
+  screen.app.press("3");
+  screen.text();
+  expect(screen.mouse).toEqual([true]);
+
+  screen.app.press("/");
+  screen.text();
+
+  expect(screen.mouse).toEqual([true]);
+});
+
+test("a wheel report neither answers nor cancels the untrack question, and the help holds the list still", async () => {
+  const screen = await twoPRs();
+  const at = spot(screen, "Fix the thing");
+  screen.press("x");
+
+  wheel(screen, at, "down");
+  expect(screen.text()).toContain("Untrack acme/busy?");
+  expect(banded(screen, "Fix the thing")).toBe(true);
+  screen.press("n");
+
+  screen.press("?");
+  wheel(screen, { x: 2, y: at.y }, "down");
+  screen.press("escape");
+  expect(banded(screen, "Fix the thing")).toBe(true);
+});
+
+test("a click picks a list tab's Item, a second opens it, and the untrack question ignores both", async () => {
+  const screen = await twoPRs();
+  clickOn(screen, "#8 Second");
+  expect(banded(screen, "#8 Second")).toBe(true);
+
+  screen.press("x");
+  clickOn(screen, "#7 Fix");
+  clickOn(screen, "#7 Fix");
+  expect(screen.text()).toContain("Untrack acme/busy?");
+  expect(banded(screen, "#8 Second")).toBe(true);
+
+  screen.press("n");
+  clickOn(screen, "#8 Second");
+  clickOn(screen, "#8 Second");
+  expect(screen.text()).toContain("Home › acme/busy › #8");
+  expect(screen.text()).not.toContain("Open PRs");
+});
+
+test("the Links box on the Repository view takes the wheel and clicks", async () => {
+  const screen = await linked();
+  screen.app.press("L");
+  screen.text();
+
+  wheel(screen, "The thing it closes", "down");
+  expect(banded(screen, "An issue it mentions")).toBe(true);
+  click(screen, "The thing it closes");
+  click(screen, "The thing it closes");
+
+  expect(trail(screen)).toContain("Home › acme/busy › #12");
 });

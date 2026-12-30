@@ -19,6 +19,7 @@ import { show as showItem } from "./item-view-testing.ts";
 import { DARK, LIGHT, palette, usePalette } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import { NF } from "./icons.ts";
+import { banded, click, spot, wheel } from "./mouse-testing.ts";
 
 /** Lets the promises a reload leaves behind run to their end: nothing here sleeps on real time. */
 const flush = async (): Promise<void> => {
@@ -65,6 +66,8 @@ interface Screen {
   localPushed: string[];
   /** Every URL `o` opened on GitHub, in order. */
   opened: string[];
+  /** Every time the app asked the terminal for the mouse, or gave it back: only on a change. */
+  mouse: boolean[];
   /** Every Debug comment the sink took, in order: the file's name and the JSON that went into it. */
   written: { fileName: string; text: string }[];
   /** Presses one key and answers the screen after it. */
@@ -105,6 +108,7 @@ const show = (
   const localPushed: string[] = [];
   const opened: string[] = [];
   const written: { fileName: string; text: string }[] = [];
+  const mouse: boolean[] = [];
   let quits = 0;
   let release = (): void => {};
   const held = new Promise<void>((resolve) => {
@@ -173,6 +177,7 @@ const show = (
     },
     clock,
     warning: options.warning ?? null,
+    mouse: (on) => mouse.push(on),
     ...(options.debug === true
       ? { debug: { sink: (fileName: string, text: string) => written.push({ fileName, text }), settings: () => tuiSettings(store) } }
       : {}),
@@ -209,6 +214,7 @@ const show = (
     localPushed,
     opened,
     written,
+    mouse,
     press,
     type,
     quits: () => quits,
@@ -1428,23 +1434,23 @@ test("the help overlay draws over Home", async () => {
     "Home                                                                                                    fetched just now
     ┌ Your PRs and Issues ──────────────────────────────────────────┐ ┌ Preview ───────────────────────────────────────────┐
     │acme/busy  ────────────────────────────────────────────────────│ │ open    acme/busy#7                               │
-    │   #7 Fix the thing                                         │ │Fix the thing                                       │
     │                                                                                                                      │
-    │  ┏  Keys on Home  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ? or esc close ┓   │
-    │  ┃Everywhere                                               Home                                                  ┃   │
-    │  ┃j k, ↑ ↓            move between Items                   enter l             open Item, repo or Local branch   ┃   │
-    │  ┃d u, ctrl-d ctrl-u  half a page                          r                   open the focused row's repository ┃   │
-    │  ┃gg / G              first Item / last Item               L t                 open Links or Labels list         ┃   │
-    │  ┃/                   open Search                          tab / shift+tab     switch to the Preview and back    ┃   │
-    │  ┃R                   reload every repository              J K, D U            scroll the Preview                ┃   │
-    │  ┃?                   this help (? or esc closes it)       w                   wrap the Preview's code, or cut it┃   │
-    │  ┃q ctrl-c            quit                                 ← →                 step the Preview's code sideways  ┃   │
-    │  ┃                                                         p                   unpin the Pinned Issue            ┃   │
-    │  ┃                                                         o                   open on GitHub                    ┃   │
-    │  ┃                                                         y                   copy the link                     ┃   │
-    │  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛   │
+    │ ┏  Keys on Home  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ? or esc close ┓  │
+    │ ┃Everywhere                                                Home                                                   ┃  │
+    │ ┃j k, ↑ ↓            move between Items                    enter l             open Item, repo or Local branch    ┃  │
+    │ ┃d u, ctrl-d ctrl-u  half a page                           r                   open the focused row's repository  ┃  │
+    │ ┃gg / G              first Item / last Item                L t                 open Links or Labels list          ┃  │
+    │ ┃/                   open Search                           tab / shift+tab     switch to the Preview and back     ┃  │
+    │ ┃R                   reload every repository               J K, D U            scroll the Preview                 ┃  │
+    │ ┃?                   this help (? or esc closes it)        w                   wrap the Preview's code, or cut it ┃  │
+    │ ┃q ctrl-c            quit                                  ← →                 step the Preview's code sideways   ┃  │
+    │ ┃                                                          p                   unpin the Pinned Issue             ┃  │
+    │ ┃                                                          o                   open on GitHub                     ┃  │
+    │ ┃                                                          y                   copy the link                      ┃  │
+    │ ┃                                                          wheel               move the cursor, scroll the Preview┃  │
+    │ ┃                                                          click               pick a row; again: open it         ┃  │
+    │ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛  │
     │                                                                                                                      │
-    │                                                               │ │                                                    │
     │                                                               │ │                                                    │
     └───────────────────────────────────────────────────────────────┘ └────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1460,7 +1466,7 @@ const helpAt = async (columns: number): Promise<string> => {
 };
 
 test("the `?` box blanks a one-cell gap around itself, so Home stays drawn beside it", async () => {
-  const screen = await busy(show({ columns: 120, rows: 24 }));
+  const screen = await busy(show({ columns: 120, rows: 28 }));
   screen.app.press("?");
 
   const lines = screen.screen();
@@ -2364,4 +2370,234 @@ test("a Debug comment writes each Local branch row with its own kind", async () 
   const rows = (list?.["rows"] ?? []) as unknown[];
   expect(rows).toContainEqual(["local-branch", "feature", "uncommitted"]);
   expect(rows).toContainEqual("feature · 2 unpushed");
+});
+
+/** A cell inside the Preview's box, under its title. */
+const inPreview = (screen: Screen): { x: number; y: number } => {
+  const lines = screen.screen();
+  const y = lines.findIndex((line) => line.includes(" Preview "));
+  return { x: lines[y]!.indexOf(" Preview ") + 3, y: y + 3 };
+};
+
+/** Home over a repository whose first Item has a body longer than the Preview. */
+const long = async (options: Parameters<typeof show>[0] = {}): Promise<Screen> => {
+  const screen = show(options);
+  screen.store.track("acme/busy");
+  const body = Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of the body`).join("\n\n");
+  await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing", body }), pr("acme/busy", 8, { title: "Second thing" })]));
+  screen.draw();
+  return screen;
+};
+
+test("Home asks the terminal for the mouse while it draws a list, and not while it is empty", async () => {
+  const empty = show();
+  empty.draw();
+  expect(empty.mouse).toEqual([]);
+
+  const screen = await long();
+
+  expect(screen.mouse).toEqual([true]);
+});
+
+test("the wheel over Home's list moves the cursor one stop a report, and stops at the ends", async () => {
+  const screen = await long();
+
+  wheel(screen, "Fix the thing", "down");
+  expect(banded(screen, "Second thing")).toBe(true);
+  expect(screen.text()).toContain("#8 Second thing");
+
+  wheel(screen, "Fix the thing", "down", 5);
+  expect(banded(screen, "Second thing")).toBe(true);
+  wheel(screen, "Fix the thing", "up", 9);
+  expect(banded(screen, "acme/busy  ─")).toBe(true);
+});
+
+test("the wheel over the list leaves the keys in the Preview", async () => {
+  const screen = await long();
+  screen.press("tab");
+
+  wheel(screen, "Fix the thing", "down");
+
+  expect(banded(screen, "Second thing")).toBe(true);
+  expect(screen.text()).toContain("┏ Preview");
+});
+
+test("the wheel over Home's Preview scrolls it 3 rows a report", async () => {
+  const screen = await long();
+
+  wheel(screen, inPreview(screen), "down");
+
+  const keyed = await long();
+  keyed.press("J");
+  keyed.press("J");
+  keyed.press("J");
+  expect(screen.text()).toBe(keyed.text());
+  wheel(screen, inPreview(screen), "up", 5);
+  expect(screen.text()).toContain("Line 1 of the body");
+});
+
+test("the wheel over a repository's summary does nothing", async () => {
+  const screen = await long();
+  screen.press("k");
+  const before = screen.text();
+
+  wheel(screen, inPreview(screen), "down", 3);
+
+  expect(screen.text()).toBe(before);
+});
+
+test("the wheel moves the cursor of a list too narrow for a Preview", async () => {
+  const screen = await long({ columns: PREVIEW_MIN_COLUMNS - 1 });
+
+  wheel(screen, "Fix the thing", "down");
+
+  expect(banded(screen, "Second thing")).toBe(true);
+});
+
+test("the wheel or a click on a pane forgets a half `g`, also when nothing moves", async () => {
+  const screen = await long();
+  const cases: [row: string, keys: string, mouse: () => void][] = [
+    // At the list's end.
+    ["Second thing", "j", () => wheel(screen, "Fix the thing", "down")],
+    // Over an Item's Preview, and over a repository's summary, which takes neither wheel nor keys.
+    ["Second thing", "j", () => wheel(screen, inPreview(screen), "down")],
+    ["acme/busy  ─", "k", () => wheel(screen, inPreview(screen), "down")],
+    ["acme/busy  ─", "k", () => click(screen, inPreview(screen))],
+  ];
+
+  for (const [row, key, mouse] of cases) {
+    screen.press(key);
+    expect(banded(screen, row)).toBe(true);
+    screen.press("g");
+    mouse();
+    screen.press("g");
+    expect(banded(screen, row)).toBe(true);
+    // The second `g` is a first one, which this key forgets.
+    screen.press("J");
+    if (row === "Second thing") screen.press("k");
+    else screen.press("j");
+  }
+});
+
+test("Home ignores the mouse behind its help and its Labels list", async () => {
+  const screen = await busy(show(), [{ name: "bug", color: "d73a4a" }]);
+  screen.draw();
+  const title = spot(screen, "Fix the thing");
+  for (const opener of ["?", "t"]) {
+    screen.press(opener);
+    wheel(screen, { x: 4, y: title.y }, "down");
+    click(screen, { x: 4, y: title.y + 2 });
+    screen.press("escape");
+
+    expect(banded(screen, "Fix the thing")).toBe(true);
+  }
+});
+
+test("a click on either row of an Item puts the keys on it, and a second one opens it", async () => {
+  const screen = await long();
+  screen.press("tab");
+  const { x, y } = spot(screen, "Second thing");
+
+  click(screen, { x, y });
+  expect(banded(screen, "Second thing")).toBe(true);
+  expect(screen.text()).toContain("┏ Your PRs and Issues");
+  expect(screen.pushed).toEqual([]);
+
+  click(screen, { x, y: y + 1 });
+  expect(screen.pushed).toEqual(["acme/busy#8"]);
+
+  // Back on Home, one click is a first click again.
+  screen.press("escape");
+  click(screen, { x, y });
+  expect(screen.pushed).toEqual(["acme/busy#8"]);
+});
+
+test("a second click on a repository's header opens the repository, as `enter` does", async () => {
+  const screen = await long();
+
+  click(screen, "acme/busy  ─");
+  click(screen, "acme/busy  ─");
+
+  expect(screen.text()).toContain("Home › acme/busy");
+});
+
+test("a key or the wheel between two clicks makes the second a first one", async () => {
+  const screen = await long();
+
+  for (const between of [(): unknown => screen.press("J"), (): unknown => wheel(screen, inPreview(screen), "down")]) {
+    screen.press("K");
+    screen.press("j");
+    click(screen, "#7 Fix the thing");
+    between();
+    click(screen, "#7 Fix the thing");
+  }
+
+  expect(screen.pushed).toEqual([]);
+});
+
+test("a click on a line that is no stop, or on the Preview, only moves the keys there", async () => {
+  const screen = await long();
+
+  click(screen, inPreview(screen));
+  expect(screen.text()).toContain("┏ Preview");
+  const { x, y } = spot(screen, "Second thing");
+  click(screen, { x, y: y + 5 });
+
+  expect(screen.text()).toContain("┏ Your PRs and Issues");
+  expect(banded(screen, "Fix the thing")).toBe(true);
+  expect(screen.pushed).toEqual([]);
+});
+
+test("a click on a repository's summary leaves the keys in the list", async () => {
+  const screen = await long();
+  screen.press("k");
+
+  click(screen, inPreview(screen));
+
+  expect(screen.text()).toContain("┏ Your PRs and Issues");
+});
+
+test("a refresh that moves the rows between two clicks makes the second a first one", async () => {
+  const screen = await long();
+  const at = spot(screen, "Fix the thing");
+  click(screen, at);
+
+  await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 9, { title: "Newly landed" }), pr("acme/busy", 7, { title: "Fix the thing" })]));
+  screen.draw();
+  click(screen, at);
+
+  expect(banded(screen, "Newly landed")).toBe(true);
+  expect(screen.pushed).toEqual([]);
+});
+
+test("a click opens a list too narrow for a Preview", async () => {
+  const screen = await long({ columns: PREVIEW_MIN_COLUMNS - 1 });
+
+  click(screen, "Second thing");
+  click(screen, "Second thing");
+
+  expect(screen.pushed).toEqual(["acme/busy#8"]);
+});
+
+test("the Links box on Home takes the wheel and clicks, and the page behind takes neither", async () => {
+  const screen = await linked();
+  screen.app.press("L");
+  screen.draw();
+
+  // The second Link gets the box's cursor, and Home's cursor stays on its Item.
+  wheel(screen, "The thing it closes", "down");
+  screen.app.press("o");
+  expect(screen.opened).toEqual(["https://github.com/acme/busy/issues/30"]);
+  wheel(screen, "Another thing", "down");
+  click(screen, "Another thing");
+  expect(screen.text()).toContain("Links of acme/busy#7");
+
+  // A key the app answers ahead of Home comes between two clicks too.
+  click(screen, "The thing it closes");
+  screen.app.press("?");
+  screen.app.press("?");
+  click(screen, "The thing it closes");
+  expect(screen.pushed).toEqual([]);
+  click(screen, "The thing it closes");
+  expect(screen.pushed).toEqual(["acme/busy#12"]);
 });

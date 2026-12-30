@@ -13,7 +13,7 @@ import { createNoticeSlot, screenStack } from "./app.ts";
 import { COMPOSER_LINE } from "./composer.ts";
 import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, DIFF_VIEW_SETTING } from "./diff-view.ts";
 import { LOCAL_HISTORY_SETTING, openLocalBranch } from "./local-view.ts";
-import { drag, selected } from "./mouse-testing.ts";
+import { click, drag, selected, wheel } from "./mouse-testing.ts";
 import { LIGHT, palette, usePalette } from "./palette.ts";
 import { searchScreen } from "./search-screen.ts";
 import type { ItemOpener, Screen } from "./screen.ts";
@@ -843,7 +843,8 @@ test("the rail has no divider: width keys and a drag there move nothing", async 
   tui.app.input("\x1b[<0;60;10m");
   expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe(kept);
   expect(await tui.text()).toContain("H ┏ 3 Diff");
-  expect(tui.top().wantsMouse?.()).toBe(false);
+  // The right pane keeps the mouse.
+  expect(tui.top().wantsMouse?.()).toBe(true);
 });
 
 test("in fewer than six rows one left pane opens, nothing is written, and both open once there is room", async () => {
@@ -1721,7 +1722,7 @@ test("a left-side Note anchors to the scope's old version: merge-base, last push
   uncommitted.stop();
 });
 
-test("the wheel scrolls the History, the Files tree and the Diff under the pointer", async () => {
+test("the wheel moves a list's cursor and scrolls the Diff, each under the pointer", async () => {
   const repo = copyRepo();
   for (let i = 0; i < 12; i++) gitIn(repo.worktree, ["commit", "-q", "--no-verify", "--allow-empty", "-m", `Step ${i}`]);
   for (let i = 10; i < 50; i++) await Bun.write(`${repo.worktree}/file${i}.txt`, "one\n");
@@ -1739,12 +1740,41 @@ test("the wheel scrolls the History, the Files tree and the Diff under the point
     const after = (await tui.text()).split("\n");
     expect(after[y]!.slice(x, x + 30), drawn).toBe(before[y + 3]!.slice(x, x + 30));
   };
-  await wheels("All changes", 0);
   await wheels("hello", 0);
-  // The Files tree is folded until it has had the keys.
+  // Over a list a report is one `j`, and the keys stay with the Diff. Enough reports to scroll it.
+  const over = async (list: string, words: string, below: number) => {
+    const frame = async (...keys: string[]) => {
+      for (const key of keys) {
+        tui.app.press(key);
+        await tui.text();
+      }
+      return tui.text();
+    };
+    const before = await frame();
+    const down = await frame(list, ...Array<string>(12).fill("j"), "3");
+    expect(down, words).not.toBe(before);
+    expect(await frame(list, ...Array<string>(12).fill("k"), "3"), words).toBe(before);
+    const lines = before.split("\n");
+    const y = lines.findIndex((line) => line.includes(words));
+    for (let i = 0; i < 12; i++) tui.app.wheel(lines[y]!.indexOf(words), y + below, "down");
+    expect(await tui.text(), words).toBe(down);
+  };
+  await over("2", "All changes", 0);
+  // The Files tree is folded until it has had the keys, and takes the patch's file as they leave.
   tui.app.press("4");
   tui.app.press("3");
-  await wheels("4 Files", 2);
+  await tui.text();
+  const at = (await tui.text()).split("\n").findIndex((line) => line.includes("4 Files"));
+  for (let i = 0; i < 100; i++) tui.app.wheel(5, at + 2, "down");
+  const wheeled = await tui.text();
+  expect(wheeled).toContain("↑");
+  tui.app.press("4");
+  const cursor = await tui.text();
+  tui.app.press("g");
+  tui.app.press("g");
+  await tui.text();
+  tui.app.press("G");
+  expect(await tui.text()).toBe(cursor);
 });
 
 test("a drag over the Local Diff's lines selects them", async () => {
@@ -1756,6 +1786,17 @@ test("a drag over the Local Diff's lines selects them", async () => {
   drag(page, "hello", "unstaged");
 
   expect(selected(page)).toEqual(["hello", "two", "unstaged"]);
+
+  // The same with both left panes hidden.
+  for (const key of ["escape", "H", "F"]) tui.app.press(key);
+  page.screen();
+  drag(page, "hello", "two");
+  expect(selected(page)).toEqual(["hello", "two"]);
+
+  // The composer gives the mouse back while it is open.
+  tui.app.press("c");
+  page.screen();
+  expect(tui.top().wantsMouse?.()).toBe(false);
 });
 
 test("a click moves the keys and the cursor on each pane, and a second click opens a commit", async () => {
@@ -1813,4 +1854,24 @@ test("; jumps to a file by name on the Local branch page, esc puts the page back
   const lines = opened.split("\n");
   const y = lines.findIndex((line) => line.includes("▾ three.txt"));
   expect(tui.app.cell(lines[y]!.indexOf("▾ three.txt"), y).bg).toBe(palette().focusBg);
+});
+
+test("no mouse report answers or cancels the delete question on the Local branch page", async () => {
+  const store = storeFor();
+  const tui = show({ store });
+  await tui.waitFor("README.md");
+  tui.app.press("3");
+  await writeAt(tui, 3, "goes away");
+  tui.app.press("n");
+  tui.app.press("d");
+  await tui.waitFor("Delete the Note? y/n");
+
+  const page = { app: tui.app, screen: () => tui.app.screen() };
+  wheel(page, "README.md", "down");
+  click(page, "README.md");
+  expect(await tui.text()).toContain("Delete the Note? y/n");
+
+  tui.app.press("y");
+  await tui.waitGone("goes away");
+  expect(store.notesOn(localBranchSubject("acme/widgets", "feature"))).toEqual([]);
 });

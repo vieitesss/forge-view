@@ -12,6 +12,7 @@ import { openStore, type Store } from "../store/index.ts";
 import { createNoticeSlot, screenStack } from "./app.ts";
 import { DIFF_TREE_SETTING, DIFF_VIEW_SETTING } from "./diff-view.ts";
 import { itemScreen } from "./item-view.ts";
+import { click, wheel } from "./mouse-testing.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
 import { PRINTABLE } from "./printable.ts";
 import type { Screen } from "./screen.ts";
@@ -1291,4 +1292,18 @@ test("the delete question blocks leaving the patch: a number, chord or Shift+Tab
     expect(at(page.screen(), "3 Diff")).toBeGreaterThan(-1);
     expect(page.store.notesOn(SUBJECT)).toHaveLength(1);
   }
+});
+
+test("no mouse report answers or cancels the delete question, so `y` still deletes", () => {
+  const page = show({ tree: "shown", columns: 160 });
+  page.note();
+  page.press("n", "d");
+
+  wheel(page, "new line", "down");
+  click(page, "new line");
+  click(page, "claims.ts");
+  expect(at(page.screen(), "Delete the Note? y/n")).toBeGreaterThan(0);
+
+  page.press("y");
+  expect(page.store.notesOn(SUBJECT)).toEqual([]);
 });

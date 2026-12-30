@@ -28,9 +28,10 @@ import {
   DIFF_HINTS,
   createDiffView,
   diffAnswer,
-  diffSections,
+  MOUSE_DIFF_SECTIONS,
   clickPatch,
   clickTree,
+  wheelTree,
   jumpFiles,
   diffTop,
   drawDiffPanes,
@@ -47,6 +48,7 @@ import {
   clickHistory,
   historyToTop,
   keyHistory,
+  wheelHistory,
   refreshLocalHistory,
   type HistoryTab,
   type LocalHistoryScope,
@@ -440,14 +442,14 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       ["F", "show or hide the Files pane (remembered)"],
       ["a", "show All changes in the Diff"],
     ];
-    if (column) entries.splice(6, 0, ["< > =", "resize the left column / reset its share (remembered)"], ...MOUSE_HELP);
+    entries.splice(6, 0, ...(column ? [["< > =", "resize the left column / reset its share (remembered)"] as HelpEntry] : []), ...MOUSE_HELP);
     return { name: "Local branch page", entries };
   };
 
   const diffHelp = (column = false): readonly HelpSection[] => [
     { name: EVERYWHERE, entries: everywhere("move in the tree, scroll the diff", "first / last row or line", { back: "q esc", reload: "reload the branch's clone" }) },
     pageKeys(column),
-    ...diffSections(column),
+    ...MOUSE_DIFF_SECTIONS,
   ];
 
   const historyHelp = (column = false): readonly HelpSection[] => [
@@ -477,7 +479,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     }
     const muted = styles.style(theme.muted);
     const rect = pageRect(frame, body);
-    if (!column.columnShown()) column.forgetMouse();
 
     const loading = (pane: Rect): void => {
       if (pane.rows <= 0) return;
@@ -512,7 +513,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       const roomy = box.columns >= 3 && box.rows >= 3;
       log.open("hist", box, roomy ? { bd: "s", t: border } : {});
       const inner = roomy ? drawPane(frame, box, { title: border, hint: title.number, focused }) : box;
-      column.mousePane(box, { to: "history", wheel: (ticks) => wheelView(historyTab, ticks), click: (row) => clickHistory(historyTab, row) });
+      column.mousePane(box, { to: "history", wheel: (ticks) => wheelHistory(historyTab, ticks), click: (row) => clickHistory(historyTab, row) });
       if (branch === null) {
         loading(inner);
         return;
@@ -540,7 +541,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       if (writing) coverPanes(frame);
       drawDiffPanes(frame, { area: box, tree: treeBox, patch: box, marks: jump.marks() }, view, theme, now, title, log, focused);
       column.mousePane(box, { to: "diff", wheel: (ticks) => wheelView(view.diff, ticks), click: (row) => clickPatch(view, row) });
-      if (view.treeShown && treeBox !== null) column.mousePane(treeBox, { to: "files", wheel: (ticks) => wheelView(view.tree, ticks), click: (row) => clickTree(view, row) });
+      if (view.treeShown && treeBox !== null) column.mousePane(treeBox, { to: "files", wheel: (ticks) => wheelTree(view, ticks), click: (row) => clickTree(view, row) });
       if (writing !== null && view.composer !== null) drawComposer(frame, writing, view.composer, "", log);
     };
 
@@ -602,6 +603,8 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     // A pending Note delete holds the patch: the page's keys and chords cancel the question through
     // the Diff instead of leaving it behind.
     if (diffView !== null && diffView.deleting !== null) {
+      // No mouse report answers or cancels the question.
+      if (input.name === "mouse") return false;
       return answerDiff(branch !== null && files !== null ? diffFor(branch, files) : diffView, input, frame);
     }
 
@@ -705,7 +708,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       const columnKeys = column.columnShown();
       return column.focus === "history" ? historyHelp(columnKeys) : diffHelp(columnKeys);
     },
-    wantsMouse: () => column.columnShown() && !jump.isOpen(),
+    wantsMouse: () => !jump.isOpen() && !composing(),
     stop: () => {
       if (stopped) return;
       stopped = true;

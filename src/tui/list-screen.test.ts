@@ -56,6 +56,7 @@ const page = (ref: string): Screen => ({
 const spec = (ends: Partial<Pick<ListSpec<Row>, "start" | "end">> = {}): ListSpec<Row> => ({
   height: (row) => (row.kind === "item" ? 2 : 1),
   stop: (row) => row.kind === "item",
+  id: (row) => (row.kind === "item" ? String(row.item.number) : row.label),
   start: ends.start ?? (() => 0),
   end: ends.end ?? ((stops) => Math.max(0, stops.length - 1)),
   draw: (row, frame, box, y, focused) => {
@@ -279,4 +280,32 @@ test("the Preview is drawn beside the list at 100 columns and up, and the body i
     expect(shown.pane.previewDrawn()).toBe(preview);
     expect(shown.lines().join("\n").includes("preview #1 at 0")).toBe(preview);
   }
+});
+
+test("`reset` forgets the rows and the press of the list it leaves", () => {
+  const shown = show(items(3));
+  /** A left press on the row that reads `words`, where the last frame drew it. */
+  const press = (words: string): (() => boolean | Key) => {
+    const lines = shown.lines();
+    const y = lines.findIndex((line) => line.includes(words));
+    const report = { action: "press", button: "left", x: lines[y]!.indexOf(words), y } as const;
+    const key: Key = { name: "mouse", text: "", base: "mouse", event: "press", ctrl: false, alt: false, shift: false, alone: true, mouse: report };
+    return () => shown.pane.mouse(key, items(3));
+  };
+  const first = press("#1 ");
+  const second = press("#2 ");
+
+  // Before the next frame, the rows of the list left behind are nobody's.
+  shown.pane.reset();
+  second();
+  expect(shown.at()).toBe(0);
+
+  shown.app.frame.redraw();
+  shown.app.settle();
+  first();
+  shown.pane.reset();
+  shown.app.frame.redraw();
+  shown.app.settle();
+  // The press before the reset counts for nothing: this one is a first click, not `enter`.
+  expect(first()).toBe(true);
 });

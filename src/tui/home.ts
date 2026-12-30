@@ -226,6 +226,7 @@ const SPEC: Omit<ListSpec<HomeRow>, "beside"> = {
   start: (stops) => Math.max(0, stops.findIndex((row) => row.kind === "item" || row.kind === "local-branch")),
   end: (stops) => stopIndexes(stops).at(-1) ?? Math.max(0, stops.length - 1),
   draw: drawHomeRow,
+  id: (row) => (row.kind === "item" ? `${row.item.repo}#${row.item.number}` : row.kind === "local-branch" ? `${row.branch.repository} ${row.branch.branch}` : row.kind === "header" ? row.repo : ""),
 };
 
 /** The stops that are not a header, as their indexes: the ends `gg` and `G` reach. */
@@ -429,12 +430,18 @@ export function homeScreen(deps: HomeDeps): Screen {
     labels.sync(focusedItem);
     const { stop, at } = pane.focusedStop(model.rows);
     const focused = stop?.kind === "item" ? stop : null;
+    // A list holds Home's keys while it is over the Preview, as it holds the Item page's: the mouse
+    // too, so the page behind ignores it.
+    if (links.isOpen() && focused) return links.key(input, frame, focused.item);
+    if (labels.isOpen() && focused) return labels.key(input, frame, focused.item);
+    // An empty Home draws nothing to point at. A second click answers the key `enter` does.
+    if (input.name === "mouse") {
+      const again = model.empty ? false : pane.mouse(input, model.rows);
+      return typeof again === "boolean" ? again : key(again, frame);
+    }
     const plain = !input.ctrl && !input.alt;
     // A paste is text, not keys: the keys that reach past the screen need a keystroke of its own.
     const alone = input.alone;
-    // A list holds Home's keys while it is over the Preview, as it holds the Item page's.
-    if (links.isOpen() && focused) return links.key(input, frame, focused.item);
-    if (labels.isOpen() && focused) return labels.key(input, frame, focused.item);
     // An empty Home draws no list and no Preview beside it: `tab` would move the keys into a pane
     // that is not there, and the rows that land later would open with the keys in it.
     const step = input.name === "tab" && model.empty ? false : pane.key(input, frame, model.rows, focused);
@@ -516,6 +523,7 @@ export function homeScreen(deps: HomeDeps): Screen {
           ["p", "unpin the Pinned Issue"],
           ["o", "open on GitHub"],
           ["y", "copy the link"],
+          ...pane.mouseHelp(),
         ],
       },
       ...links.help(),
@@ -527,6 +535,11 @@ export function homeScreen(deps: HomeDeps): Screen {
     breadcrumb: () => ["Home"],
     draw,
     key,
+    forgetMouse: () => {
+      pane.forgetMouse();
+      links.forgetMouse();
+    },
+    wantsMouse: () => drawn !== null && drawn.empty === null,
     // What a Debug comment writes of this screen: its kind, the pane that differs from the default
     // Home opens on when the keys are in the Preview, and the panes the last draw put on screen.
     encode: () => ({

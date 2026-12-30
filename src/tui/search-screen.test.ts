@@ -16,6 +16,7 @@ import { tuiParts } from "./app.ts";
 import { NOTICE_MS } from "./chrome.ts";
 import { expectCommentFits, paneOf, panesOf, writeDebugComment as writeComment } from "./debug-testing.ts";
 import { NF } from "./icons.ts";
+import { banded, click, spot, wheel } from "./mouse-testing.ts";
 import { PRINTABLE } from "./printable.ts";
 
 /** The transport the Search screen's Track check runs through: it answers with the repository it was asked about. */
@@ -1705,4 +1706,156 @@ test("`?` on Search says what `enter` does on a past query", async () => {
   await tui.press("tab");
 
   expect(await tui.press("?")).toContain("open the result, or type the past query");
+});
+
+/** The app as the mouse helpers read it: drawn now, without waiting on anything a key started. */
+const pointing = (tui: Tui) => ({
+  app: tui.app,
+  screen: (): string[] => {
+    tui.app.frame.redraw();
+    tui.app.settle();
+    return tui.app.screen();
+  },
+});
+
+/** Search over the `release` rows, the keys still in the query. */
+const searching = async (): Promise<{ tui: Tui; page: ReturnType<typeof pointing> }> => {
+  // Narrow enough that the box covers the list behind it, so words are found in the box.
+  const tui = await releasing({ rows: 40, columns: 100 });
+  await tui.text();
+  await tui.press("/");
+  await tui.type("release");
+  return { tui, page: pointing(tui) };
+};
+
+test("the wheel over Search's results moves one result a report, stopping at the ends, and the keys stay", async () => {
+  const { tui, page } = await searching();
+
+  wheel(page, "release pr 101", "down", 2);
+  expect(banded(page, "release pr 103")).toBe(true);
+  wheel(page, "release pr 101", "up", 5);
+  expect(banded(page, "release pr 101")).toBe(true);
+  wheel(page, "release pr 101", "down", 40);
+  expect(banded(page, "release issue 204")).toBe(true);
+
+  // Over the query row or outside the box, nothing moves.
+  wheel(page, "/ release", "up");
+  wheel(page, { x: 1, y: 2 }, "up");
+  expect(banded(page, "release issue 204")).toBe(true);
+  expect(await tui.type("x")).toContain("/ releasex");
+});
+
+test("the wheel or a click on Search's box forgets a half `g`, also when nothing moves", async () => {
+  const { tui, page } = await searching();
+  const nothing: Array<() => void> = [
+    () => wheel(page, "release issue 204", "down"),
+    () => wheel(page, "/ release", "down"),
+    () => click(page, "Issues"),
+  ];
+
+  for (const mouse of nothing) {
+    // The first round takes the keys to the results, at their end.
+    await tui.press("tab");
+    wheel(page, "release pr 10", "down", 40);
+    await tui.press("g");
+    mouse();
+    await tui.press("g");
+    expect(banded(page, "release issue 204")).toBe(true);
+    await tui.press("tab");
+  }
+});
+
+test("a click puts the keys on a result and a second one opens it; a click on the query row takes them back", async () => {
+  const { tui, page } = await searching();
+
+  click(page, "release pr 103");
+  expect(banded(page, "release pr 103")).toBe(true);
+  // The results have the keys: `j` moves and types nothing.
+  expect(await tui.press("j")).toContain("/ release ");
+  expect(banded(page, "release pr 104")).toBe(true);
+
+  click(page, "/ release");
+  expect(await tui.type("x")).toContain("/ releasex");
+  await tui.press("backspace");
+
+  click(page, "release pr 103");
+  click(page, "release pr 103");
+  expect((await tui.show())[0]).toContain("acme/busy#103");
+});
+
+test("a click on a heading, a blank line or outside the box does nothing, and none may come between two clicks", async () => {
+  const { tui, page } = await searching();
+  const heading = spot(page, "Issues");
+  const nothing: Array<() => void> = [
+    () => click(page, "Pull requests"),
+    () => click(page, { x: heading.x, y: heading.y - 1 }),
+    () => click(page, { x: 1, y: 2 }),
+    () => wheel(page, { x: 1, y: 2 }, "down"),
+    () => {
+      tui.app.press("?");
+      tui.app.press("?");
+    },
+  ];
+
+  for (const between of nothing) {
+    click(page, "release pr 103");
+    between();
+    expect(banded(page, "release pr 103")).toBe(true);
+    click(page, "release pr 103");
+    expect((await tui.show())[0]).not.toContain("acme/busy#103");
+    click(page, "release pr 101");
+  }
+});
+
+test("a second click opens nothing once the results have changed under it", async () => {
+  const { tui, page } = await searching();
+  click(page, "release pr 103");
+  expect(banded(page, "release pr 103")).toBe(true);
+
+  await tui.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 103, { title: "release pr 103" })]));
+  click(page, "release pr 103");
+
+  expect((await tui.show())[0]).not.toContain("acme/busy#103");
+});
+
+test("two clicks on a past query put it in the query row", async () => {
+  const tui = await busy();
+  tui.store.rememberQuery("Epic", "acme/busy");
+  await tui.text();
+  await tui.press("/");
+  const page = pointing(tui);
+
+  click(page, "Epic");
+  click(page, "Epic");
+
+  expect(await tui.text()).toContain("/ Epic▉");
+});
+
+test("two clicks on the offer to track a repository track it", async () => {
+  const tui = await busy();
+  await tui.press("/");
+  await tui.type("acme/other");
+  const page = pointing(tui);
+
+  click(page, "Track acme/other");
+  click(page, "Track acme/other");
+  await until(() => tui.store.trackedRepositories().includes("acme/other"));
+});
+
+test("no mouse report answers or cancels Search's untrack question", async () => {
+  const tui = await busy();
+  await tui.press("/");
+  await tui.type("acme/busy");
+  await tui.press("tab");
+  await tui.press("x");
+  const page = pointing(tui);
+
+  wheel(page, "Untrack acme/busy?", "down");
+  wheel(page, "open issue", "down");
+  click(page, "open issue");
+  click(page, "/ acme/busy");
+  expect(await tui.text()).toContain("Untrack acme/busy? y/n");
+
+  await tui.press("y");
+  expect(tui.store.trackedRepositories()).not.toContain("acme/busy");
 });

@@ -364,6 +364,19 @@ test("Home at a narrow and a wide terminal writes the panes it draws, and each o
   }
 });
 
+test("`ctrl-z` while pointing gives the mouse back, and the resume asks for it again", async () => {
+  // Nothing on Home wants the mouse here: only the pointing does.
+  const tui = build();
+  await tui.press("ctrl+o");
+  expect(tui.asked).toEqual([true]);
+
+  tui.app.press("ctrl+z");
+  expect(tui.asked).toEqual([true, false]);
+
+  await tui.show();
+  expect(tui.asked).toEqual([true, false, true]);
+});
+
 test("`esc` and `ctrl-o` both throw the comment away without writing, and give the frame back", async () => {
   const tui = await busy();
   const before = await tui.text();
@@ -569,9 +582,11 @@ test("while pointing the keys place and size the rectangle, a cell at a time", a
 });
 
 test("pointing asks for the mouse even on a screen that never does, and gives it back after", async () => {
-  const tui = await busy();
-  // Home is a screen that draws its body another way and asks for nothing: the terminal's own
-  // selection is the owner's, frame after frame.
+  const tui = build({ debug: true });
+  // An empty Home draws nothing to point at and asks for nothing: the terminal's own selection is
+  // the owner's, frame after frame.
+  tui.store.untrack("acme/busy");
+  await tui.show();
   expect(tui.asked).toEqual([]);
   expect(await tui.press("ctrl+o")).toContain(POINTING);
   expect(tui.asked).toEqual([true]);

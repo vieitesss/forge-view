@@ -9,6 +9,7 @@ import type { Store } from "../store/index.ts";
 import { NF } from "./icons.ts";
 import { createLinksOverlay, type LinksOverlay } from "./links-tab.ts";
 import type { Screen as TuiScreen } from "./screen.ts";
+import { click, wheel } from "./mouse-testing.ts";
 import { LIGHT, DARK, palette, usePalette } from "./palette.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
@@ -449,4 +450,72 @@ test("the list's footer line says its keys while it holds the page, and nothing 
 
   page.app.press("escape");
   expect(page.overlay.footer()).toBeNull();
+});
+
+test("the wheel over the Links box moves one Link a report, stopping at the ends, and only there", () => {
+  const page = linked();
+  page.app.press("L");
+  page.screen();
+
+  wheel(page, "Pin me", "down");
+  expect(focused(page, "acme/busy#20")).toBe(true);
+  wheel(page, "Pin me", "down", 5);
+  expect(focused(page, "acme/busy#30")).toBe(true);
+  wheel(page, "Pin me", "up", 5);
+  expect(focused(page, "acme/busy#12")).toBe(true);
+
+  // Outside the box, nothing moves.
+  wheel(page, { x: 110, y: 2 }, "down");
+  expect(focused(page, "acme/busy#12")).toBe(true);
+});
+
+test("a click picks a Link by either of its rows, and a second one opens it", () => {
+  const page = linked();
+  page.app.press("L");
+  page.screen();
+
+  click(page, "Mentions it");
+  expect(focused(page, "acme/busy#30")).toBe(true);
+  click(page, "acme/busy#20");
+  expect(focused(page, "acme/busy#20")).toBe(true);
+  expect(page.pushed).toEqual([]);
+
+  click(page, "Other work");
+  expect(page.pushed).toEqual([{ repo: "acme/busy", number: 20 }]);
+  expect(page.text()).not.toContain("Links of acme/busy#7");
+});
+
+test("a click on a heading or outside the box does nothing, and a second click needs nothing in between", () => {
+  const page = linked();
+  page.app.press("L");
+  page.screen();
+  const nothing: Array<() => void> = [
+    () => click(page, "Relates to"),
+    () => click(page, { x: 110, y: 2 }),
+    () => wheel(page, { x: 110, y: 2 }, "down"),
+    () => page.app.press("x"),
+  ];
+
+  for (const between of nothing) {
+    click(page, "Other work");
+    between();
+    expect(focused(page, "acme/busy#20")).toBe(true);
+    click(page, "Other work");
+    expect(page.pushed).toEqual([]);
+    // Another row in between, so the next round starts on a first click.
+    click(page, "Pin me");
+  }
+});
+
+test("a second click opens nothing once the Links have changed under it", () => {
+  const page = linked();
+  page.app.press("L");
+  page.screen();
+  click(page, "Pin me");
+
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { title: "Fix the thing", links: [link(12, "closing")] })));
+  page.screen();
+  click(page, "Pin me");
+
+  expect(page.pushed).toEqual([]);
 });

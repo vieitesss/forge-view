@@ -180,7 +180,7 @@ interface DeleteTarget {
 
 /** Where the keys are in one pane: the row the cursor is on, the first row on screen, and how many
  * rows one `d` or `u` moves through, which the draw sets from the pane's height. */
-interface Scroll extends Followed {
+interface Scroll {
   cursor: number;
   top: number;
   page: number;
@@ -205,12 +205,14 @@ export interface DiffView {
   /** Where the keys are in the tree, whose rows are the files under their folders. */
   tree: Scroll;
   /** Where the keys are in the diff, whose lines are the file headers and their patches. */
-  diff: Scroll;
+  diff: Scroll & Followed;
   /** The line each row of the patch pane drew last, and whether the pane drew all of that line: what a
    * click reads. */
   onRows: { line: number; whole: boolean }[];
   /** The PR's Notes and inline GitHub Comments, placed by `src/notes.ts` and drawn under their lines. */
   boxes: Box[];
+  /** The patch's line the tree's cursor last followed; null while the tree has the keys. */
+  followed: string | null;
   /** The lines a Note is being written on, while `V` holds a selection: the row it started at, and the
    * row it reaches now. `j` and `k` move that end inside the hunk it started in. */
   selection: Selection | null;
@@ -320,6 +322,7 @@ export function createDiffView(scope: DiffScope, files: readonly ChangedFile[], 
     onRows: [],
     boxes: boxesOf(options.comments ?? []),
     selection: null,
+    followed: null,
     composer: null,
     notice: null,
     notes: options.notes ?? null,
@@ -547,9 +550,9 @@ function anchoredTop(heightOf: (index: number) => number, cursor: number, height
  * never needs to know how tall the pane is. The heights are asked for only where the answer moves the
  * pane, never for the whole patch: a line is wrapped when it is asked about.
  */
-function settle(scroll: Scroll, heightOf: (index: number) => number, count: number, height: number): void {
+function settle(scroll: Scroll, heightOf: (index: number) => number, count: number, height: number, place = (follow: () => number): number => follow()): void {
   scroll.cursor = clamp(scroll.cursor, Math.max(0, count - 1));
-  scroll.top = followedTop(scroll, count, height, () => cursorTop(scroll, heightOf, count, height), heightOf);
+  scroll.top = place(() => cursorTop(scroll, heightOf, count, height));
   scroll.page = pageOf(height);
 }
 
@@ -704,6 +707,19 @@ function lineDrag(from: number, pressed: string): RowDrag {
   };
 }
 
+/** The file and line the patch's cursor is on, the same words through a read that moves its row. */
+const patchLine = (view: DiffView): string => {
+  const lines = diffLines(view);
+  const at = clamp(view.diff.cursor, lines.length - 1);
+  const line = lines[at];
+  return JSON.stringify([fileAt(lines, at)?.file.path, line === undefined ? null : lineWords(line)]);
+};
+
+/** One wheel report over the tree moves its cursor one row, -1 up and 1 down, as `j` and `k` do. */
+export function wheelTree(view: DiffView, ticks: number): void {
+  view.tree.cursor = clamp(view.tree.cursor + ticks, treeRows(view).length - 1);
+}
+
 /** What one line of the patch is, short of where it is drawn: enough to tell that the lines changed. */
 const lineWords = (line: Line): unknown => {
   if (line.kind === "file") return line.entry.file.path;
@@ -745,9 +761,12 @@ export function drawDiffTree(frame: Frame, rect: Rect, view: DiffView, log?: Pan
   }
 
   const rows = treeRows(view);
-  // While the patch has the keys, the tree marks the file the patch's cursor is in, so both panes
-  // always name one file: the draw sets it, and the draw's own `settle` keeps it in sight.
-  if (!focused) followPatch(view, rows);
+  // While the patch has the keys, the tree marks the file the patch's cursor is in: a cursor that
+  // moved, or keys that left the tree, take the tree's cursor there, and the draw's own `settle` keeps
+  // it in sight. The wheel moves the tree's cursor alone, so it stays while the patch's line does.
+  const line = focused ? null : patchLine(view);
+  if (line !== null && line !== view.followed) followPatch(view, rows);
+  view.followed = line;
   const height = Math.max(0, inner.rows - 1);
   settle(view.tree, () => 1, rows.length, height);
   const notesOn = (node: TreeNode<DiffFile>): number => (node.kind === "file" ? (open.get(node.entry.file.path) ?? 0) : 0);
@@ -924,7 +943,7 @@ function drawPatch(
     if (line.kind === "quote") return wrap ? wrappedRows(line.row, quotes.columns).length : 1;
     return wrap ? wrappedHeight(line, codes) : 1;
   };
-  settle(view.diff, heightOf, lines.length, inner.rows);
+  settle(view.diff, heightOf, lines.length, inner.rows, (follow) => followedTop(view.diff, lines.length, inner.rows, follow, heightOf));
   if (!wrap) view.left = clamp(view.left, leftLimit(lines, heightOf, view.diff.top, inner.rows, codes[0]?.columns ?? 0));
 
   const bottom = inner.y + inner.rows;
@@ -1530,14 +1549,20 @@ function diffOwnKey(view: DiffView, key: Key, plain: boolean): boolean | PaneInt
  * `enter`, the third, has no character of its own. */
 const Z_CHORD: Readonly<Record<string, Anchor>> = { z: "centre", " ": "bottom" };
 
+/** The scroll of the pane with the keys, for a key that moves its cursor: a patch the wheel moved
+ * follows its cursor again. */
+function followAgain(view: DiffView): Scroll {
+  if (view.focus === "tree") return view.tree;
+  release(view.diff);
+  return view.diff;
+}
+
 /**
  * Puts the cursor's row where `anchor` asks on the pane the keys are in: the next draw moves the
  * scroll for it, with the heights only it knows.
  */
 function anchorKey(view: DiffView, anchor: Anchor): boolean {
-  const scroll = view.focus === "tree" ? view.tree : view.diff;
-  release(scroll);
-  scroll.anchor = anchor;
+  followAgain(view).anchor = anchor;
   return true;
 }
 
@@ -1618,7 +1643,6 @@ function followPatch(view: DiffView, rows = treeRows(view)): void {
   const at = markOf(rows, entry.file.path);
   if (at === null || at === view.tree.cursor) return;
   view.tree.cursor = at;
-  release(view.tree);
 }
 
 /**
@@ -1638,8 +1662,7 @@ function moveKey(scroll: Scroll, key: Key, last: number): boolean {
  * tree's first row. The page feeds the chord and calls this, so the Diff owns one key of it here. */
 export function diffTop(view: DiffView): true {
   followSettings(view);
-  const scroll = view.focus === "tree" ? view.tree : view.diff;
-  release(scroll);
+  const scroll = followAgain(view);
   scroll.cursor = 0;
   // The selection names the rows it was started on, and this is another one; so is a question about a
   // box the cursor has just left.
@@ -1776,6 +1799,7 @@ export function keepPlace(view: DiffView, last: DiffView): void {
   const wasRow = treeRows(last)[last.tree.cursor];
   const row = wasRow === undefined ? -1 : treeRows(view).findIndex((each) => each.node.path === wasRow.node.path);
   view.tree = { ...last.tree, cursor: row < 0 ? last.tree.cursor : row };
+  view.followed = last.followed;
   view.tree.top = Math.max(0, last.tree.top + view.tree.cursor - last.tree.cursor);
 
   const before = diffLines(last);
@@ -2128,18 +2152,6 @@ function linkAt(view: DiffView): string | null {
 export const DIFF_HINTS =
   "j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · h l scroll · F files · r e d x box · a all changes";
 
-/** `DIFF_SECTIONS` on a page that shows its divider, which is when the mouse can do what `V` does, or
- * as they stand on a page without one. */
-export const diffSections = (mouse: boolean): readonly HelpSection[] =>
-  mouse
-    ? DIFF_SECTIONS.map((section) => ({
-        ...section,
-        entries: section.entries.flatMap((entry): HelpEntry[] =>
-          entry[0] === "V" ? [entry, ["drag", "select lines with the mouse, as `V` does"]] : [entry],
-        ),
-      }))
-    : DIFF_SECTIONS;
-
 /** Every key the Diff answers, for `?`, in the sections the keymap names: the keys that work
  * wherever the Diff has the focus, and the ones each pane answers on its own. The keys every screen
  * answers are the page's, in its `Everywhere` section. */
@@ -2185,3 +2197,9 @@ export const DIFF_SECTIONS: readonly HelpSection[] = [
     ],
   },
 ];
+
+/** `DIFF_SECTIONS` on the pages that take the mouse, which can do what `V` does. */
+export const MOUSE_DIFF_SECTIONS: readonly HelpSection[] = DIFF_SECTIONS.map((section) => ({
+  ...section,
+  entries: section.entries.flatMap((entry): HelpEntry[] => (entry[0] === "V" ? [entry, ["drag", "select lines with the mouse, as `V` does"]] : [entry])),
+}));

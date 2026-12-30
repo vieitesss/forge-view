@@ -18,7 +18,7 @@ import { createCodeFiles, FILES_TITLE } from "./code-files.ts";
 import { createCodeHistory, HISTORY_TITLE } from "./code-history.ts";
 import { drawCommitRow, layoutCommitSection, toggleCommitSection } from "./commit-info.ts";
 import { diffOwns } from "./diff-keys.ts";
-import { clickPatch, clickTree, DIFF_SECTIONS, diffAnswer, diffTop, drawDiffPanes, encodeSegments, forgetDiff, jumpFiles, toggleCommitMessage, type DiffView } from "./diff-view.ts";
+import { clickPatch, clickTree, wheelTree, DIFF_SECTIONS, diffAnswer, diffTop, drawDiffPanes, encodeSegments, forgetDiff, jumpFiles, toggleCommitMessage, type DiffView } from "./diff-view.ts";
 import type { PaneSink } from "./encode.ts";
 import { createFileJump } from "./file-jump.ts";
 import { ITEM_HISTORY_SETTING } from "./item-view.ts";
@@ -67,10 +67,10 @@ export interface CodeTab {
   footer(columns: number): string | null;
   /** Every key the Code tab answers, for `?`, in the sections the keymap names. */
   help(): readonly HelpSection[];
-  /** Ends a divider drag and forgets the first click a second one would follow: on a key, and when
-   * the Code tab stops drawing the divider. */
+  /** Ends a divider or line drag and forgets the first click a second one would follow: on a key,
+   * and when the Repository view leaves the Code tab. */
   forgetMouse(): void;
-  /** Whether the Code tab wants the terminal's mouse reports: only while the divider shows. */
+  /** Whether the Code tab wants the terminal's mouse reports: not while a File jump is open. */
   wantsMouse(): boolean;
 }
 
@@ -306,8 +306,6 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         });
       }
     }
-    // A drag the Code tab left mid-air and hiding Files ends it with the divider.
-    if (!column.columnShown()) column.forgetMouse();
     syncWrap();
     syncFiles();
     syncFile();
@@ -391,7 +389,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         FILES_TITLE,
       );
       column.mousePane(diffBox, { to: "diff", wheel: (ticks) => wheelView(commitView.diff, ticks), click: (row) => clickPatch(commitView, row) });
-      if (commitView.treeShown && treeBox !== null) column.mousePane(treeBox, { to: "files", wheel: (ticks) => wheelView(commitView.tree, ticks), click: (row) => clickTree(commitView, row) });
+      if (commitView.treeShown && treeBox !== null) column.mousePane(treeBox, { to: "files", wheel: (ticks) => wheelTree(commitView, ticks), click: (row) => clickTree(commitView, row) });
       return;
     }
     const title = titleOf();
@@ -863,7 +861,8 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
           ["gf", "focus the Files tree, showing it when hidden"],
           [";", "as gf, then type a file name's start to jump to it"],
           ["go / gd", `focus the ${pane}`],
-          ...(column.columnShown() ? [["< > =", "narrow, widen or reset the left column"], ...MOUSE_HELP] as HelpEntry[] : []),
+          ...(column.columnShown() ? [["< > =", "narrow, widen or reset the left column"]] as HelpEntry[] : []),
+          ...MOUSE_HELP,
         ] as HelpEntry[],
       },
       ...(focused
@@ -910,6 +909,6 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     footer: (columns) => jump.footer(columns),
     help,
     forgetMouse: () => column.forgetMouse(),
-    wantsMouse: () => column.columnShown() && !jump.isOpen(),
+    wantsMouse: () => !jump.isOpen(),
   };
 }
