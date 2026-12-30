@@ -432,6 +432,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     const before = pressed;
     const action = input.mouse?.action;
     if (action !== "drag" && action !== "release") pressed = null;
+    if (action === "press") rowDrag = null;
     if (input.mouse?.action.startsWith("scroll-")) return wheelKey(input.mouse);
     if (!columnShown()) return false;
     const held: Divider = { width: widthNow(), dragging };
@@ -479,6 +480,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
 
   const forgetMouse = (): void => {
     dragging = false;
+    rowDrag = null;
     pressed = null;
   };
 

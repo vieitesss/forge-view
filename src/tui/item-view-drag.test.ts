@@ -230,3 +230,65 @@ test("a drag onto a line the pane cuts selects it without moving the view", () =
   expect(selected(page)).toEqual([expect.stringContaining("word19"), "line 1", "line 2"]);
   expect(page.text()).not.toContain("word0 ");
 });
+
+test("a key in the middle of a drag ends it and does its own job", () => {
+  const page = diffing();
+  move(page, "press", spot(page, "bravo"));
+  move(page, "drag", spot(page, "charlie"));
+
+  page.app.press("j");
+  move(page, "drag", spot(page, "echo"));
+  release(page, spot(page, "echo"));
+
+  expect(selected(page)).toEqual(["bravo", "charlie", "delta"]);
+});
+
+test("a wheel report in the middle of a drag scrolls and keeps the Selection and its start", () => {
+  const page = diffing(context(60));
+  const from = spot(page, "line 8");
+  move(page, "press", from);
+  move(page, "drag", spot(page, "line 10"));
+
+  page.app.wheel(from.x, from.y, "down");
+
+  expect(spot(page, "line 8").y).toBeLessThan(from.y);
+  expect(selected(page)).toEqual(lines(8, 10));
+  move(page, "drag", spot(page, "line 12"));
+  expect(selected(page)).toEqual(lines(8, 12));
+});
+
+test("a refresh that ends the Selection ends the drag", () => {
+  const page = diffing();
+  move(page, "press", spot(page, "bravo"));
+  move(page, "drag", spot(page, "charlie"));
+
+  const files = [changed("a.ts", PATCH.replace("bravo", "BRAVO"))];
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files, commits: [commit(HEAD)] }));
+  page.screen();
+  move(page, "drag", spot(page, "delta"));
+
+  expect(selected(page)).toEqual([]);
+});
+
+test("a drag that starts in another pane, on the divider or with another button selects nothing", () => {
+  const page = diffing();
+  const divider = { x: spot(page, "┏").x - 1, y: spot(page, "charlie").y };
+
+  for (const from of [spot(page, "Fix the thing"), divider]) {
+    drag(page, from, "delta");
+    expect(selected(page)).toEqual([]);
+  }
+  const { x, y } = spot(page, "bravo");
+  page.app.input(`\x1b[<2;${x + 1};${y + 1}M\x1b[<34;${x + 1};${y + 3}M\x1b[<2;${x + 1};${y + 3}m`);
+  expect(selected(page)).toEqual([]);
+});
+
+test("a drag whose release never came does not go on from a press elsewhere", () => {
+  const page = diffing();
+  move(page, "press", spot(page, "bravo"));
+
+  move(page, "press", spot(page, "Fix the thing"));
+  move(page, "drag", spot(page, "delta"));
+
+  expect(selected(page)).toEqual([]);
+});
