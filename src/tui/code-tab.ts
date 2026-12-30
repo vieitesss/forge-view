@@ -18,7 +18,7 @@ import { createCodeFiles, FILES_TITLE } from "./code-files.ts";
 import { createCodeHistory, HISTORY_TITLE } from "./code-history.ts";
 import { drawCommitRow, layoutCommitSection, toggleCommitSection } from "./commit-info.ts";
 import { diffOwns } from "./diff-keys.ts";
-import { DIFF_SECTIONS, diffAnswer, diffTop, drawDiffPanes, encodeSegments, forgetDiff, toggleCommitMessage, type DiffView } from "./diff-view.ts";
+import { clickPatch, clickTree, DIFF_SECTIONS, diffAnswer, diffTop, drawDiffPanes, encodeSegments, forgetDiff, toggleCommitMessage, type DiffView } from "./diff-view.ts";
 import type { PaneSink } from "./encode.ts";
 import { ITEM_HISTORY_SETTING } from "./item-view.ts";
 import { markdownLines } from "./markdown.ts";
@@ -320,7 +320,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         log.open("hist", layout.history, { t: paneTitleWords(HISTORY_TITLE) });
       } else {
         history.draw(frame, layout.history, log, filesWord(), column.focus === "history", openCommit?.oid ?? null);
-        column.mousePane(layout.history, { to: "history", wheel: history.wheel });
+        column.mousePane(layout.history, { to: "history", wheel: history.wheel, click: history.click });
       }
     }
     if (layout.files !== null) {
@@ -329,7 +329,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         log.open("tree", layout.files, { t: paneTitleWords(FILES_TITLE) });
       } else if (openCommit === null) {
         files.draw(frame, layout.files, log, filesWord(), column.focus === "files");
-        column.mousePane(layout.files, { to: "files", wheel: files.wheel });
+        column.mousePane(layout.files, { to: "files", wheel: files.wheel, click: files.click });
       } else if (commitView === null) {
         wordPane("tree", layout.files, FILES_TITLE, commitWord(), column.focus === "files", commit.error() !== null);
         column.mousePane(layout.files, { to: "files" });
@@ -376,8 +376,8 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         column.focus !== "history",
         FILES_TITLE,
       );
-      column.mousePane(diffBox, { to: "diff", wheel: (ticks) => wheelView(commitView.diff, ticks) });
-      if (commitView.treeShown && treeBox !== null) column.mousePane(treeBox, { to: "files", wheel: (ticks) => wheelView(commitView.tree, ticks) });
+      column.mousePane(diffBox, { to: "diff", wheel: (ticks) => wheelView(commitView.diff, ticks), click: (row) => clickPatch(commitView, row) });
+      if (commitView.treeShown && treeBox !== null) column.mousePane(treeBox, { to: "files", wheel: (ticks) => wheelView(commitView.tree, ticks), click: (row) => clickTree(commitView, row) });
       return;
     }
     const title = titleOf();
@@ -444,8 +444,11 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   function key(input: Key, frame: Frame, showTab: (tab: "prs" | "issues") => boolean): boolean | Intent {
     const plain = !input.ctrl && !input.alt;
     column.settleFocus();
-    // The Code tab's panes take no click yet, so its column never answers a key to press.
-    if (input.name === "mouse") return column.mouseKey(input, frame) === true;
+    if (input.name === "mouse") {
+      // A second click on a row is the key that row takes.
+      const answer = column.mouseKey(input, frame);
+      return typeof answer === "boolean" ? answer : key(answer, frame, showTab);
+    }
     // `esc` closes an open file or commit from either pane; with neither open it reaches the app's way back.
     if (input.name === "escape" && (file.isOpen() || commit.isOpen())) return showReadme();
     const answer = chord.feed(input);

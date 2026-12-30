@@ -32,7 +32,7 @@ import { NO_COMMITS } from "./github-testing.ts";
 import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
 import { ITEM_HISTORY_SETTING } from "./item-view.ts";
-import { LIGHT } from "./palette.ts";
+import { LIGHT, palette } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import { repoScreen } from "./repo-view.ts";
 import { searchScreen } from "./search-screen.ts";
@@ -7551,7 +7551,7 @@ const BUSY_COMMIT = "b".repeat(40);
 
 /** A Code tab whose every pane has more rows than it can draw: history, tree, README, one file and
  * one commit, all cached. */
-const busyCode = async (): Promise<Screen> => {
+const busyCode = async (paths: readonly string[] = BUSY_PATHS): Promise<Screen> => {
   const store = openStore(":memory:", fakeClock());
   store.track("acme/busy");
   const oids = numbered(40, (at) => (at === "01" ? BUSY_COMMIT : at.padStart(40, "c")));
@@ -7570,11 +7570,11 @@ const busyCode = async (): Promise<Screen> => {
   const changed = numbered(40, (at) => `c${at}.ts`).map((path) => ({ path, additions: 60, deletions: 0, patch }));
   store.putCommitFiles("acme/busy", BUSY_COMMIT, { files: changed, parent: null });
   store.putBlobContents("acme/busy", "f01.ts-sha", { kind: "text", text: numbered(60, (at) => `line ${at}`).join("\n") });
-  return openCode(branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: BUSY_README }, trees: { [CODE_SHA]: rawTree(BUSY_PATHS) } }), {
+  return openCode(branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: BUSY_README }, trees: { [CODE_SHA]: rawTree(paths) } }), {
     columns: 150,
     rows: 30,
     store,
-    cached: { head: BRANCH_HEAD, readme: BUSY_README, trees: { [CODE_SHA]: treeOf(BUSY_PATHS) } },
+    cached: { head: BRANCH_HEAD, readme: BUSY_README, trees: { [CODE_SHA]: treeOf(paths) } },
   });
 };
 
@@ -7626,4 +7626,57 @@ test("Code's wheel scrolls an open commit's tree and patch", async () => {
   const before = spotOf(screen, "patch 05").y;
   wheelDown(screen, "patch 05");
   expect(spotOf(screen, "patch 05").y).toBe(before - 3);
+});
+
+const clickOn = (screen: Screen, words: string): void => {
+  const { x, y } = spotOf(screen, words);
+  screen.app.click(x, y);
+};
+const banded = (screen: Screen, words: string): boolean => {
+  const { x, y } = spotOf(screen, words);
+  return screen.app.cell(x, y).bg === palette().focusBg;
+};
+
+test("a click on Code's History moves its cursor there, and a second one opens the commit", async () => {
+  const screen = await busyCode();
+  clickOn(screen, "subject 02");
+  expect(banded(screen, "subject 02")).toBe(true);
+  clickOn(screen, "subject 01");
+  expect(screen.text()).toContain("readme 01");
+  clickOn(screen, "subject 01");
+  expect(screen.text()).toContain("c01.ts");
+
+  // The open commit takes a click in its tree and in its patch.
+  clickOn(screen, "c02.ts");
+  expect(banded(screen, "c02.ts")).toBe(true);
+  clickOn(screen, "patch 03");
+  expect(banded(screen, "patch 03")).toBe(true);
+});
+
+test("a second click in Code's Files opens a file, and folds or unfolds a folder", async () => {
+  const screen = await busyCode(["dir/", "dir/in.ts", "f01.ts"]);
+  clickOn(screen, "dir/");
+  expect(screen.text()).not.toContain("in.ts");
+  clickOn(screen, "dir/");
+  expect(screen.text()).toContain("in.ts");
+  clickOn(screen, "dir/");
+  clickOn(screen, "dir/");
+  expect(screen.text()).not.toContain("in.ts");
+
+  clickOn(screen, "f01.ts");
+  expect(banded(screen, "f01.ts")).toBe(true);
+  expect(screen.text()).not.toContain("line 01");
+  // A key between two clicks starts again.
+  press(screen, "w");
+  clickOn(screen, "f01.ts");
+  expect(screen.text()).not.toContain("line 01");
+  clickOn(screen, "f01.ts");
+  expect(screen.text()).toContain("line 01");
+
+  // The open file has no cursor: a click only takes the keys to it.
+  press(screen, "g", "f");
+  clickOn(screen, "line 05");
+  clickOn(screen, "line 05");
+  press(screen, "j");
+  expect(screen.text()).not.toContain("line 01");
 });
