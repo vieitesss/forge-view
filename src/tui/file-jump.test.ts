@@ -40,6 +40,20 @@ const cursorOn = (page: Page): string => files(page).find((row) => row.startsWit
 
 const footer = (page: Page): string => page.screen().at(-1)!.trim();
 
+/** Closes the folder `downs` rows from the tree's top, one after another. */
+const fold = (page: Page, ...downs: number[]): void => {
+  page.app.press("4");
+  for (const down of downs) {
+    page.app.press("g");
+    page.app.press("g");
+    for (let i = 0; i < down; i += 1) page.app.press("j");
+    page.app.press("space");
+  }
+  page.app.press("g");
+  page.app.press("g");
+  page.text();
+};
+
 test("; puts the keys on Files and typing moves the cursor to the first file whose name starts so", () => {
   const page = jumpPage();
   page.app.press(";");
@@ -53,7 +67,30 @@ test("; puts the keys on Files and typing moves the cursor to the first file who
   expect(footer(page)).toStartWith("Jump: ta · no match");
 });
 
-test("esc puts back the focus and the cursor, and hides Files again if ; showed it", () => {
+test("only the closed folders that hold the match open, and close again when the jump leaves them", () => {
+  const page = jumpPage();
+  // `src/app/`, `src/lib/` and then `src/`, so all three are closed.
+  fold(page, 3, 4, 2);
+  const closed = files(page).map((row) => row.slice(1));
+  page.app.press(";");
+  page.app.type("be");
+  expect(cursorOn(page)).toBe("beta.ts");
+  expect(files(page).join("\n")).toContain("▸ lib/");
+  page.app.press("backspace");
+  page.app.press("backspace");
+  expect(files(page).map((row) => row.slice(1))).toEqual(closed);
+  expect(cursorOn(page)).toContain("docs/");
+  page.app.type("alt");
+  expect(cursorOn(page)).toBe("alto.ts");
+  expect(files(page).join("\n")).toContain("▸ app/");
+  // With no match the cursor and the folders stay.
+  page.app.type("z");
+  expect(cursorOn(page)).toBe("alto.ts");
+  page.app.press("escape");
+  expect(files(page).map((row) => row.slice(1))).toEqual(closed);
+});
+
+test("esc puts back the focus, the cursor and the folders, and hides Files again if ; showed it", () => {
   const page = jumpPage();
   page.app.press("4");
   page.app.press("j");

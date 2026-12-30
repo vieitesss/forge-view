@@ -1,6 +1,6 @@
 // The File jump: `;` puts the keys on a page's Files, and what is typed moves the tree's cursor to the
 // file whose name starts with it. The page says which tree its Files draws; this module owns what is
-// typed, and what `esc` puts back.
+// typed, which folders open for the match and what `esc` puts back.
 
 import type { Key } from "tui";
 
@@ -25,6 +25,7 @@ export interface FileJumpPage {
 interface Before {
   focus: WidePane;
   shown: boolean;
+  closed: readonly string[];
   cursor: string | null;
   at: number;
   top: number;
@@ -37,6 +38,7 @@ export type JumpAnswer = "taken" | "app" | "page";
 const before = (page: FileJumpPage, { tree, closed, scroll }: JumpFiles): Before => ({
   focus: page.column.focus,
   shown: page.column.filesShown(),
+  closed: [...closed],
   cursor: treeRows(tree, closed)[scroll.cursor]?.node.path ?? null,
   at: scroll.cursor,
   top: scroll.top,
@@ -49,9 +51,16 @@ const matchesOf = ({ tree }: JumpFiles, text: string): string[] =>
     ? []
     : treeRows(tree, new Set()).flatMap(({ node }) => (node.kind === "file" && node.name.toLowerCase().startsWith(text.toLowerCase()) ? [node.path] : []));
 
+/** Closes what the owner had closed, less the folders that hold `match`. */
+const fold = ({ closed }: JumpFiles, was: Before, match: string | null): void => {
+  closed.clear();
+  for (const folder of was.closed) if (!match?.startsWith(`${folder}/`)) closed.add(folder);
+};
+
 /** The folders, the cursor and the view as they stood when the jump started. */
 const restore = (files: JumpFiles, was: Before): void => {
   const { tree, closed, scroll } = files;
+  fold(files, was, null);
   const rows = treeRows(tree, closed);
   const own = rows.findIndex((row) => row.node.path === was.cursor);
   scroll.cursor = own >= 0 ? own : clamp(was.at, rows.length - 1);
@@ -69,6 +78,7 @@ export const createFileJump = (page: FileJumpPage) => {
     if (jump === null || files === null) return;
     const { match, was } = jump;
     if (match === null) return restore(files, was);
+    fold(files, was, match);
     const row = treeRows(files.tree, files.closed).findIndex((each) => each.node.path === match);
     if (row < 0) return;
     files.scroll.cursor = row;
