@@ -23,7 +23,7 @@ import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, type Notice, type
 import { drawCommitRow, layoutCommitSection, toggleCommitSection, type CommitLine, type CommitSection, type CommitTotals } from "./commit-info.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
-import { buildTree, clamp, clickTreeRow, drawTreeRows, flip, markOf, treeKey as keyTree, treeRows as rowsOf, type TreeNode, type TreeRow } from "./file-tree.ts";
+import { buildTree, clamp, clickTreeRow, drawTreeRows, flip, markOf, treeKey as keyTree, treeRows as rowsOf, type TreeMarks, type TreeNode, type TreeRow } from "./file-tree.ts";
 import type { DiffScope } from "./diff-scope.ts";
 import { drawInked } from "./draw-ink.ts";
 import type { PaneRow, PaneSink } from "./encode.ts";
@@ -615,6 +615,8 @@ export interface DiffPanes {
   tree: Rect | null;
   /** The patch's rect. */
   patch: Rect;
+  /** The File jump's marks while one is open. */
+  marks?: TreeMarks | null;
 }
 
 /** Draws the Files tree and the patch in the rects a page chose for them, recording the box the
@@ -634,7 +636,7 @@ export function drawDiffPanes(
   // inside it.
   view.area = panes.area;
   followSettings(view);
-  if (panes.tree !== null) drawDiffTree(frame, panes.tree, view, log, focused, treeTitle);
+  if (panes.tree !== null) drawDiffTree(frame, panes.tree, view, log, focused, treeTitle, panes.marks);
   drawPatch(frame, panes.patch, view, theme, now, title, log, focused);
 }
 
@@ -733,7 +735,7 @@ export function clickTree(view: DiffView, row: number): ClickedRow | null {
 
 /** Draws only the Files tree in the rect a page chose, for a page that shows it beside a pane that
  * is not the Diff. */
-export function drawDiffTree(frame: Frame, rect: Rect, view: DiffView, log?: PaneSink, pageFocused = true, titleOverride?: PaneTitle): void {
+export function drawDiffTree(frame: Frame, rect: Rect, view: DiffView, log?: PaneSink, pageFocused = true, titleOverride?: PaneTitle, marks?: TreeMarks | null): void {
   const { styles } = frame;
   const focused = pageFocused && view.focus === "tree";
   const title: PaneTitle = titleOverride ?? { number: "4", words: "Files" };
@@ -769,6 +771,7 @@ export function drawDiffTree(frame: Frame, rect: Rect, view: DiffView, log?: Pan
   settle(view.tree, () => 1, rows.length, height);
   const notesOn = (node: TreeNode<DiffFile>): number => (node.kind === "file" ? (open.get(node.entry.file.path) ?? 0) : 0);
   drawTreeRows(frame, inner, rows, view.closed, view.tree, inner.y + 1, height, focused, {
+    marks,
     counts: (frame, inner, y, node, tone) => drawCounts(frame, inner, y, node.entry.file.additions, node.entry.file.deletions, tone),
     note: (node) => {
       const noted = notesOn(node);

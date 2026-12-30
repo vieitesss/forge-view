@@ -39,5 +39,5 @@ export function searchIndex(store: Store, localBranches: readonly LocalBranch[] 
     for (const item of [...closedPRsLast30Days, ...openIssues, ...closedLast30Days]) items.push(row(item));
   }
   const local = localBranches.map((each) => ({ repo: each.repository, branch: each.branch }));
-  return { repos, clones, items, counts, localBranches: local };
+  return { repos, clones, items, counts, localBranches: local, queries: store.queryHistory() };
 }

@@ -64,7 +64,7 @@ const HELP: readonly HelpSection[] = [
       ["j k", "move in the results"],
       ["d u, ctrl-d ctrl-u", "half a page of results"],
       ["gg / G, ctrl-t ctrl-g", "first result / last result"],
-      ["enter l", "open the result under the cursor"],
+      ["enter l", "open the result, or type the past query"],
       ["p", "pin or unpin the Issue"],
       ["x", "untrack the repository or the clone"],
       ["o", "open on GitHub"],
@@ -122,6 +122,9 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
   /** The index this pass read the store into: `draw` builds it once, and the footer, the hints and
    * the keys that follow match the query against it, so a pass never builds it twice. */
   let index: SearchIndex | null = null;
+
+  /** The past queries the last frame drew. When they change, every row under them has moved. */
+  let shownPast = "";
 
   /** The groups the query finds now, over this pass's index: a new query is matched exactly, and a
    * keystroke that only changes the query needs no build. */
@@ -295,6 +298,10 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     // corner says how old what is behind the box is.
     const corner = under.draw(frame, body);
     const found = groups();
+    const past = found.past.join("\n");
+    // A cursor counts rows from the top, so it starts again rather than name another row.
+    if (past !== shownPast) state = { ...state, cursor: null };
+    shownPast = past;
     drawOverlay(frame, boxOf(body, searchLineCount(found)), body, state, found, deps.clock(), log);
     return corner;
   }
