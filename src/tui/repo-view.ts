@@ -395,14 +395,14 @@ export function repoScreen(deps: RepoDeps): Screen {
     if (list !== null) {
       links.sync(list.item);
       labels.sync(list.item);
-      // The page behind a list ignores the mouse.
-      // A second click answers the key `enter` does.
-      if (input.name === "mouse") {
-        const again = links.isOpen() || labels.isOpen() ? false : pane.mouse(input, list.model.rows);
-        return typeof again === "boolean" ? again : key(again, frame);
-      }
+      // An open list takes the mouse with the keys, so the page behind ignores it.
       if (links.isOpen() && list.item) return links.key(input, frame, list.item);
       if (labels.isOpen() && list.item) return labels.key(input, frame, list.item);
+      // A second click answers the key `enter` does.
+      if (input.name === "mouse") {
+        const again = pane.mouse(input, list.model.rows);
+        return typeof again === "boolean" ? again : key(again, frame);
+      }
     }
 
     if (tab === "code") {
@@ -497,6 +497,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     forgetMouse: () => {
       code.forgetMouse();
       pane.forgetMouse();
+      links.forgetMouse();
     },
     wantsMouse: () => state.tab !== "code" || code.wantsMouse(),
     stop: () => unwatch(),

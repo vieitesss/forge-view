@@ -2553,3 +2553,26 @@ test("a click opens a list too narrow for a Preview", async () => {
 
   expect(screen.pushed).toEqual(["acme/busy#8"]);
 });
+
+test("the Links box on Home takes the wheel and clicks, and the page behind takes neither", async () => {
+  const screen = await linked();
+  screen.app.press("L");
+  screen.draw();
+
+  // The second Link gets the box's cursor, and Home's cursor stays on its Item.
+  wheel(screen, "The thing it closes", "down");
+  screen.app.press("o");
+  expect(screen.opened).toEqual(["https://github.com/acme/busy/issues/30"]);
+  wheel(screen, "Another thing", "down");
+  click(screen, "Another thing");
+  expect(screen.text()).toContain("Links of acme/busy#7");
+
+  // A key the app answers ahead of Home comes between two clicks too.
+  click(screen, "The thing it closes");
+  screen.app.press("?");
+  screen.app.press("?");
+  click(screen, "The thing it closes");
+  expect(screen.pushed).toEqual([]);
+  click(screen, "The thing it closes");
+  expect(screen.pushed).toEqual(["acme/busy#12"]);
+});

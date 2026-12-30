@@ -32,7 +32,7 @@ import { NO_COMMITS } from "./github-testing.ts";
 import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
 import { ITEM_HISTORY_SETTING } from "./item-view.ts";
-import { banded, drag, selected, spot, wheel } from "./mouse-testing.ts";
+import { banded, click, drag, selected, spot, wheel } from "./mouse-testing.ts";
 import { LIGHT, palette } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import { repoScreen } from "./repo-view.ts";
@@ -7932,4 +7932,17 @@ test("a click picks a list tab's Item, a second opens it, and the untrack questi
   clickOn(screen, "#8 Second");
   expect(screen.text()).toContain("Home › acme/busy › #8");
   expect(screen.text()).not.toContain("Open PRs");
+});
+
+test("the Links box on the Repository view takes the wheel and clicks", async () => {
+  const screen = await linked();
+  screen.app.press("L");
+  screen.text();
+
+  wheel(screen, "The thing it closes", "down");
+  expect(banded(screen, "An issue it mentions")).toBe(true);
+  click(screen, "The thing it closes");
+  click(screen, "The thing it closes");
+
+  expect(trail(screen)).toContain("Home › acme/busy › #12");
 });
