@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { fullPR } from "../fixtures.ts";
 import { commit, HEAD } from "./history-testing.ts";
 import { palette } from "./palette.ts";
-import { bandOf, detail, FILES, holdsKeys, longBody, manyFiles, notes, panesOf, show, type Page } from "./item-view-testing.ts";
+import { bandOf, changed, context, detail, FILES, holdsKeys, LONG, longBody, manyFiles, notes, panesOf, show, type Page } from "./item-view-testing.ts";
 
 /** Where `words` first stands on the drawn frame. */
 const spot = (page: Page, words: string): { x: number; y: number } => {
@@ -163,4 +163,93 @@ test("a click in a scrolled Files tree picks the row drawn under the pointer", (
 
   expect(holdsKeys(page, "4 Files")).toBe(true);
   expect(treeCursor(page)).toContain("file17.ts");
+});
+
+/** The rows of the right pane the Diff's cursor bands, top to bottom. */
+const patchCursor = (page: Page): string[] => {
+  const lines = page.screen();
+  const x = panesOf(page).divider + 4;
+  return lines.filter((_, y) => page.app.cell(x, y).bg === palette().focusBg).map((line) => line.slice(x - 2));
+};
+
+/** A PR with `FILES`, on its Diff, with the keys on the History. */
+const diffing = (): Page => {
+  const page = show({ rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files: FILES, commits: [commit(HEAD)] }));
+  page.screen();
+  page.app.press("3");
+  page.app.press("2");
+  page.screen();
+  return page;
+};
+
+test("a click in the Diff focuses it and puts the cursor on the line under the pointer", () => {
+  const page = diffing();
+
+  click(page, "extra line");
+
+  expect(holdsKeys(page, "3 Diff")).toBe(true);
+  expect(patchCursor(page)).toEqual([expect.stringContaining("extra line")]);
+});
+
+test("a click in a scrolled Diff picks the line drawn under the pointer", () => {
+  const page = diffing();
+  const at = spot(page, "extra line");
+  for (let i = 0; i < 4; i++) page.app.wheel(at.x, at.y, "down");
+  page.screen();
+  const drawn = spot(page, "line 12");
+
+  click(page, drawn);
+
+  expect(patchCursor(page)).toEqual([expect.stringContaining("line 12")]);
+  expect(spot(page, "line 12")).toEqual(drawn);
+});
+
+test("a click on the second row of a wrapped Diff line picks that line, and the view stays", () => {
+  const page = diffing();
+  page.app.press("3");
+  page.app.press("w");
+  page.app.press("2");
+  const second = spot(page, "word19");
+  const first = spot(page, "word0");
+  expect(second.y).toBeGreaterThan(first.y);
+
+  click(page, second);
+
+  expect(patchCursor(page)).toContainEqual(expect.stringContaining("word0 "));
+  expect(patchCursor(page)).toContainEqual(expect.stringContaining("word19"));
+  expect(spot(page, "word19")).toEqual(second);
+});
+
+test("a click on a row the pane cuts moves the view just enough to show all of it", () => {
+  const page = show({ rows: 30 });
+  page.store.track("acme/busy");
+  const files = [changed("a.ts", `@@ -1,30 +1,31 @@\n+${LONG}\n${context(30).split("\n").slice(1).join("\n")}`)];
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files, commits: [commit(HEAD)] }));
+  page.screen();
+  page.app.press("3");
+  page.app.press("w");
+  const at = spot(page, "line 5");
+  // One report is 3 rows: the header, the hunk and the wrapped line's first row.
+  page.app.wheel(at.x, at.y, "down");
+  page.screen();
+  expect(page.text()).not.toContain("word0 ");
+
+  click(page, "word19");
+
+  expect(page.text()).toContain("word0 ");
+  expect(page.text()).not.toContain("▾ a.ts");
+});
+
+test("a click ends a Selection made with `V`", () => {
+  const page = diffing();
+  click(page, "extra line");
+  page.app.press("V");
+  page.app.press("k");
+
+  click(page, "same line");
+  page.app.press("j");
+
+  expect(patchCursor(page)).toEqual([expect.stringContaining("old line")]);
 });

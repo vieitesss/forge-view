@@ -204,6 +204,9 @@ export interface DiffView {
   tree: Scroll;
   /** Where the keys are in the diff, whose lines are the file headers and their patches. */
   diff: Scroll;
+  /** The line each row of the patch pane drew last, and whether the pane drew all of that line: what a
+   * click reads. */
+  onRows: { line: number; whole: boolean }[];
   /** The PR's Notes and inline GitHub Comments, placed by `src/notes.ts` and drawn under their lines. */
   boxes: Box[];
   /** The lines a Note is being written on, while `V` holds a selection: the row it started at, and the
@@ -312,6 +315,7 @@ export function createDiffView(scope: DiffScope, files: readonly ChangedFile[], 
     focus: treeShownIn(settings) ? "tree" : "diff",
     tree: { cursor: 0, top: 0, page: 5, anchor: null },
     diff: { cursor: 0, top: 0, page: 5, anchor: null },
+    onRows: [],
     boxes: boxesOf(options.comments ?? []),
     selection: null,
     composer: null,
@@ -642,6 +646,16 @@ const treeRowOf = (node: TreeNode<DiffFile>, notes: number, folded: boolean): Pa
     ? [`${node.label}/`, folded ? "folded" : "open"]
     : [node.entry.file.path, `+${node.entry.file.additions} −${node.entry.file.deletions}`, ...(notes > 0 ? [`notes ${notes}`] : [])];
 
+/** A click on the patch pane's row `row`, counted from its top: the cursor goes to the line drawn
+ * there. The view stays where it is for a line it shows whole, and else moves as a key would. */
+export function clickPatch(view: DiffView, row: number): void {
+  const on = view.onRows[row];
+  if (on === undefined) return;
+  release(view.diff);
+  view.diff.held = on.whole;
+  view.diff.cursor = on.line;
+}
+
 /** A click on the tree pane's row `row`, counted from its top, where the counts stand: the cursor goes
  * to the tree's row drawn there. */
 export function clickTree(view: DiffView, row: number): void {
@@ -823,6 +837,7 @@ function drawPatch(
   const inner = drawPane(frame, rect, { title: hint === null ? title : words, ...(hint === null ? {} : { hint }), focused });
   // The pane a Debug comment reads: its box and the tab's title over it, the rows under them.
   log?.open("patch", rect, { bd: "s", t: words, wrap });
+  view.onRows = [];
   if (inner.columns <= 0 || inner.rows <= 0) return;
 
   // The owner's choice of view wins; with none, the pane's own width decides, and a width that turns
@@ -900,6 +915,8 @@ function drawPatch(
     const line = lines[i]!;
     const on = focused && i === view.diff.cursor;
     const tall = heightOf(i);
+    const whole = y >= inner.y && y + tall <= bottom;
+    for (let row = Math.max(y, inner.y); row < Math.min(y + tall, bottom); row++) view.onRows[row - inner.y] = { line: i, whole };
     // The band runs under every row the cursor's line takes, so a wrapped line says where it starts. A
     // selection's yellow stands over the row's own red or green band, the signs included, so the range is
     // as visible over changed lines as over context ones.
