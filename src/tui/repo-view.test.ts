@@ -7603,7 +7603,7 @@ test("Code's wheel scrolls the README and an open file under the pointer", async
   expect(screen.text()).toContain("readme 04");
 
   press(screen, "?");
-  expect(screen.text()).toContain("scroll the pane under the pointer");
+  expect(screen.text()).toContain("move a list's cursor, or scroll the text");
   expect(screen.text()).toContain("focus the pane and pick the row");
   press(screen, "escape");
 

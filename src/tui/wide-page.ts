@@ -237,7 +237,7 @@ export interface ClickedRow {
 
 /** What the `?` says of the mouse on a page that shows its divider, which is when it has the mouse. */
 export const MOUSE_HELP: readonly HelpEntry[] = [
-  ["wheel", "scroll the pane under the pointer"],
+  ["wheel", "move a list's cursor, or scroll the text under the pointer"],
   ["click", "focus the pane and pick the row; again: open it, or fold a folder"],
 ];
 
