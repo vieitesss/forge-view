@@ -1793,6 +1793,11 @@ test("; jumps to a file by name on the Local branch page, esc puts the page back
   tui.app.press(";");
   tui.app.type("thr");
   expect((await tui.text()).split("\n").at(-1)).toContain("Jump: thr · 1 of 1");
+  // Files marks what was typed, on the cursor's own band for the current match.
+  const rows = (await tui.text()).split("\n");
+  const at = rows.findIndex((line) => /┃\s+three\.txt/u.test(line));
+  const column = rows[at]!.indexOf("three.txt");
+  expect([0, 2, 3].map((x) => tui.app.cell(column + x, at).bg)).toEqual([palette().selectCursorBg, palette().selectCursorBg, palette().focusBg]);
   // The terminal has the mouse back while the jump is open.
   expect(tui.top().wantsMouse?.()).toBe(false);
   tui.app.press("escape");

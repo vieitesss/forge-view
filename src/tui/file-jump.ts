@@ -2,11 +2,11 @@
 // file whose name starts with it. The page says which tree its Files draws; this module owns what is
 // typed, which folders open for the match and what `esc` puts back.
 
-import { createTextEditing, widthOf, type Key } from "tui";
+import { clusterAt, clusterEnd, createTextEditing, widthOf, type Key } from "tui";
 
 import { tailOf } from "./cells.ts";
 import { SEPARATOR } from "./chrome.ts";
-import { clamp, treeRows, type TreeNode, type TreeRow, type TreeScroll } from "./file-tree.ts";
+import { clamp, treeRows, type TreeMarks, type TreeNode, type TreeRow, type TreeScroll } from "./file-tree.ts";
 import { release } from "./follow.ts";
 import type { WideColumn, WidePane } from "./wide-page.ts";
 
@@ -84,6 +84,16 @@ const matchesOf = ({ tree }: JumpFiles, text: string): string[] => {
   if (text === "") return [];
   const start = text.toLowerCase();
   return filesOf(tree).flatMap(({ path, name }) => (name.startsWith(start) ? [path] : []));
+};
+
+/** How much of `name` a match on `text` covers, in whole characters, so an accent or a joined emoji
+ * is never split; 0 when `name` does not start with `text`. */
+const matchedLength = (name: string, text: string): number => {
+  const start = text.toLowerCase();
+  if (!name.toLowerCase().startsWith(start)) return 0;
+  let at = 0;
+  while (name.slice(0, at).toLowerCase().length < start.length) at = clusterEnd(clusterAt(name, at));
+  return at;
 };
 
 /** The footer's keys, the first to go on a narrow terminal first. */
@@ -180,6 +190,12 @@ export const createFileJump = (page: FileJumpPage) => {
     /** Ends the jump where it stands, for a page that draws no Files at all. */
     end: close,
     isOpen: (): boolean => jump !== null,
+    /** What Files marks in its names, or null with no jump open. */
+    marks(): TreeMarks | null {
+      if (jump === null) return null;
+      const { text, match } = jump;
+      return { length: (name) => matchedLength(name, text), current: match };
+    },
 
     /** `;`: what `gf` does, then the jump. A page with no Files does nothing. */
     start(): true {

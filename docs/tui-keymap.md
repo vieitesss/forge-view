@@ -260,6 +260,9 @@ The text matches the start of a file's own name, ignoring case. The cursor goes 
 tree's order, and only the closed folders that hold it are open. With no text, the cursor and the folders
 are as they were before the jump.
 
+In every file row that matches, the matched part of the name is marked yellow, the current match more
+strongly. Folders are never marked.
+
 | Key | Action |
 |---|---|
 | letters | type the start of a file's name |
