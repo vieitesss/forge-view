@@ -53,11 +53,11 @@ A name and colour a repository puts on its Items to sort them, as GitHub holds i
 _Avoid_: Tag
 
 **Search**:
-A picker, opened from any Screen, that finds Items by number, title or GitHub link and Tracked Repositories by name, among what Forge View already holds. Pull requests come first, then issues, then repositories. Older closed Items it does not hold are not found by title or bare number. A reference that names one repository, written as `repo#123` or pasted as a GitHub link, always offers its Item when that repository is a Tracked Repository, and otherwise says the repository is not tracked and offers to track it.
+A picker, opened from any Screen, that finds Items by number, title or GitHub link and Tracked Repositories by name, among what Forge View already holds. Past queries that match come first, then pull requests, issues, repositories and Local branches. Older closed Items it does not hold are not found by title or bare number. A reference that names one repository, written as `repo#123` or pasted as a GitHub link, always offers its Item when that repository is a Tracked Repository, and otherwise says the repository is not tracked and offers to track it.
 _Avoid_: Command palette (it runs no commands), quick open, finder
 
 **Query history**:
-The last 50 queries the owner opened a repository, an Item or a Local branch from in Search, each kept once, at its latest use. `ctrl-r` in Search brings them back, the latest first. Untracking a repository forgets every query that opened something in it.
+The last 50 queries the owner opened a repository, an Item or a Local branch from in Search, each kept once, at its latest use. Search lists up to five of them, the latest or the ones that match what is typed, and `ctrl-r` brings them back one by one. Untracking a repository forgets every query that opened something in it.
 _Avoid_: Recent searches, search log
 
 **Preview**:
@@ -103,7 +103,7 @@ The box, opened over the Item page or the Preview on Home and the Repository vie
 _Avoid_: Labels tab, tag window
 
 **File jump**:
-The text the owner types after `;` to move the cursor in Files to the file whose name starts with it, on the Item page, the Local branch page and the Code tab. It takes every printable key until `enter` opens the file or `esc` puts Files back as it was.
+The text the owner types after `;` to move the cursor in Files to the file whose name contains it, names that start with it first, on the Item page, the Local branch page and the Code tab. It takes every printable key until `enter` opens the file or `esc` puts Files back as it was.
 _Avoid_: File search, filter, typeahead
 
 **Note**:
