@@ -7799,6 +7799,14 @@ const jumpCursor = (screen: Screen): string => jumpRows(screen).find((row) => ro
 
 const jumpFooter = (screen: Screen): string => screen.screen().at(-1)!.trim();
 
+/** Whether the Files row of `name` marks its first two characters as the current match, and no more. */
+const jumpMarked = (screen: Screen, name: string): boolean => {
+  const lines = screen.screen();
+  const y = lines.findIndex((line) => new RegExp(`[│┃]\\s+${name}`, "u").test(line));
+  const x = lines[y]!.indexOf(name);
+  return [0, 1, 2].map((at) => screen.app.cell(x + at, y).bg === palette().selectCursorBg).join() === "true,true,false";
+};
+
 test("; on Code opens the closed folders that hold the match, and enter opens the file", async () => {
   const screen = await jumpCode();
   screen.press(";");
@@ -7807,6 +7815,7 @@ test("; on Code opens the closed folders that hold the match, and enter opens th
   expect(jumpFooter(screen)).toStartWith("Jump: be · 1 of 1");
   expect(jumpCursor(screen)).toBe("beta.ts");
   expect(jumpRows(screen).join("\n")).toContain("▸ lib/");
+  expect(jumpMarked(screen, "beta.ts")).toBe(true);
   expect(screen.mouse.at(-1)).toBe(false);
 
   expect(screen.press("enter")).toContain("beta body");
@@ -7855,6 +7864,7 @@ test("; over an open commit moves in that commit's tree", async () => {
   screen.type("se");
 
   expect(jumpCursor(screen)).toBe("second.ts");
+  expect(jumpMarked(screen, "second.ts")).toBe(true);
   screen.press("enter");
   expect(jumpFooter(screen)).not.toContain("Jump:");
   expect(screen.text()).toMatch(/┏[^\n]*commit ccccccc/u);

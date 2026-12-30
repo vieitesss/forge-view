@@ -9,7 +9,7 @@ import { drawPane, drawPaneMarks, drawWord, paneTitleWords, type TabTitle } from
 import type { PaneSink } from "./encode.ts";
 import { refold, type JumpFiles } from "./file-jump.ts";
 import { followedTop, release, wheelView } from "./follow.ts";
-import { buildTree, clamp, clickTreeRow, drawTreeRows, markOf, treeKey, treeRows, type TreeNode, type TreeRow, type TreeScroll } from "./file-tree.ts";
+import { buildTree, clamp, clickTreeRow, drawTreeRows, markOf, treeKey, treeRows, type TreeMarks, type TreeNode, type TreeRow, type TreeScroll } from "./file-tree.ts";
 import { createFirstRead, type CommitReadDeps } from "./first-read.ts";
 import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
@@ -104,7 +104,7 @@ export interface CodeFiles {
   clear(): void;
   /** Draws the pane: the tree, or the word that stands in its place; `baseWord` overrides the tree
    * when the page has no commit to show, and `focused` draws its heavy border and cursor band. */
-  draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null, focused?: boolean): void;
+  draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null, focused?: boolean, marks?: TreeMarks | null): void;
   /** Scrolls the rows, and leaves the cursor on its own. */
   wheel(ticks: number): void;
   /** The loaded tree as a File jump searches it, or null while none is loaded. */
@@ -246,7 +246,7 @@ export function createCodeFiles(deps: CommitReadDeps): CodeFiles {
     });
   }
 
-  function draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null, focused = false): void {
+  function draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null, focused = false, marks?: TreeMarks | null): void {
     const border = paneTitleWords(FILES_TITLE);
     const roomy = box.columns >= 3 && box.rows >= 3;
     log.open("tree", box, roomy ? { bd: "s", t: border } : {});
@@ -280,6 +280,7 @@ export function createCodeFiles(deps: CommitReadDeps): CodeFiles {
       settleTree(loaded, rowsHeight);
       drawn = rowsHeight;
       drawTreeRows(frame, inner, loaded.rows, loaded.closed, loaded.scroll, inner.y, rowsHeight, focused, {
+        marks,
         row: (node, folded) => log.line(node.kind === "folder" ? [`${node.label}/`, folded ? "folded" : "open"] : node.path),
       });
       log.at({ cur: loaded.scroll.cursor });

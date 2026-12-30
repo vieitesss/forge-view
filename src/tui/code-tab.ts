@@ -342,7 +342,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         drawClosedTab(frame, layout.files, FILES_TITLE);
         log.open("tree", layout.files, { t: paneTitleWords(FILES_TITLE) });
       } else if (openCommit === null) {
-        files.draw(frame, layout.files, log, filesWord(), column.focus === "files");
+        files.draw(frame, layout.files, log, filesWord(), column.focus === "files", jump.marks());
         column.mousePane(layout.files, { to: "files", wheel: files.wheel, click: files.click });
       } else if (commitView === null) {
         wordPane("tree", layout.files, FILES_TITLE, commitWord(), column.focus === "files", commit.error() !== null);
@@ -381,7 +381,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       const treeBox = layout.files !== null && !layout.filesFolded && column.filesShown() ? layout.files : null;
       drawDiffPanes(
         frame,
-        { area: diffBox, tree: treeBox, patch: diffBox },
+        { area: diffBox, tree: treeBox, patch: diffBox, marks: jump.marks() },
         commitView,
         frame.theme,
         deps.clock(),
