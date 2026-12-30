@@ -32,7 +32,7 @@ import { NO_COMMITS } from "./github-testing.ts";
 import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
 import { ITEM_HISTORY_SETTING } from "./item-view.ts";
-import { drag, selected } from "./mouse-testing.ts";
+import { banded, drag, selected, spot, wheel } from "./mouse-testing.ts";
 import { LIGHT, palette } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import { repoScreen } from "./repo-view.ts";
@@ -5475,16 +5475,12 @@ test("Code keeps the mouse with its left panes hidden, at every width", async ()
   });
   expect(screen.mouse).toEqual([true]);
 
-  // PRs and Issues draw no divider and take no mouse.
-  screen.app.press("2");
-  screen.text();
-  expect(screen.mouse).toEqual([true, false]);
-  screen.app.press("3");
-  screen.text();
-  expect(screen.mouse).toEqual([true, false]);
-  screen.app.press("1");
-  screen.text();
-  expect(screen.mouse).toEqual([true, false, true]);
+  // PRs and Issues draw a list, which takes the mouse too.
+  for (const tab of ["2", "3", "1"]) {
+    screen.app.press(tab);
+    screen.text();
+    expect(screen.mouse).toEqual([true]);
+  }
 
   // Hiding both left panes leaves the rail, and the README keeps the mouse.
   screen.app.press("F");
@@ -5492,11 +5488,11 @@ test("Code keeps the mouse with its left panes hidden, at every width", async ()
   screen.text();
   screen.app.resize(40, 24);
   screen.text();
-  expect(screen.mouse).toEqual([true, false, true]);
+  expect(screen.mouse).toEqual([true]);
 
   // Quitting gives the mouse back once.
   screen.stop();
-  expect(screen.mouse).toEqual([true, false, true, false]);
+  expect(screen.mouse).toEqual([true, false]);
 });
 
 test("Code at 40 columns takes the mouse and clamps its divider", async () => {
@@ -7664,10 +7660,6 @@ const clickOn = (screen: Screen, words: string): void => {
   const { x, y } = spotOf(screen, words);
   screen.app.click(x, y);
 };
-const banded = (screen: Screen, words: string): boolean => {
-  const { x, y } = spotOf(screen, words);
-  return screen.app.cell(x, y).bg === palette().focusBg;
-};
 
 test("a click on Code's History moves its cursor there, and a second one opens the commit", async () => {
   const screen = await busyCode();
@@ -7864,4 +7856,52 @@ test("a new head in the middle of the Code tab's jump folds its new folders, and
   screen.press("escape");
   expect(jumpCursor(screen)).toBe("guide.md");
   expect(jumpRows(screen).join("\n")).toMatch(/▸ aaa\/[^]*▾ docs\/[^]*▸ src\//u);
+});
+
+/** The PRs tab over two PRs, the first with a body longer than the Preview. */
+const twoPRs = async (): Promise<Screen> => {
+  const body = Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of the body`).join("\n\n");
+  return repoView({}, { openPRs: [pr("acme/busy", 7, { title: "Fix the thing", body }), pr("acme/busy", 8, { title: "Second thing" })] });
+};
+
+test("the wheel moves a list tab's cursor over the list, and scrolls over the Preview", async () => {
+  const screen = await twoPRs();
+
+  wheel(screen, "Fix the thing", "down", 4);
+  expect(banded(screen, "Second thing")).toBe(true);
+  wheel(screen, "#8 Second", "up");
+  expect(banded(screen, "Fix the thing")).toBe(true);
+
+  const { x, y } = spot(screen, "Line 1 of the body");
+  wheel(screen, { x, y }, "down");
+  expect(screen.text()).not.toContain("Line 1 of the body");
+  expect(banded(screen, "Fix the thing")).toBe(true);
+});
+
+test("a list tab asks the terminal for the mouse, and gives it to Search", async () => {
+  const screen = await twoPRs();
+  screen.app.press("3");
+  screen.text();
+  expect(screen.mouse).toEqual([true]);
+
+  screen.app.press("/");
+  screen.text();
+
+  expect(screen.mouse).toEqual([true, false]);
+});
+
+test("a wheel report neither answers nor cancels the untrack question, and the help holds the list still", async () => {
+  const screen = await twoPRs();
+  const at = spot(screen, "Fix the thing");
+  screen.press("x");
+
+  wheel(screen, at, "down");
+  expect(screen.text()).toContain("Untrack acme/busy?");
+  expect(banded(screen, "Fix the thing")).toBe(true);
+  screen.press("n");
+
+  screen.press("?");
+  wheel(screen, { x: 2, y: at.y }, "down");
+  screen.press("escape");
+  expect(banded(screen, "Fix the thing")).toBe(true);
 });

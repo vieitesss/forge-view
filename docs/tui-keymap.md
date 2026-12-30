@@ -133,6 +133,7 @@ failure).
 | `x` | untrack the repository, after `Untrack owner/name? y/n` |
 | `o` | open the focused Item, History commit, README, open file, commit Diff file, or the commit when it has none, on GitHub |
 | `y` | copy the link to the focused Item, History commit, README, open file, commit Diff file, or the commit when it has none |
+| mouse wheel | wherever the keys are: on PRs and Issues, over the list, move the cursor one stop, stopping at the ends; over the Preview, scroll it by 3 rows. A terminal too narrow for a Preview leaves the list alone to answer. The mouse is the app's while a list is drawn, so selecting text needs the terminal's bypass modifier (shift or option); the page behind the help or the Links or Labels list ignores it, and a report never answers or cancels the untrack question |
 
 ### Code
 

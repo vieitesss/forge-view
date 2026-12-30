@@ -376,8 +376,10 @@ export function repoScreen(deps: RepoDeps): Screen {
     // A paste is text, not keys: the keys that reach past the screen need a keystroke of its own.
     const alone = input.alone;
 
-    // The untrack prompt holds every key: `y` untracks and goes back, anything else cancels.
+    // The untrack prompt holds every key: `y` untracks and goes back, anything else cancels. A mouse
+    // report is not a key: it neither answers nor cancels.
     if (state.confirm !== null) {
+      if (input.name === "mouse") return false;
       state.confirm = null;
       if (!(plain && input.text === "y" && alone)) return true;
       untrack(deps.store, deps.repo);
@@ -392,6 +394,8 @@ export function repoScreen(deps: RepoDeps): Screen {
     if (list !== null) {
       links.sync(list.item);
       labels.sync(list.item);
+      // The page behind a list ignores the mouse.
+      if (input.name === "mouse") return links.isOpen() || labels.isOpen() ? false : pane.mouse(input, list.model.rows);
       if (links.isOpen() && list.item) return links.key(input, frame, list.item);
       if (labels.isOpen() && list.item) return labels.key(input, frame, list.item);
     }
@@ -472,6 +476,7 @@ export function repoScreen(deps: RepoDeps): Screen {
           ["x", "untrack this repository"],
           ["o", "open on GitHub"],
           ["y", "copy the link"],
+          ...pane.mouseHelp(),
         ],
       },
       ...links.help(),
@@ -485,7 +490,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     draw,
     key,
     forgetMouse: () => code.forgetMouse(),
-    wantsMouse: () => state.tab === "code" && code.wantsMouse(),
+    wantsMouse: () => state.tab !== "code" || code.wantsMouse(),
     stop: () => unwatch(),
     // While `x` waits for its answer the footer is the question and nothing else: this screen says
     // the whole footer, so the app appends none of its keys to it.
