@@ -4,6 +4,8 @@
 // screen answers, the stack that `enter` pushes and `esc` pops — and the only place that talks to
 // the terminal.
 
+import { constants } from "node:os";
+
 import { matchesShortcut, runApp, split, text, truncate, type Frame, type Key, type Rect } from "tui";
 
 import type { Clock } from "../clock.ts";
@@ -605,12 +607,31 @@ const writeScheme = (bytes: string): void => {
   if (process.stdout.isTTY) process.stdout.write(bytes);
 };
 
-/** Runs the screens in the terminal until the owner quits, and reports the exit code. */
+/** Runs the screens in the terminal until the owner quits, the terminal goes away or a signal ends
+ * the app, and reports the exit code. */
 export async function runTui(deps: TuiDeps): Promise<number> {
   let quit = (): void => {};
   const parts = tuiParts({ ...deps, quit: () => quit() });
-  const app = runApp({ view: parts.view, keys: parts.key });
+  let signalled: (code: number) => void = () => {};
+  const signal = new Promise<number>((resolve) => (signalled = resolve));
+  const app = runApp({
+    view: parts.view,
+    keys: parts.key,
+    // `tui` calls this on SIGHUP, SIGTERM and the like, with the terminal given back, and exits when
+    // it settles: it never does, so the caller still stops the poller and closes the store.
+    onSignal: (name) => {
+      signalled(constants.signals[name] + 128);
+      return new Promise<void>(() => {});
+    },
+  });
   quit = () => app.stop();
+  // A terminal that is gone fails `setRawMode` with EIO, as an `error` of stdin. With nothing
+  // listening it threw halfway through `tui` giving the terminal back, and the process stayed, deaf
+  // to every later signal.
+  process.stdin.on("error", () => {});
+  // The terminal can go away with no SIGHUP to this process, as when the shell it ran from leads the
+  // session.
+  if (process.stdin.isTTY) process.stdin.once("end", () => app.stop());
   // `runApp` draws and paints the first frame before it returns, so the poller's first cycle starts
   // after the frame the owner is waiting for: no `gh` spawn lands inside it.
   deps.poller.start();
@@ -624,7 +645,7 @@ export async function runTui(deps: TuiDeps): Promise<number> {
   // the same chunks stdin hands `tui`.
   const onNotice = (chunk: Uint8Array | string): void => parts.notice(String(chunk));
   if (terminal) process.stdin.on("data", onNotice);
-  const code = await app.done();
+  const code = await Promise.race([app.done(), signal]);
   if (terminal) {
     process.stdin.off("data", onNotice);
     process.stdout.write(ASK_SCHEME_OFF);
