@@ -310,6 +310,8 @@ not yet pushed carry a `local` mark. `enter` shows the entry's Diff; `gd` does n
 | `o`/`y` | open or copy the Link's Item on GitHub |
 | `enter`, `l` | open the Link, pushing the current Item onto the navigation stack |
 | `h`, `esc`, `L`, `q` | close the Links list |
+| mouse wheel | over the box, move one Link a report, stopping at the ends; outside it, nothing, and the page behind does not move |
+| mouse click | a left click on either row of a Link puts the list's keys on it; a second click on it, with nothing in between, opens it. A click on a heading or outside the box does nothing |
 
 ### Labels list
 
@@ -319,6 +321,8 @@ not yet pushed carry a `local` mark. `enter` shows the entry's Diff; `gd` does n
 | `d`/`u` | scroll half a page |
 | `gg` / `G` | first / last Label |
 | `t`, `esc`, `h`, `q` | close the Labels list |
+| mouse wheel | over the box, scroll one line a report; outside it, nothing, and the page behind does not move |
+| mouse click | does nothing: the list has no row to pick |
 
 ### Diff
 

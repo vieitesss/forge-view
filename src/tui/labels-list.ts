@@ -28,6 +28,7 @@ const LABELS_HELP: readonly HelpSection[] = [
       ["d u", "scroll half a page"],
       ["gg / G", "first / last Label"],
       ["t esc h q", "close the Labels list"],
+      ["wheel", "scroll one line"],
     ],
   },
 ];
@@ -150,6 +151,9 @@ export function createLabelsOverlay(): FloatingWindow<LabelsBox> {
     layout: (inside, item) => labelsBox(inside, item),
     draw: (frame, boxed, log) => drawLabels(tab, frame, boxed, log),
     key: (input, _frame, _item, close) => keyLabels(tab, input, close),
+    wheel: (_boxed, ticks) => {
+      tab.top = Math.max(0, Math.min(tab.max, tab.top + ticks));
+    },
     footer: LABELS_KEYS,
     help: LABELS_HELP,
   });

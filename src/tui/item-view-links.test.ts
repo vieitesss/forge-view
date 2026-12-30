@@ -12,6 +12,7 @@ import { screenStack } from "./app.ts";
 import { commit, HEAD } from "./history-testing.ts";
 import { homeScreen } from "./home.ts";
 import { detail, FILES, link, panesOf, show } from "./item-view-testing.ts";
+import { click, wheel } from "./mouse-testing.ts";
 import { LIGHT, usePalette } from "./palette.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
@@ -348,4 +349,20 @@ test("the Links box over the split page stands inside the panes' border and take
   const bottom = lines.findIndex((line, y) => y > titles + 1 && line.includes("┗"));
   expect(lines[bottom]![left]).toBe("┗");
   expect(lines[bottom + 1]![divider]).toBe(" ");
+});
+
+test("the Links box on the Item page takes the wheel and clicks", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { links: [link(12, "closing"), link(20, "mention")] })));
+  page.app.press("L");
+  page.screen();
+
+  wheel(page, "acme/busy#12", "down");
+  page.app.press("o");
+  expect(page.opened).toEqual(["https://github.com/acme/busy/issues/20"]);
+  click(page, "acme/busy#12");
+  click(page, "acme/busy#12");
+
+  expect(page.screen()[0]).toContain("#12");
 });

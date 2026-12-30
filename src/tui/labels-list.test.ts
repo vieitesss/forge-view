@@ -10,6 +10,7 @@ import { screenStack } from "./app.ts";
 import { NO_COMMITS } from "./github-testing.ts";
 import { homeScreen } from "./home.ts";
 import { detail, holdsKeys, panesOf, show } from "./item-view-testing.ts";
+import { click, wheel } from "./mouse-testing.ts";
 import { LIGHT, usePalette } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import type { Screen as TuiScreen } from "./screen.ts";
@@ -418,4 +419,24 @@ test("the Labels box over the page draws the whole screen", () => {
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     Labels: j k scroll · d u page · gg G ends · t esc h q close"
   `);
+});
+
+test("the wheel over the Labels box scrolls it a line a report, and a click does nothing", () => {
+  const labels = Array.from({ length: 30 }, (_, i) => label(`label-${String(i + 1).padStart(2, "0")}`));
+  const page = onItem(labels, { columns: 60, rows: 18 });
+  page.app.press("t");
+  const { top, left } = boxOf(page.screen());
+  const inBox = { x: left + 2, y: top + 3 };
+
+  wheel(page, inBox, "down", 2);
+  expect(boxOf(page.screen()).inner[0]).toBe("label-03");
+  wheel(page, inBox, "up", 5);
+  expect(boxOf(page.screen()).inner[0]).toBe("label-01");
+
+  click(page, inBox);
+  click(page, inBox);
+  expect(boxOf(page.screen()).inner[0]).toBe("label-01");
+  // Under the box, nothing moves.
+  wheel(page, { x: 30, y: 17 }, "down");
+  expect(boxOf(page.screen()).inner[0]).toBe("label-01");
 });
