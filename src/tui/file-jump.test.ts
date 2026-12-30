@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 
 import { fullIssue, fullPR } from "../fixtures.ts";
+import { move, release } from "./mouse-testing.ts";
 import { commit, HEAD } from "./history-testing.ts";
-import { changed, context, detail, show, type Page } from "./item-view-testing.ts";
+import { changed, context, detail, holdsKeys, show, type Page } from "./item-view-testing.ts";
 import { palette } from "./palette.ts";
+import { PRINTABLE } from "./printable.ts";
 
 /** In the order the tree draws them: folders first, each by name. */
 const PATHS = ["docs/guide.md", "src/app/alpha.ts", "src/app/beta.ts", "src/lib/alto.ts", "readme.md"];
@@ -111,4 +113,54 @@ test("; does nothing on an Issue", () => {
   const before = page.text();
   page.app.press(";");
   expect(page.text()).toBe(before);
+});
+
+test("ctrl-n and ↓ go to the next match, ctrl-p and ↑ to the previous one, round the ends", () => {
+  const page = jumpPage();
+  page.app.press(";");
+  page.app.type("al");
+  for (const [key, name, at] of [["ctrl+n", "alto.ts", 2], ["down", "alpha.ts", 1], ["up", "alto.ts", 2], ["ctrl+p", "alpha.ts", 1]] as const) {
+    page.app.press(key);
+    expect(cursorOn(page)).toBe(name);
+    expect(footer(page)).toStartWith(`Jump: al · ${at} of 2`);
+  }
+});
+
+test("enter ends the jump and does what enter does on the match in Files", () => {
+  const page = jumpPage();
+  page.app.press(";");
+  page.app.type("zz");
+  const before = page.text();
+  page.app.press("enter");
+  expect(page.text()).toBe(before);
+  for (let i = 0; i < 2; i += 1) page.app.press("backspace");
+  page.app.type("be");
+  page.app.press("enter");
+  expect(footer(page)).not.toContain("Jump:");
+  // The Diff at that file, with the keys on it.
+  expect(holdsKeys(page, "3 Diff")).toBe(true);
+  expect(page.text()).toContain("▾ src/app/beta.ts");
+  expect(cursorOn(page)).toBe("");
+});
+
+test("the jump holds every printable key, and no other key or the mouse reaches the page", () => {
+  const page = jumpPage(200);
+  page.app.press(";");
+  page.app.type(PRINTABLE);
+  expect(footer(page)).toContain(PRINTABLE.trim());
+  const before = page.text();
+  for (const key of ["tab", "left", "right", "home", "ctrl+d", "ctrl+t", "alt+f", "ctrl+o"]) page.app.press(key);
+  move(page, "press", { x: 60, y: 10 });
+  release(page, { x: 60, y: 10 });
+  expect(page.text()).toBe(before);
+  expect(page.mouse.at(-1)).toBe(false);
+  page.app.press("escape");
+  expect(page.mouse.at(-1)).toBe(true);
+});
+
+test("ctrl-c stays the app's while the jump is open", () => {
+  const page = jumpPage();
+  page.app.press(";");
+  page.app.press("ctrl+c");
+  expect(page.quits).toEqual([true]);
 });

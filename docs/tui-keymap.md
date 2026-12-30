@@ -263,6 +263,7 @@ are as they were before the jump.
 |---|---|
 | letters | type the start of a file's name |
 | `backspace` | delete a character |
+| `ctrl-n`, `↓` / `ctrl-p`, `↑` | go to the next or the previous match, round the ends |
 | `enter` | end the jump and do what `enter` does on that file in Files; with no match, nothing |
 | `esc` | end the jump and put back the focus, the cursor, the folders and the view, hiding Files again if `;` showed it |
 

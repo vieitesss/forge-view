@@ -94,6 +94,16 @@ export const createFileJump = (page: FileJumpPage) => {
     show();
   };
 
+  /** The next match, or with `by` -1 the previous one, round the ends of the list. */
+  const step = (by: 1 | -1): void => {
+    const files = page.files();
+    if (jump === null || files === null) return;
+    const matches = matchesOf(files, jump.text);
+    if (matches.length === 0) return;
+    jump.match = matches[(matches.indexOf(jump.match!) + by + matches.length) % matches.length]!;
+    show();
+  };
+
   const close = (): void => {
     jump = null;
   };
@@ -123,6 +133,10 @@ export const createFileJump = (page: FileJumpPage) => {
         if (matchesOf(page.files()!, jump.text).length === 0) return "taken";
         close();
         return "page";
+      } else if (input.name === "down" || (input.ctrl && input.text === "n")) {
+        step(1);
+      } else if (input.name === "up" || (input.ctrl && input.text === "p")) {
+        step(-1);
       } else if (input.name === "backspace") {
         type([...jump.text].slice(0, -1).join(""));
       } else if (input.text !== "" && !input.ctrl && !input.alt) {
@@ -136,7 +150,7 @@ export const createFileJump = (page: FileJumpPage) => {
       const files = page.files();
       const matches = files === null ? [] : matchesOf(files, jump.text);
       const count = jump.text === "" ? "" : matches.length === 0 ? "no match" : `${matches.indexOf(jump.match!) + 1} of ${matches.length}`;
-      return [`Jump: ${jump.text}`, count, "backspace erase", "enter open", "esc cancel"].filter((part) => part !== "").join(" · ");
+      return [`Jump: ${jump.text}`, count, "ctrl-n ↓ next", "ctrl-p ↑ previous", "backspace erase", "enter open", "esc cancel"].filter((part) => part !== "").join(" · ");
     },
   };
 };
