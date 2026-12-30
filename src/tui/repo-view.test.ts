@@ -7946,3 +7946,15 @@ test("the Links box on the Repository view takes the wheel and clicks", async ()
 
   expect(trail(screen)).toContain("Home › acme/busy › #12");
 });
+
+test("; on Code finds a file by the middle of its name", async () => {
+  const screen = await openCode(branchTransport({ requests: [] }), {
+    columns: 120,
+    rows: 30,
+    cached: { head: BRANCH_HEAD, readme: null, trees: { [CODE_SHA]: treeOf(["src/", "src/alpha.ts", "src/beta.ts"]) } },
+  });
+  screen.app.press(";");
+  screen.app.type("eta");
+  expect(screen.screen().at(-1)).toContain("Jump: eta · 1 of 1");
+  expect(banded(screen, "beta.ts")).toBe(true);
+});

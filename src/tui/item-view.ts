@@ -131,7 +131,7 @@ const tabKeys = (issue: boolean): readonly HelpEntry[] => [
     issue ? "right pane 1, left pane 2" : "right pane 1/3, left pane 2/4",
   ],
   ["go gh gd gf", "the same panes"],
-  ...(issue ? [] : ([[";", "as gf, then type a file name's start to jump to it"]] as const)),
+  ...(issue ? [] : ([[";", "as gf, then type part of a file's name to jump to it"]] as const)),
   ["L t", "the Links and Labels lists"],
   ["U", "update the branch when it is behind its base"],
 ];

@@ -60,17 +60,42 @@ const fold = (page: Page, ...downs: number[]): void => {
   page.text();
 };
 
-test("; puts the keys on Files and typing moves the cursor to the first file whose name starts so", () => {
+test("; puts the keys on Files and typing moves the cursor to the first file whose name holds it", () => {
   const page = jumpPage();
   page.app.press(";");
   page.app.type("AL");
   expect(cursorOn(page)).toBe("alpha.ts");
   expect(footer(page)).toStartWith("Jump: AL · 1 of 2");
-  // A name's start, never a folder's or the middle of a name.
+  // The middle of a name, whatever the case.
   page.app.press("backspace");
   page.app.press("backspace");
-  page.app.type("ta");
-  expect(footer(page)).toStartWith("Jump: ta · no match");
+  page.app.type("Ta");
+  expect(cursorOn(page)).toBe("beta.ts");
+  expect(footer(page)).toStartWith("Jump: Ta · 1 of 1");
+  // Never a folder's name, its own or a path's.
+  page.app.press("backspace");
+  page.app.press("backspace");
+  page.app.type("app");
+  expect(footer(page)).toStartWith("Jump: app · no match");
+});
+
+test("names that start with the text come first, then the rest, each in the tree's order", () => {
+  const page = show({ columns: 120 });
+  // As drawn: `a/xfoo.ts`, `b/foo.ts`, `c/yfoo.ts`, `foo.md`.
+  put(page, ["a/xfoo.ts", "b/foo.ts", "c/yfoo.ts", "foo.md"]);
+  page.app.press(";");
+  page.app.type("foo");
+  const seen = (): string => `${cursorOn(page)} · ${footer(page).split(" · ")[1]}`;
+  expect(seen()).toBe("foo.ts · 1 of 4");
+  for (const next of ["foo.md · 2 of 4", "xfoo.ts · 3 of 4", "yfoo.ts · 4 of 4", "foo.ts · 1 of 4"]) {
+    page.app.press("ctrl+n");
+    expect(seen()).toBe(next);
+  }
+  page.app.press("ctrl+p");
+  expect(seen()).toBe("yfoo.ts · 4 of 4");
+  // Typing on goes back to the first match of the new text.
+  page.app.type(".");
+  expect(seen()).toBe("foo.ts · 1 of 4");
 });
 
 test("only the closed folders that hold the match open, and close again when the jump leaves them", () => {

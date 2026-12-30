@@ -1,5 +1,5 @@
 // The File jump: `;` puts the keys on a page's Files, and what is typed moves the tree's cursor to the
-// file whose name starts with it. The page says which tree its Files draws; this module owns what is
+// file whose name holds it. The page says which tree its Files draws; this module owns what is
 // typed, which folders open for the match and what `esc` puts back.
 
 import { clusterAt, clusterEnd, createTextEditing, widthOf, type Key } from "tui";
@@ -76,11 +76,19 @@ const filesOf = (tree: JumpFiles["tree"]): readonly { path: string; name: string
   return files;
 };
 
-/** The files whose own name starts with `text`, whatever its case, in the order the tree draws them. */
+/** The files whose own name holds `text`, whatever its case: those that start with it first, then
+ * the rest, each in the order the tree draws them. */
 const matchesOf = ({ tree }: JumpFiles, text: string): string[] => {
   if (text === "") return [];
-  const start = text.toLowerCase();
-  return filesOf(tree).flatMap(({ path, name }) => (name.startsWith(start) ? [path] : []));
+  const typed = text.toLowerCase();
+  const starts: string[] = [];
+  const rest: string[] = [];
+  for (const { path, name } of filesOf(tree)) {
+    const at = name.indexOf(typed);
+    if (at === 0) starts.push(path);
+    else if (at > 0) rest.push(path);
+  }
+  return starts.concat(rest);
 };
 
 /** How much of `name` a match on `text` covers, in whole characters, so an accent or a joined emoji
