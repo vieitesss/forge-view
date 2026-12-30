@@ -76,19 +76,27 @@ const filesOf = (tree: JumpFiles["tree"]): readonly { path: string; name: string
   return files;
 };
 
+/** Each file list's last search: one key asks for the same matches several times over. */
+const found = new WeakMap<ReturnType<typeof filesOf>, { typed: string; matches: readonly string[] }>();
+
 /** The files whose own name holds `text`, whatever its case: those that start with it first, then
  * the rest, each in the order the tree draws them. */
-const matchesOf = ({ tree }: JumpFiles, text: string): string[] => {
+const matchesOf = ({ tree }: JumpFiles, text: string): readonly string[] => {
   if (text === "") return [];
   const typed = text.toLowerCase();
+  const files = filesOf(tree);
+  const last = found.get(files);
+  if (last?.typed === typed) return last.matches;
   const starts: string[] = [];
   const rest: string[] = [];
-  for (const { path, name } of filesOf(tree)) {
+  for (const { path, name } of files) {
     const at = name.indexOf(typed);
     if (at === 0) starts.push(path);
     else if (at > 0) rest.push(path);
   }
-  return starts.concat(rest);
+  const matches = starts.concat(rest);
+  found.set(files, { typed, matches });
+  return matches;
 };
 
 /** The stretches of `name` that `text` covers, every occurrence from the left without overlaps, each
