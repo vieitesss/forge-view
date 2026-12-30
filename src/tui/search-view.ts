@@ -256,6 +256,9 @@ function settleResults(state: SearchState, cursor: number, lines: readonly Searc
   state.top = Math.max(0, Math.min(state.top, Math.max(0, lines.length - area)));
 }
 
+/** What a row is, apart from where it stands: a click finds it again by this. */
+const idOf = (row: SearchRow): string => JSON.stringify([row.kind, labelOf(row), "repo" in row ? row.repo : ""]);
+
 /** Where a draw put what the mouse reaches. */
 export interface SearchDrawn {
   box: Rect;
@@ -263,8 +266,8 @@ export interface SearchDrawn {
   queryY: number;
   /** The lines under the query's rule, headings and blank lines included. */
   list: Rect;
-  /** The result on each screen row that has one, an index into `searchRows(groups)`. */
-  rows: ReadonlyMap<number, number>;
+  /** The result on each screen row that has one, by what it is. */
+  rows: ReadonlyMap<number, string>;
 }
 
 /** What a mouse report leaves behind: the state, and for a click on a result, which row it is and
@@ -289,9 +292,10 @@ export function mouse(state: SearchState, report: Mouse, drawn: SearchDrawn, gro
   }
   if (report.action !== "press" || report.button !== "left" || !holds(drawn.box, report, 1)) return null;
   if (report.y === drawn.queryY) return { state: { ...state, focus: "query" }, row: null };
-  const index = drawn.rows.get(report.y);
-  if (index === undefined) return null;
-  const all = rows.map((row) => [row.kind, labelOf(row), "repo" in row ? row.repo : ""]);
+  const clicked = drawn.rows.get(report.y);
+  const all = rows.map(idOf);
+  const index = clicked === undefined ? -1 : all.indexOf(clicked);
+  if (index === -1) return null;
   return { state: { ...state, focus: "results", cursor: index }, row: JSON.stringify([index, all]) };
 }
 
@@ -360,7 +364,7 @@ export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, g
   const focusedAt = lines.findIndex((line) => line.kind === "row" && line.index === cursor);
   log?.at({ cur: focusedAt < 0 ? 0 : focusedAt, sc: state.top });
 
-  const at = new Map<number, number>();
+  const at = new Map<number, string>();
   if (groups.clone) drawClone(frame, inner, groups.clone, at, log);
   else if (groups.untracked) drawUntracked(frame, inner, groups.untracked, at, log);
   else drawResults(frame, inner, state, cursor, lines, area, now, at, log);
@@ -382,7 +386,7 @@ function drawResults(
   lines: readonly SearchLine[],
   area: number,
   now: number,
-  at: Map<number, number>,
+  at: Map<number, string>,
   log?: PaneSink,
 ): void {
   const { styles, theme } = frame;
@@ -430,7 +434,7 @@ function drawResults(
       continue;
     }
     const { row, index } = line;
-    at.set(y, index);
+    at.set(y, idOf(row));
     const focused = index === cursor;
     // Every style takes the focus background, so the band runs unbroken under the row.
     const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: focusBg } : input);
@@ -496,13 +500,13 @@ function drawResults(
 }
 
 /** The clone a path query names: the offer to track it, or that it is a Tracked Clone already. */
-function drawClone(frame: Frame, inner: Rect, clone: CloneRef, at: Map<number, number>, log?: PaneSink): void {
+function drawClone(frame: Frame, inner: Rect, clone: CloneRef, at: Map<number, string>, log?: PaneSink): void {
   const { styles, theme } = frame;
   const { focusBg } = palette();
   const band = styles.style({ bg: focusBg });
   const y = inner.y + 2;
   if (y >= inner.y + inner.rows) return;
-  at.set(y, 0);
+  at.set(y, idOf({ kind: "clone", clone }));
   text(frame, inner.x, y, " ".repeat(inner.columns), band, inner);
   const words = clone.tracked ? `Tracked clone ${clone.path}` : `Track this clone ${clone.path}`;
   if (clone.tracked) {
@@ -520,7 +524,7 @@ function drawClone(frame: Frame, inner: Rect, clone: CloneRef, at: Map<number, n
 }
 
 /** The `owner/name` Search would track: what it says, and the button `enter` presses. */
-function drawUntracked(frame: Frame, inner: Rect, ref: UntrackedRef, at: Map<number, number>, log?: PaneSink): void {
+function drawUntracked(frame: Frame, inner: Rect, ref: UntrackedRef, at: Map<number, string>, log?: PaneSink): void {
   const { styles, theme } = frame;
   const { focusBg } = palette();
   const muted = styles.style(theme.muted);
@@ -538,7 +542,7 @@ function drawUntracked(frame: Frame, inner: Rect, ref: UntrackedRef, at: Map<num
   y += 1;
 
   if (y < bottom) {
-    at.set(y, 0);
+    at.set(y, idOf({ kind: "untracked", ref }));
     text(frame, inner.x, y, " ".repeat(inner.columns), band, inner);
     const chipEnd = text(frame, inner.x + 2, y, " track ", styles.style({ inverse: true }), inner);
     const trackWords = `Track ${ref.repo}`;

@@ -6,7 +6,7 @@ import { search, type SearchIndex, type SearchItem } from "../search.ts";
 import { NF } from "./icons.ts";
 import { coverPanes } from "./chrome.ts";
 import { LIGHT } from "./palette.ts";
-import { EMPTY_SEARCH, draw, footer, key, type SearchIntent, type SearchState } from "./search-view.ts";
+import { EMPTY_SEARCH, draw, footer, key, mouse, type SearchDrawn, type SearchIntent, type SearchState } from "./search-view.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -834,4 +834,27 @@ test("the box clears what is drawn under it, so the screen beneath shows through
   // Search's own words are what the box holds, and not one cell of the screen under it.
   expect(lines[1]).toContain("/ provisioner");
   expect(lines.join("\n")).not.toContain("~");
+});
+
+test("a click takes the result it was drawn on, wherever that stands now, and nothing once it is gone", () => {
+  const state: SearchState = { ...EMPTY_SEARCH, query: "provisioner", caret: 11 };
+  let drawn: SearchDrawn | null = null;
+  const app = createTestApp({
+    columns: 130,
+    rows: 16,
+    view: (frame: Frame) => {
+      coverPanes(frame);
+      drawn = draw(frame, frame.rect, frame.rect, state, search(index, state.query), NOW);
+    },
+    keys: () => false,
+  });
+  app.settle();
+  const y = app.screen().findIndex((line) => line.includes("#311"));
+  /** A left press on the row `#311` was drawn on, over the results as `of` now has them. */
+  const press = (of: SearchIndex) => mouse({ ...state }, { action: "press", button: "left", x: 10, y }, drawn!, search(of, state.query));
+  const without = (...numbers: number[]): SearchIndex => ({ ...index, items: index.items.filter((each) => !numbers.includes(each.number!)) });
+
+  // With #314 gone, #311 stands a row higher.
+  expect(press(without(314))?.state.cursor).toBe(1);
+  expect(press(without(311))).toBeNull();
 });

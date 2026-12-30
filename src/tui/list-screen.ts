@@ -371,6 +371,9 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
     view.top = 0;
     view.left = 0;
     where = "list";
+    // Neither the rows drawn nor a press on one outlives the list they were in.
+    lines = [];
+    clicks.hold(null);
   }
 
   return {
