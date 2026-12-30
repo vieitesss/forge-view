@@ -1683,3 +1683,18 @@ test("the smallest box Search draws shows the row under the cursor, past query o
   expect(await tui.type("fix")).toContain("6m ago");
   expect(await tui.press("ctrl+p")).toContain("fix o…");
 });
+
+test("an untrack that takes past queries from above the cursor puts it back on the first result", async () => {
+  const tui = await withPast(["busy one", "busy two"]);
+  for (const repo of ["acme/busy-b", "acme/busy-c"]) tui.store.track(repo);
+  await tui.press("/");
+  await tui.type("busy");
+  await tui.press("tab");
+  expect(footerOf(await tui.text())).toContain("enter open acme/busy ·");
+  await tui.press("x");
+
+  const after = await tui.press("y");
+
+  expect(pastRows(after)).toEqual([]);
+  expect(footerOf(after)).toContain("enter open acme/busy-b");
+});
