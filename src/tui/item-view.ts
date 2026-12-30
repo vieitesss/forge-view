@@ -66,6 +66,7 @@ import {
   drawHistory,
   historyCount,
   historyFooter,
+  clickHistory,
   historyToTop,
   keyHistory,
   refreshHistory,
@@ -724,10 +725,12 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
         const diffTitle = diff.title;
         if (detail === null) {
           openWordPane("diff", box, diffTitle, LOADING, focused, titleOf("diff").number);
+          column.mousePane(box, { to: "diff" });
         } else if (box.rows > 0) {
           const files = scopeFilesOf(detail);
           if (files === null) {
             openWordPane("diff", box, diffTitle, diffUnready(), focused, titleOf("diff").number);
+            column.mousePane(box, { to: "diff" });
             return;
           }
           const view = diffFor(detail, files);
@@ -741,8 +744,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
           if (view.composer !== null && writing === null) view.composer = null;
           if (writing) coverPanes(frame);
           drawDiffPanes(frame, { area: diff.area, tree: diff.tree, patch: box }, view, theme, now, diffTitle, log, focused);
-          column.wheelPane(box, (ticks) => wheelView(view.diff, ticks));
-          if (diff.tree !== null) column.wheelPane(diff.tree, (ticks) => wheelView(view.tree, ticks));
+          column.mousePane(box, { to: "diff", wheel: (ticks) => wheelView(view.diff, ticks) });
+          if (diff.tree !== null) column.mousePane(diff.tree, { to: "files", wheel: (ticks) => wheelView(view.tree, ticks) });
           if (writing !== null && view.composer !== null) drawComposer(frame, writing, view.composer, "", log);
         }
         return;
@@ -757,29 +760,32 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       const inner = roomy ? drawPane(frame, box, { title, hint: titleOf(tab).number, focused }) : box;
       if (tab === "overview") {
         drawMarkdownBody(state, frame, inner, item.body, lay, log);
-        column.wheelPane(box, (ticks) => wheelScrollBody(state, ticks));
+        column.mousePane(box, { to: "diff", wheel: (ticks) => wheelScrollBody(state, ticks) });
         if (roomy) drawPaneMarks(frame, box, { title: border, above: state.top, below: state.max - state.top });
         return;
       }
       // The History draws in the whole pane: its ages and its bands reach the pane's edge, and its
       // prose keeps the readable measure `drawHistory` caps it to. Only the pane with the keys bands
       // its cursor: the Overview may be open beside it, and only one row may look selected.
-      if (detail === null) loading(inner);
-      else {
+      if (detail === null) {
+        loading(inner);
+        column.mousePane(box, { to: "history" });
+      } else {
         const tab = historyFor(detail);
         const marks = drawHistory(tab, frame, inner, focused, now, panelLay(), log);
-        column.wheelPane(box, (ticks) => wheelView(tab, ticks));
+        column.mousePane(box, { to: "history", wheel: (ticks) => wheelView(tab, ticks), click: (row) => clickHistory(tab, row) });
         if (roomy) drawPaneMarks(frame, box, { title: border, ...marks });
       }
     };
     /** Draws the Files pane alone, beside an Overview: the tree when the detail has files, or the
      * word a loading or failed read leaves in its place. */
     const openFiles = (box: Rect, title: TabTitle, focused: boolean): void => {
+      const files = detail === null ? null : scopeFilesOf(detail);
+      if (detail === null || files === null) column.mousePane(box, { to: "files" });
       if (detail === null) {
         openWordPane("tree", box, title, LOADING, focused, titleOf("files").number);
         return;
       }
-      const files = scopeFilesOf(detail);
       if (files === null) {
         openWordPane("tree", box, title, diffUnready(), focused, titleOf("files").number);
         return;
@@ -787,7 +793,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       const view = diffFor(detail, files);
       if (focused) view.focus = "tree";
       drawDiffTree(frame, box, view, log, focused);
-      column.wheelPane(box, (ticks) => wheelView(view.tree, ticks));
+      column.mousePane(box, { to: "files", wheel: (ticks) => wheelView(view.tree, ticks) });
     };
 
     if (item.kind !== "pr" && state.right === "diff") state.right = "overview";

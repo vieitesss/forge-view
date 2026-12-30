@@ -62,6 +62,8 @@ const PROSE_COLUMNS = 80;
 
 /** Where the History tab's keys and folds stand: the entries, the folds the owner made, and the cursor. */
 export interface HistoryTab extends Followed {
+  /** The line each entry started at as last drawn, then the line past the last: what a click reads. */
+  starts: number[];
   /** The entries as `historyOf` lists them; a review holds the threads it started. */
   entries: HistoryEvent[];
   /** The folds the owner chose, by entry key: a thread they never folded keeps the fold it starts with. */
@@ -86,6 +88,7 @@ export interface HistoryTab extends Followed {
 export const createHistoryTab = (): HistoryTab => ({
   entries: [],
   folds: new Map(),
+  starts: [],
   cursor: 0,
   cursorKey: null,
   top: 0,
@@ -324,6 +327,16 @@ export const historyToTop = (tab: HistoryTab): void => {
   cursorTo(tab, 0);
 };
 
+/** A click on the pane's row `row`, counted from its top: the cursor goes to the entry drawn there,
+ * whichever of its lines that is. */
+export function clickHistory(tab: HistoryTab, row: number): void {
+  const line = tab.top + row;
+  const next = tab.starts.findIndex((start) => start > line);
+  if (next < 1) return;
+  release(tab);
+  cursorTo(tab, next - 1);
+}
+
 /** How many lines a stop takes drawn: a commit's two rows, else its header, its body when it is
  * unfolded, and the blank line after it. */
 function entryHeight(stop: HistoryStop, tab: HistoryTab, frame: Frame, pane: Rect, lay: Lay, now: number): number {
@@ -497,6 +510,7 @@ const IN_VIEW: HistoryScroll = { above: 0, below: 0 };
  */
 export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, focused: boolean, now: number, panel: Lay, log?: PaneSink): HistoryScroll {
   const muted = frame.styles.style(frame.theme.muted);
+  tab.starts = [];
   if (pane.rows < 1) return IN_VIEW;
   if (!tab.hasScope && !tab.entries.length) {
     text(frame, pane.x, pane.y, "nothing yet", muted, pane);
@@ -513,6 +527,7 @@ export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, focused: 
     offsets.push(lines);
     lines += height;
   }
+  tab.starts = [...offsets, lines];
 
   cursorTo(tab, tab.cursor);
   tab.page = pageOf(pane.rows);

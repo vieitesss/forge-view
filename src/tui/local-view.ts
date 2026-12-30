@@ -494,7 +494,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       const roomy = box.columns >= 3 && box.rows >= 3;
       log.open("hist", box, roomy ? { bd: "s", t: border } : {});
       const inner = roomy ? drawPane(frame, box, { title: border, hint: title.number, focused }) : box;
-      column.wheelPane(box, (ticks) => wheelView(historyTab, ticks));
+      column.mousePane(box, { to: "history", wheel: (ticks) => wheelView(historyTab, ticks) });
       if (branch === null) {
         loading(inner);
         return;
@@ -520,8 +520,8 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       if (view.composer !== null && writing === null) view.composer = null;
       if (writing) coverPanes(frame);
       drawDiffPanes(frame, { area: box, tree: treeBox, patch: box }, view, theme, now, title, log, focused);
-      column.wheelPane(box, (ticks) => wheelView(view.diff, ticks));
-      if (view.treeShown && treeBox !== null) column.wheelPane(treeBox, (ticks) => wheelView(view.tree, ticks));
+      column.mousePane(box, { to: "diff", wheel: (ticks) => wheelView(view.diff, ticks) });
+      if (view.treeShown && treeBox !== null) column.mousePane(treeBox, { to: "files", wheel: (ticks) => wheelView(view.tree, ticks) });
       if (writing !== null && view.composer !== null) drawComposer(frame, writing, view.composer, "", log);
     };
 
