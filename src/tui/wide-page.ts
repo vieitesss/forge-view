@@ -194,14 +194,14 @@ export interface WideColumn {
   widthSetting(): string | null;
   /** `<`, `>` and `=`: four columns either way, or the share again; true when the divider answers. */
   widthKey(input: Key, frame: Frame): boolean;
-  /** The mouse: the wheel, a press, drag and release on the divider's blank column, and a click on a
-   * pane; true when it answers, and on a second click the key the page then answers. */
+  /** The mouse: the wheel, a press, drag and release on the divider's blank column, a click on a
+   * pane and a drag over Diff lines; true when it answers, and on a second click the key the page then answers. */
   mouseKey(input: Key, frame: Frame): boolean | Key;
   /** Forgets the panes the mouse can reach, as a draw does before it says which it drew. */
   forgetPanes(): void;
   /** A pane the draw put in the box `rect`, which the mouse inside its border reaches. */
   mousePane(rect: Rect, pane: MousePane): void;
-  /** Ends a divider drag and forgets the first click a second one would follow: on a key, and when
+  /** Ends a divider or line drag and forgets the first click a second one would follow: on a key, and when
    * the column loses the divider, as when it becomes the rail. */
   forgetMouse(): void;
 }
