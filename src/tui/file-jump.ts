@@ -2,13 +2,15 @@
 // file whose name starts with it. The page says which tree its Files draws; this module owns what is
 // typed, which folders open for the match and what `esc` puts back.
 
-import { widthOf, type Key } from "tui";
+import { createTextEditing, widthOf, type Key } from "tui";
 
 import { tailOf } from "./cells.ts";
 import { SEPARATOR } from "./chrome.ts";
 import { clamp, treeRows, type TreeNode, type TreeScroll } from "./file-tree.ts";
 import { release } from "./follow.ts";
 import type { WideColumn, WidePane } from "./wide-page.ts";
+
+const { edit: editText } = createTextEditing();
 
 /** The tree a page's Files draws, with the folds and the cursor its keys move. */
 export interface JumpFiles {
@@ -165,6 +167,10 @@ export const createFileJump = (page: FileJumpPage) => {
         page.column.setFocus(jump.was.focus);
         page.column.setFilesShown(jump.was.shown);
         close();
+      } else if (input.name === "paste" || (input.name === "enter" && !input.alone)) {
+        // Text, as Search's query takes it: a line break is a space, never `enter`. A terminal that
+        // does not mark a paste sends its line breaks as `enter` keys that are not alone.
+        type(editText({ value: jump.text, cursor: jump.text.length }, input)?.value ?? `${jump.text} `);
       } else if (input.name === "enter") {
         if (matchesOf(page.files()!, jump.text).length === 0) return "taken";
         close();

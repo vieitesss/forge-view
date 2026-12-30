@@ -262,6 +262,7 @@ are as they were before the jump.
 | Key | Action |
 |---|---|
 | letters | type the start of a file's name |
+| paste | type the pasted text, each line break as a space; it is never `enter` |
 | `backspace` | delete a character |
 | `ctrl-n`, `↓` / `ctrl-p`, `↑` | go to the next or the previous match, round the ends |
 | `enter` | end the jump and do what `enter` does on that file in Files; with no match, nothing |

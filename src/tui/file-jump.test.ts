@@ -159,6 +159,18 @@ test("the jump holds every printable key, and no other key or the mouse reaches 
   expect(page.mouse.at(-1)).toBe(true);
 });
 
+test("a paste types its text as Search's query takes one, and a line break in it is never enter", () => {
+  const page = jumpPage();
+  page.app.press(";");
+  // Framed as a paste by the terminal, then the same bytes arriving unframed.
+  page.app.input("\x1b[200~be\r\nta\tx\x1b[201~");
+  expect(footer(page)).toStartWith("Jump: be ta x · no match");
+  page.app.press("escape");
+  page.app.press(";");
+  page.app.input("be\r");
+  expect(footer(page)).toStartWith("Jump: be  · no match");
+});
+
 test("ctrl-c stays the app's while the jump is open", () => {
   const page = jumpPage();
   page.app.press(";");
