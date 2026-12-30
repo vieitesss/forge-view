@@ -570,23 +570,24 @@ test("while pointing the keys place and size the rectangle, a cell at a time", a
 
 test("pointing asks for the mouse even on a screen that never does, and gives it back after", async () => {
   const tui = await busy();
-  // Home is a screen that draws its body another way and asks for nothing: the terminal's own
-  // selection is the owner's, frame after frame.
-  expect(tui.asked).toEqual([]);
+  // Search draws its body another way and asks for nothing: the terminal's own selection is the
+  // owner's, frame after frame. Home, under it, had asked for its list.
+  await tui.press("/");
+  expect(tui.asked).toEqual([true, false]);
   expect(await tui.press("ctrl+o")).toContain(POINTING);
-  expect(tui.asked).toEqual([true]);
+  expect(tui.asked).toEqual([true, false, true]);
   // The rectangle is set, and the remark written: the reports are the pointing's, and go with it.
   await tui.send(report(0, 5, 3, "M"));
   await tui.send(report(0, 5, 3, "m"));
   await tui.press("enter");
-  expect(tui.asked).toEqual([true, false]);
+  expect(tui.asked).toEqual([true, false, true, false]);
   await tui.press("enter");
-  expect(tui.asked).toEqual([true, false]);
+  expect(tui.asked).toEqual([true, false, true, false]);
   // A comment given up from pointing gives them back the same way.
   await tui.press("ctrl+o");
-  expect(tui.asked).toEqual([true, false, true]);
+  expect(tui.asked).toEqual([true, false, true, false, true]);
   await tui.press("escape");
-  expect(tui.asked).toEqual([true, false, true, false]);
+  expect(tui.asked).toEqual([true, false, true, false, true, false]);
 });
 
 test("pointing holds every key: the frame it froze cannot be typed into, and `?` names its keys", async () => {

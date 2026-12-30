@@ -19,6 +19,7 @@ import { show as showItem } from "./item-view-testing.ts";
 import { DARK, LIGHT, palette, usePalette } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import { NF } from "./icons.ts";
+import { banded, spot, wheel } from "./mouse-testing.ts";
 
 /** Lets the promises a reload leaves behind run to their end: nothing here sleeps on real time. */
 const flush = async (): Promise<void> => {
@@ -65,6 +66,8 @@ interface Screen {
   localPushed: string[];
   /** Every URL `o` opened on GitHub, in order. */
   opened: string[];
+  /** Every time the app asked the terminal for the mouse, or gave it back: only on a change. */
+  mouse: boolean[];
   /** Every Debug comment the sink took, in order: the file's name and the JSON that went into it. */
   written: { fileName: string; text: string }[];
   /** Presses one key and answers the screen after it. */
@@ -105,6 +108,7 @@ const show = (
   const localPushed: string[] = [];
   const opened: string[] = [];
   const written: { fileName: string; text: string }[] = [];
+  const mouse: boolean[] = [];
   let quits = 0;
   let release = (): void => {};
   const held = new Promise<void>((resolve) => {
@@ -173,6 +177,7 @@ const show = (
     },
     clock,
     warning: options.warning ?? null,
+    mouse: (on) => mouse.push(on),
     ...(options.debug === true
       ? { debug: { sink: (fileName: string, text: string) => written.push({ fileName, text }), settings: () => tuiSettings(store) } }
       : {}),
@@ -209,6 +214,7 @@ const show = (
     localPushed,
     opened,
     written,
+    mouse,
     press,
     type,
     quits: () => quits,
@@ -1428,21 +1434,21 @@ test("the help overlay draws over Home", async () => {
     "Home                                                                                                    fetched just now
     ┌ Your PRs and Issues ──────────────────────────────────────────┐ ┌ Preview ───────────────────────────────────────────┐
     │acme/busy  ────────────────────────────────────────────────────│ │ open    acme/busy#7                               │
-    │   #7 Fix the thing                                         │ │Fix the thing                                       │
     │                                                                                                                      │
-    │  ┏  Keys on Home  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ? or esc close ┓   │
-    │  ┃Everywhere                                               Home                                                  ┃   │
-    │  ┃j k, ↑ ↓            move between Items                   enter l             open Item, repo or Local branch   ┃   │
-    │  ┃d u, ctrl-d ctrl-u  half a page                          r                   open the focused row's repository ┃   │
-    │  ┃gg / G              first Item / last Item               L t                 open Links or Labels list         ┃   │
-    │  ┃/                   open Search                          tab / shift+tab     switch to the Preview and back    ┃   │
-    │  ┃R                   reload every repository              J K, D U            scroll the Preview                ┃   │
-    │  ┃?                   this help (? or esc closes it)       w                   wrap the Preview's code, or cut it┃   │
-    │  ┃q ctrl-c            quit                                 ← →                 step the Preview's code sideways  ┃   │
-    │  ┃                                                         p                   unpin the Pinned Issue            ┃   │
-    │  ┃                                                         o                   open on GitHub                    ┃   │
-    │  ┃                                                         y                   copy the link                     ┃   │
-    │  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛   │
+    │ ┏  Keys on Home  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ? or esc close ┓  │
+    │ ┃Everywhere                                                Home                                                   ┃  │
+    │ ┃j k, ↑ ↓            move between Items                    enter l             open Item, repo or Local branch    ┃  │
+    │ ┃d u, ctrl-d ctrl-u  half a page                           r                   open the focused row's repository  ┃  │
+    │ ┃gg / G              first Item / last Item                L t                 open Links or Labels list          ┃  │
+    │ ┃/                   open Search                           tab / shift+tab     switch to the Preview and back     ┃  │
+    │ ┃R                   reload every repository               J K, D U            scroll the Preview                 ┃  │
+    │ ┃?                   this help (? or esc closes it)        w                   wrap the Preview's code, or cut it ┃  │
+    │ ┃q ctrl-c            quit                                  ← →                 step the Preview's code sideways   ┃  │
+    │ ┃                                                          p                   unpin the Pinned Issue             ┃  │
+    │ ┃                                                          o                   open on GitHub                     ┃  │
+    │ ┃                                                          y                   copy the link                      ┃  │
+    │ ┃                                                          wheel               move the cursor, scroll the Preview┃  │
+    │ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛  │
     │                                                                                                                      │
     │                                                               │ │                                                    │
     │                                                               │ │                                                    │
@@ -1460,7 +1466,7 @@ const helpAt = async (columns: number): Promise<string> => {
 };
 
 test("the `?` box blanks a one-cell gap around itself, so Home stays drawn beside it", async () => {
-  const screen = await busy(show({ columns: 120, rows: 24 }));
+  const screen = await busy(show({ columns: 120, rows: 28 }));
   screen.app.press("?");
 
   const lines = screen.screen();
@@ -2364,4 +2370,99 @@ test("a Debug comment writes each Local branch row with its own kind", async () 
   const rows = (list?.["rows"] ?? []) as unknown[];
   expect(rows).toContainEqual(["local-branch", "feature", "uncommitted"]);
   expect(rows).toContainEqual("feature · 2 unpushed");
+});
+
+/** A cell inside the Preview's box, under its title. */
+const inPreview = (screen: Screen): { x: number; y: number } => {
+  const lines = screen.screen();
+  const y = lines.findIndex((line) => line.includes(" Preview "));
+  return { x: lines[y]!.indexOf(" Preview ") + 3, y: y + 3 };
+};
+
+/** Home over a repository whose first Item has a body longer than the Preview. */
+const long = async (options: Parameters<typeof show>[0] = {}): Promise<Screen> => {
+  const screen = show(options);
+  screen.store.track("acme/busy");
+  const body = Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of the body`).join("\n\n");
+  await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing", body }), pr("acme/busy", 8, { title: "Second thing" })]));
+  screen.draw();
+  return screen;
+};
+
+test("Home asks the terminal for the mouse while it draws a list, and not while it is empty", async () => {
+  const empty = show();
+  empty.draw();
+  expect(empty.mouse).toEqual([]);
+
+  const screen = await long();
+
+  expect(screen.mouse).toEqual([true]);
+});
+
+test("the wheel over Home's list moves the cursor one stop a report, and stops at the ends", async () => {
+  const screen = await long();
+
+  wheel(screen, "Fix the thing", "down");
+  expect(banded(screen, "Second thing")).toBe(true);
+  expect(screen.text()).toContain("#8 Second thing");
+
+  wheel(screen, "Fix the thing", "down", 5);
+  expect(banded(screen, "Second thing")).toBe(true);
+  wheel(screen, "Fix the thing", "up", 9);
+  expect(banded(screen, "acme/busy  ─")).toBe(true);
+});
+
+test("the wheel over the list leaves the keys in the Preview", async () => {
+  const screen = await long();
+  screen.press("tab");
+
+  wheel(screen, "Fix the thing", "down");
+
+  expect(banded(screen, "Second thing")).toBe(true);
+  expect(screen.text()).toContain("┏ Preview");
+});
+
+test("the wheel over Home's Preview scrolls it 3 rows a report", async () => {
+  const screen = await long();
+
+  wheel(screen, inPreview(screen), "down");
+
+  const keyed = await long();
+  keyed.press("J");
+  keyed.press("J");
+  keyed.press("J");
+  expect(screen.text()).toBe(keyed.text());
+  wheel(screen, inPreview(screen), "up", 5);
+  expect(screen.text()).toContain("Line 1 of the body");
+});
+
+test("the wheel over a repository's summary does nothing", async () => {
+  const screen = await long();
+  screen.press("k");
+  const before = screen.text();
+
+  wheel(screen, inPreview(screen), "down", 3);
+
+  expect(screen.text()).toBe(before);
+});
+
+test("the wheel moves the cursor of a list too narrow for a Preview", async () => {
+  const screen = await long({ columns: PREVIEW_MIN_COLUMNS - 1 });
+
+  wheel(screen, "Fix the thing", "down");
+
+  expect(banded(screen, "Second thing")).toBe(true);
+});
+
+test("Home ignores the wheel behind its help and its Labels list", async () => {
+  const screen = await busy(show(), [{ name: "bug", color: "d73a4a" }]);
+  screen.draw();
+  const title = spot(screen, "Fix the thing");
+  for (const opener of ["?", "t"]) {
+    screen.press(opener);
+    wheel(screen, { x: 4, y: title.y }, "down");
+    screen.press("escape");
+
+    expect(banded(screen, "Fix the thing")).toBe(true);
+  }
 });

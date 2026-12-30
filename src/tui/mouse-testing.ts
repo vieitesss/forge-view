@@ -32,6 +32,25 @@ export const move = (page: MousePage, what: "press" | "drag", at: At): void => r
 /** The left button let go on `at`. */
 export const release = (page: MousePage, at: At): void => report(page, 0, at, "m");
 
+/** A left click on `at`, or on where those words first stand. */
+export const click = (page: MousePage, at: string | At): void => {
+  const cell = typeof at === "string" ? spot(page, at) : at;
+  move(page, "press", cell);
+  release(page, cell);
+};
+
+/** Whether the focus band lies under `words` wherever they stand: the keys' row, in a list, and
+ * not a Preview that repeats them. */
+export const banded = (page: MousePage, words: string): boolean =>
+  page.screen().some((line, y) => line.includes(words) && page.app.cell(line.indexOf(words), y).bg === palette().focusBg);
+
+/** `times` wheel reports over `words`, or over the cell `at`. */
+export const wheel = (page: MousePage & { app: { wheel: (x: number, y: number, direction: "up" | "down") => void } }, at: string | At, direction: "up" | "down", times = 1): void => {
+  const { x, y } = typeof at === "string" ? spot(page, at) : at;
+  for (let i = 0; i < times; i += 1) page.app.wheel(x, y, direction);
+  page.screen();
+};
+
 /** A press on the first of `through`, a drag over the rest, and the release on the last. */
 export const drag = (page: MousePage, ...through: (string | At)[]): void => {
   const cells = through.map((each) => (typeof each === "string" ? spot(page, each) : each));

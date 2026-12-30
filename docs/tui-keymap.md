@@ -96,6 +96,7 @@ here and nowhere in the box.
 | `p` | unpin the Pinned Issue |
 | `o` | open on GitHub |
 | `y` | copy the link |
+| mouse wheel | wherever the keys are: over the list, move the cursor one stop, stopping at the ends; over the Preview, scroll it by 3 rows. A terminal too narrow for a Preview leaves the list alone to answer. The mouse is the app's while a list is drawn, so selecting text needs the terminal's bypass modifier (shift or option); the page behind the help or the Links or Labels list ignores it |
 
 With no rows to draw — an empty Allowlist, or Tracked Repositories that hold nothing — Home says so
 in the middle of the body, and the keys above need a row that is not there. `?` then draws one

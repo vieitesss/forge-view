@@ -429,6 +429,8 @@ export function homeScreen(deps: HomeDeps): Screen {
     labels.sync(focusedItem);
     const { stop, at } = pane.focusedStop(model.rows);
     const focused = stop?.kind === "item" ? stop : null;
+    // The page behind a list ignores the mouse, and an empty Home draws nothing to point at.
+    if (input.name === "mouse") return model.empty || links.isOpen() || labels.isOpen() ? false : pane.mouse(input, model.rows);
     const plain = !input.ctrl && !input.alt;
     // A paste is text, not keys: the keys that reach past the screen need a keystroke of its own.
     const alone = input.alone;
@@ -516,6 +518,7 @@ export function homeScreen(deps: HomeDeps): Screen {
           ["p", "unpin the Pinned Issue"],
           ["o", "open on GitHub"],
           ["y", "copy the link"],
+          ...pane.mouseHelp(),
         ],
       },
       ...links.help(),
@@ -527,6 +530,7 @@ export function homeScreen(deps: HomeDeps): Screen {
     breadcrumb: () => ["Home"],
     draw,
     key,
+    wantsMouse: () => drawn !== null && drawn.empty === null,
     // What a Debug comment writes of this screen: its kind, the pane that differs from the default
     // Home opens on when the keys are in the Preview, and the panes the last draw put on screen.
     encode: () => ({

@@ -10,10 +10,12 @@ import type { Store } from "../store/index.ts";
 import { drawPane, splitPanes } from "./chrome.ts";
 import { gChord } from "./chord.ts";
 import type { PaneSink } from "./encode.ts";
+import { WHEEL_ROWS } from "./follow.ts";
 import { clampListTop, type ItemRow } from "./item-list.ts";
+import { holds, wheelTicks } from "./mouse.ts";
 import { movedTo, pageOf } from "./page.ts";
 import { PREVIEW_MIN_COLUMNS, keyPreview, type PreviewView } from "./preview.ts";
-import type { Intent, ItemOpener } from "./screen.ts";
+import type { HelpEntry, Intent, ItemOpener } from "./screen.ts";
 import { keepWrap, wrapOf } from "./wrap.ts";
 
 /** How many rows an Item takes in every list: its number and title, then its author and age. */
@@ -111,6 +113,12 @@ export interface ListScreen<T> {
    * when the key is not one of them, or no Item is focused to open.
    */
   key(input: Key, frame: Frame, rows: readonly T[], focused: ItemRow | null): Intent | true | false;
+  /** Applies a mouse report to what the last draw put on screen, wherever the keys are: the wheel
+   * over the list moves the cursor a stop, stopping at the ends, and over the Preview scrolls it.
+   * Says whether it did anything. */
+  mouse(input: Key, rows: readonly T[]): boolean;
+  /** What the `?` says of the mouse. */
+  mouseHelp(): readonly HelpEntry[];
   /** The stop the keys are on now, and where it sits among the rows' stops. */
   focusedStop(rows: readonly T[]): ListFocus<T>;
   /** The pane the keys are in: the list's rows, or the Preview beside them. */
@@ -141,6 +149,8 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
   const chord = gChord();
   /** Whether the last draw put a Preview beside the list. */
   let besideDrawn = false;
+  /** Where the last draw put the list and the Preview, which are what the owner points at. */
+  let drawnAt: ListColumns | null = null;
   /** Whether the Preview the last draw put beside the list takes the keys. */
   let besideTakesKeys = false;
   /** The pane the keys are in: the list's rows until a screen that opts in presses `tab`. */
@@ -208,6 +218,7 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
       at += heights[index]!;
     });
 
+    drawnAt = columns;
     besideDrawn = columns.preview !== null;
     besideTakesKeys = columns.preview !== null && spec.beside(frame, columns.preview, stops[focus] ?? null, now, view, where === "preview", log);
   }
@@ -281,6 +292,23 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
     return false;
   }
 
+  function mouse(input: Key, rows: readonly T[]): boolean {
+    const report = input.mouse;
+    if (report === undefined || drawnAt === null) return false;
+    const ticks = wheelTicks(report);
+    if (ticks === 0) return false;
+    if (holds(drawnAt.list, report, 1)) {
+      const here = indexOf(stopsOf(rows));
+      const to = Math.max(0, Math.min(last, here + ticks));
+      // At an end nothing moves, so the Preview stays scrolled where it is.
+      if (to !== here) move(to);
+      return true;
+    }
+    if (drawnAt.preview === null || !holds(drawnAt.preview, report, 1)) return false;
+    view.top = Math.max(0, Math.min(view.max, view.top + ticks * WHEEL_ROWS));
+    return true;
+  }
+
   function focusedStop(rows: readonly T[]): ListFocus<T> {
     const stops = stopsOf(rows);
     const at = indexOf(stops);
@@ -307,6 +335,8 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
   return {
     draw,
     key,
+    mouse,
+    mouseHelp: () => [["wheel", besideDrawn ? "move the cursor, scroll the Preview" : "move the cursor"]],
     focusedStop,
     focus: () => where,
     move,
