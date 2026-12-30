@@ -34,6 +34,35 @@ function mergedPaths(parentPath: string, path: string): string[] {
   return paths;
 }
 
+/** The folders of `next` that start closed, given what was closed in `old`: a row keeps what its
+ * folders had before; a merged row is open only when every folder chain it came from was open, and a
+ * row with a new folder folds. */
+function carriedFolds(old: readonly TreeNode<TreeEntry>[], oldClosed: ReadonlySet<string>, next: readonly TreeNode<TreeEntry>[]): Set<string> {
+  // Every folder the old tree held, including those under a closed row, mapped to the open state
+  // of the row it stood in. Each folder is visited once, so this grows with the folder count.
+  const oldOpen = new Map<string, boolean>();
+  const record = (list: readonly TreeNode<TreeEntry>[], parentPath: string): void => {
+    for (const node of list) {
+      if (node.kind !== "folder") continue;
+      const open = !oldClosed.has(node.path);
+      for (const path of mergedPaths(parentPath, node.path)) oldOpen.set(path, open);
+      record(node.children, node.path);
+    }
+  };
+  record(old, "");
+  const closed = new Set<string>();
+  const foldNew = (list: readonly TreeNode<TreeEntry>[], parentPath: string): void => {
+    for (const node of list) {
+      if (node.kind !== "folder") continue;
+      const open = mergedPaths(parentPath, node.path).every((path) => oldOpen.get(path) === true);
+      if (!open) closed.add(node.path);
+      foldNew(node.children, node.path);
+    }
+  };
+  foldNew(next, "");
+  return closed;
+}
+
 /** The row that marks `oldPath` in `rows`, or the nearest folder that still holds it. */
 function keptCursor(rows: readonly TreeRow<TreeEntry>[], oldPath: string | null, oldCursor: number): number {
   if (oldPath === null || rows.length === 0) return 0;
@@ -103,34 +132,9 @@ export function createCodeFiles(deps: CommitReadDeps): CodeFiles {
     const before = loaded;
     const oldRow = before === null ? null : before.rows[clamp(before.scroll.cursor, before.rows.length - 1)];
     const oldPath = oldRow?.node.path ?? null;
-    // Every folder the old tree held, including those under a closed row, mapped to the open state
-    // of the row it stood in. Each folder is visited once, so this grows with the folder count.
-    const oldOpen = new Map<string, boolean>();
-    if (before !== null) {
-      const record = (list: readonly TreeNode<TreeEntry>[], parentPath: string): void => {
-        for (const node of list) {
-          if (node.kind !== "folder") continue;
-          const open = !before.closed.has(node.path);
-          for (const path of mergedPaths(parentPath, node.path)) oldOpen.set(path, open);
-          record(node.children, node.path);
-        }
-      };
-      record(before.tree, "");
-    }
     const leaves = tree.entries.filter((entry) => entry.kind !== "folder").map((entry) => ({ path: entry.path, entry }));
     const nodes = buildTree(leaves);
-    const closed = new Set<string>();
-    // A row keeps what its folders had before; a merged row is open only when every folder chain it
-    // came from was open, and a row with a new folder folds.
-    const foldNew = (list: readonly TreeNode<TreeEntry>[], parentPath: string): void => {
-      for (const node of list) {
-        if (node.kind !== "folder") continue;
-        const open = mergedPaths(parentPath, node.path).every((path) => oldOpen.get(path) === true);
-        if (!open) closed.add(node.path);
-        foldNew(node.children, node.path);
-      }
-    };
-    foldNew(nodes, "");
+    const closed = carriedFolds(before?.tree ?? [], before?.closed ?? new Set(), nodes);
     const rows = treeRows(nodes, closed);
     const cursor = keptCursor(rows, oldPath, before?.scroll.cursor ?? 0);
     const top = before === null ? 0 : Math.max(0, before.scroll.top + cursor - before.scroll.cursor);
