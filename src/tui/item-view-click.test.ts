@@ -2,16 +2,9 @@ import { expect, test } from "bun:test";
 
 import { fullPR } from "../fixtures.ts";
 import { commit, HEAD } from "./history-testing.ts";
+import { spot } from "./mouse-testing.ts";
 import { palette } from "./palette.ts";
 import { bandOf, changed, context, detail, FILES, holdsKeys, LONG, longBody, manyFiles, notes, panesOf, show, type Page } from "./item-view-testing.ts";
-
-/** Where `words` first stands on the drawn frame. */
-const spot = (page: Page, words: string): { x: number; y: number } => {
-  const lines = page.screen();
-  const y = lines.findIndex((line) => line.includes(words));
-  if (y < 0) throw new Error(`not drawn: ${words}`);
-  return { x: lines[y]!.indexOf(words), y };
-};
 
 /** A left click on `words`, or on the cell `at`, drawn before and after. */
 const click = (page: Page, at: string | { x: number; y: number }): void => {

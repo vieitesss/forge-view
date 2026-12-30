@@ -194,14 +194,14 @@ export interface WideColumn {
   widthSetting(): string | null;
   /** `<`, `>` and `=`: four columns either way, or the share again; true when the divider answers. */
   widthKey(input: Key, frame: Frame): boolean;
-  /** The mouse: the wheel, a press, drag and release on the divider's blank column, and a click on a
-   * pane; true when it answers, and on a second click the key the page then answers. */
+  /** The mouse: the wheel, a press, drag and release on the divider's blank column, a click on a
+   * pane and a drag over Diff lines; true when it answers, and on a second click the key the page then answers. */
   mouseKey(input: Key, frame: Frame): boolean | Key;
   /** Forgets the panes the mouse can reach, as a draw does before it says which it drew. */
   forgetPanes(): void;
   /** A pane the draw put in the box `rect`, which the mouse inside its border reaches. */
   mousePane(rect: Rect, pane: MousePane): void;
-  /** Ends a divider drag and forgets the first click a second one would follow: on a key, and when
+  /** Ends a divider or line drag and forgets the first click a second one would follow: on a key, and when
    * the column loses the divider, as when it becomes the rail. */
   forgetMouse(): void;
 }
@@ -217,6 +217,13 @@ export interface MousePane {
   click?: (row: number) => ClickedRow | null;
 }
 
+/**
+ * What a press on a row holds for the reports after it: the pointer is on `row` of the diff pane,
+ * and `released` says the button let go. Answers `click` while the pointer is on the pressed line,
+ * `selection` off it, and null when what was held is gone.
+ */
+export type RowDrag = (view: DiffView, row: number, released: boolean) => "click" | "selection" | null;
+
 /** The row a click put the cursor on. */
 export interface ClickedRow {
   /** Which row it is, and what every row of its pane is: a second click answers only while both
@@ -224,6 +231,8 @@ export interface ClickedRow {
   row: string;
   /** The key a second click on it presses. */
   again: "enter" | "space";
+  /** For a row a drag can start on. */
+  drag?: RowDrag;
 }
 
 /** What the `?` says of the mouse on a page that shows its divider, which is when it has the mouse. */
@@ -370,6 +379,9 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
   /** The row the mouse's previous press was on, while nothing has come between. */
   let pressed: string | null = null;
 
+  /** The drag a press on a Diff line started, and the row it was pressed on. */
+  let rowDrag: { move: RowDrag; row: string } | null = null;
+
   /** The panes of the last draw, which are what the owner points at. */
   let panes: (MousePane & { rect: Rect })[] = [];
 
@@ -399,13 +411,28 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     const clicked = paneAt(mouse, 1) === under ? under.click?.(mouse.y - under.rect.y - 1) : null;
     if (!clicked) return true;
     pressed = `${under.to} ${clicked.row}`;
+    if (clicked.drag !== undefined) rowDrag = { move: clicked.drag, row: pressed };
     return pressed === before ? keyOf(clicked.again) : true;
+  };
+
+  /** A drag or release of the left button after a press on a Diff line. Once the drag has selected
+   * lines the press is no click, so the next one on its row is a first click. */
+  const followDrag = (mouse: NonNullable<Key["mouse"]>): boolean => {
+    const view = options.diffView();
+    const pane = panes.find((each) => each.to === "diff" && each.click !== undefined);
+    if (rowDrag === null || view === null || pane === undefined) return false;
+    const released = mouse.action === "release";
+    const held = rowDrag.move(view, mouse.y - pane.rect.y - 1, released);
+    pressed = held === "click" ? rowDrag.row : null;
+    if (held === null || released) rowDrag = null;
+    return true;
   };
 
   const mouseKey = (input: Key, frame: Frame): boolean | Key => {
     const before = pressed;
     const action = input.mouse?.action;
     if (action !== "drag" && action !== "release") pressed = null;
+    if (action === "press") rowDrag = null;
     if (input.mouse?.action.startsWith("scroll-")) return wheelKey(input.mouse);
     if (!columnShown()) return false;
     const held: Divider = { width: widthNow(), dragging };
@@ -418,7 +445,8 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
         return true;
       }
     }
-    return input.mouse?.action === "press" && input.mouse.button === "left" && clickKey(input.mouse, before);
+    if (input.mouse?.button !== "left") return false;
+    return action === "press" ? clickKey(input.mouse, before) : followDrag(input.mouse);
   };
 
   const paneKey = (input: Key, frame: Frame): boolean => {
@@ -452,6 +480,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
 
   const forgetMouse = (): void => {
     dragging = false;
+    rowDrag = null;
     pressed = null;
   };
 

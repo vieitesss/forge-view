@@ -44,11 +44,11 @@ import { gChord } from "./chord.ts";
 import { diffOwns } from "./diff-keys.ts";
 import {
   DIFF_HINTS,
-  DIFF_SECTIONS,
   clickPatch,
   clickTree,
   createDiffView,
   diffAnswer,
+  diffSections,
   diffTop,
   drawDiffPanes,
   drawDiffTree,
@@ -181,7 +181,7 @@ const diffHelp = (issue: boolean, column: boolean): readonly HelpSection[] => [
     entries: everywhere("move in the tree, scroll the diff", "first / last row or line", { back: "q esc", reload: "reload this Item from GitHub" }),
   },
   { name: "Item page", entries: pageKeys(issue, column, []) },
-  ...DIFF_SECTIONS,
+  ...diffSections(column),
 ];
 
 /** The History's overlay: the keys every tab answers, the page's own, then every key the list does. */

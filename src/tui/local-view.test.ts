@@ -13,6 +13,7 @@ import { createNoticeSlot, screenStack } from "./app.ts";
 import { COMPOSER_LINE } from "./composer.ts";
 import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, DIFF_VIEW_SETTING } from "./diff-view.ts";
 import { LOCAL_HISTORY_SETTING, openLocalBranch } from "./local-view.ts";
+import { drag, selected } from "./mouse-testing.ts";
 import { LIGHT, usePalette } from "./palette.ts";
 import { searchScreen } from "./search-screen.ts";
 import type { ItemOpener, Screen } from "./screen.ts";
@@ -1744,6 +1745,17 @@ test("the wheel scrolls the History, the Files tree and the Diff under the point
   tui.app.press("4");
   tui.app.press("3");
   await wheels("4 Files", 2);
+});
+
+test("a drag over the Local Diff's lines selects them", async () => {
+  const repo = copyRepo();
+  const tui = show({ repo, snapshot: branchSnapshot(repo.worktree), store: storeFor() });
+  await tui.waitFor("unstaged");
+  const page = { app: tui.app, screen: () => (tui.app.frame.redraw(), tui.app.settle(), tui.app.screen()) };
+
+  drag(page, "hello", "unstaged");
+
+  expect(selected(page)).toEqual(["hello", "two", "unstaged"]);
 });
 
 test("a click moves the keys and the cursor on each pane, and a second click opens a commit", async () => {

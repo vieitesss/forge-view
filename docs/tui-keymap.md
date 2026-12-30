@@ -313,6 +313,7 @@ The keys that work whichever pane has the focus.
 | `s` | switch between Split and Stacked (remembered) |
 | `w` | turn line wrapping on or off (remembered) |
 | `V` | start selecting the cursor's line, to write a Note on more than one |
+| mouse drag | while the left column shows, press the left button on a Diff line and drag to another to select the lines between, as `V` does, inside one hunk; a release on the pressed line is a click |
 | `c` | write a Note on the selection, or on the cursor's line |
 | `r` / `e` / `d` / `x` | on a box: reply to the Note, edit or delete one of its rows, or resolve it (see below) |
 | `j`/`k` | while a selection is held, take it a line further, stopping at its hunk's edge |
@@ -394,6 +395,7 @@ nothing is written to the settings until there is room.
 | mouse drag on the divider | press the left button on the blank column between the left column and the Diff and drag to resize the left column (remembered; only while the left column shows) |
 | mouse wheel | scroll the view of the pane under the pointer by 3 rows, wherever the keys are; the cursor stays on its row until a key moves it |
 | mouse click | while the left column shows, a left click focuses the pane under the pointer and moves its cursor to the row; a click on a border or an empty part only focuses; a second click on the same row, with nothing in between, does what `enter` does there, and folds or unfolds a folder |
+| mouse drag on a Diff line | while the left column shows, select lines as `V` does (see Item page, Diff) |
 | `a` | show All changes in the Diff |
 | `R` | reload the branch's clone now |
 

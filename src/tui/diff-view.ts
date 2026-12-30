@@ -28,11 +28,11 @@ import type { DiffScope } from "./diff-scope.ts";
 import { drawInked } from "./draw-ink.ts";
 import type { PaneRow, PaneSink } from "./encode.ts";
 import { followedTop, release, type Followed } from "./follow.ts";
-import type { ClickedRow } from "./wide-page.ts";
+import type { ClickedRow, RowDrag } from "./wide-page.ts";
 import { CONTINUED, FOLD } from "./icons.ts";
 import { movedTo, pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
-import type { HelpSection, Intent, PaneIntent } from "./screen.ts";
+import type { HelpEntry, HelpSection, Intent, PaneIntent } from "./screen.ts";
 
 /** What a file says when GitHub sent no patch: a binary file, or a diff it will not render. */
 const NO_PATCH = "No diff shown";
@@ -655,7 +655,36 @@ export function clickPatch(view: DiffView, row: number): ClickedRow | null {
   release(view.diff);
   view.diff.held = on.whole;
   view.diff.cursor = on.line;
-  return { row: JSON.stringify([on.line, diffLines(view).map(lineWords)]), again: "enter" };
+  const clicked = rowWords(view, on.line);
+  const drag = isCode(diffLines(view)[on.line]!) ? { drag: lineDrag(on.line, clicked) } : {};
+  return { row: clicked, again: "enter", ...drag };
+}
+
+/** The line `at` of the patch and every line there is: the same words only while no line has moved. */
+const rowWords = (view: DiffView, at: number): string => JSON.stringify([at, diffLines(view).map(lineWords)]);
+
+/**
+ * A drag from the code line `from`, `pressed` being its row's words at the press: once the pointer
+ * reaches another line it holds the Selection `V` makes there, whose free end follows the pointer. A
+ * release back on `from` leaves no Selection, as a click does.
+ */
+function lineDrag(from: number, pressed: string): RowDrag {
+  let selecting = false;
+  return (view, row, released) => {
+    const under = view.onRows[clamp(row, view.onRows.length - 1)]?.line;
+    if (under === undefined) return null;
+    if (!selecting) {
+      if (under === from) return "click";
+      if (rowWords(view, from) !== pressed) return null;
+      view.diff.cursor = from;
+      selecting = startSelection(view);
+    }
+    if (view.selection === null) return null;
+    selectTo(view, under);
+    if (under !== view.selection.anchor) return "selection";
+    if (released) view.selection = null;
+    return "click";
+  };
 }
 
 /** What one line of the patch is, short of where it is drawn: enough to tell that the lines changed. */
@@ -1776,6 +1805,22 @@ function extendSelection(view: DiffView, step: 1 | -1): boolean {
 }
 
 /**
+ * Takes the free end of the selection to the line `under` the pointer, kept inside the hunk it
+ * started in and, over a line that holds no code, at the nearest code line towards the start. The
+ * cursor goes with it and the view stays where it is.
+ */
+function selectTo(view: DiffView, under: number): void {
+  const selection = view.selection!;
+  const lines = diffLines(view);
+  const [first, last] = hunkBounds(lines, selection.anchor);
+  let at = Math.min(Math.max(under, first), last);
+  while (!isCode(lines[at]!)) at += Math.sign(selection.anchor - at);
+  view.diff.held = true;
+  selection.at = at;
+  view.diff.cursor = at;
+}
+
+/**
  * The lines of the hunk `at` sits in, both ends included: from the hunk's header, or the file's above
  * it, to the line before the next header either of them draws.
  */
@@ -2064,6 +2109,18 @@ function linkAt(view: DiffView): string | null {
  * footer and adds the ones every screen answers, so the last entries are the first to give way. */
 export const DIFF_HINTS =
   "j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · h l scroll · F files · r e d x box · a all changes";
+
+/** `DIFF_SECTIONS` on a page that shows its divider, which is when the mouse can do what `V` does, or
+ * as they stand on a page without one. */
+export const diffSections = (mouse: boolean): readonly HelpSection[] =>
+  mouse
+    ? DIFF_SECTIONS.map((section) => ({
+        ...section,
+        entries: section.entries.flatMap((entry): HelpEntry[] =>
+          entry[0] === "V" ? [entry, ["drag", "select lines with the mouse, as `V` does"]] : [entry],
+        ),
+      }))
+    : DIFF_SECTIONS;
 
 /** Every key the Diff answers, for `?`, in the sections the keymap names: the keys that work
  * wherever the Diff has the focus, and the ones each pane answers on its own. The keys every screen
