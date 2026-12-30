@@ -1698,3 +1698,11 @@ test("an untrack that takes past queries from above the cursor puts it back on t
   expect(pastRows(after)).toEqual([]);
   expect(footerOf(after)).toContain("enter open acme/busy-b");
 });
+
+test("`?` on Search says what `enter` does on a past query", async () => {
+  const tui = await busy();
+  await tui.press("/");
+  await tui.press("tab");
+
+  expect(await tui.press("?")).toContain("open the result, or type the past query");
+});

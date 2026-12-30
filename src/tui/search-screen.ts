@@ -64,7 +64,7 @@ const HELP: readonly HelpSection[] = [
       ["j k", "move in the results"],
       ["d u, ctrl-d ctrl-u", "half a page of results"],
       ["gg / G, ctrl-t ctrl-g", "first result / last result"],
-      ["enter l", "open the result under the cursor"],
+      ["enter l", "open the result, or type the past query"],
       ["p", "pin or unpin the Issue"],
       ["x", "untrack the repository or the clone"],
       ["o", "open on GitHub"],

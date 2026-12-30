@@ -435,6 +435,10 @@ caret leaves the results' cursor where it was.
 A query is remembered when `enter` or `l` opens a page from its results. `ctrl-r` works from the query
 and from the results, and puts the keys back on the query. Editing the query ends the recall.
 
+A `Past queries` group stands above the results: the latest five while nothing is typed, else the latest
+five holding every typed word, without the one typed. The cursor starts on the first result below it.
+`enter` or `l` there puts the query in the query row, and `p`, `x`, `o` and `y` do nothing.
+
 | Key | Action |
 |---|---|
 | `letters` | type at the caret |
@@ -448,7 +452,7 @@ and from the results, and puts the keys back on the query. Editing the query end
 | `j`/`k` | move in the results |
 | `d`/`u`, `ctrl-d`/`ctrl-u` | move half a page of results |
 | `gg` / `G`, `ctrl-t` / `ctrl-g` | first / last result, while typing and with the results focused |
-| `enter`, `l` | open the result under the cursor (Item, repository, Local branch, or Track) |
+| `enter`, `l` | open the result under the cursor (Item, repository, Local branch, or Track), or put the past query under it in the query row |
 | `p` | pin or unpin the Issue |
 | `x` | untrack the repository or the clone |
 | `o`/`y` | open or copy the link |
