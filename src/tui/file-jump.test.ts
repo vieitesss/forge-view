@@ -60,17 +60,42 @@ const fold = (page: Page, ...downs: number[]): void => {
   page.text();
 };
 
-test("; puts the keys on Files and typing moves the cursor to the first file whose name starts so", () => {
+test("; puts the keys on Files and typing moves the cursor to the first file whose name holds it", () => {
   const page = jumpPage();
   page.app.press(";");
   page.app.type("AL");
   expect(cursorOn(page)).toBe("alpha.ts");
   expect(footer(page)).toStartWith("Jump: AL · 1 of 2");
-  // A name's start, never a folder's or the middle of a name.
+  // The middle of a name, whatever the case.
   page.app.press("backspace");
   page.app.press("backspace");
-  page.app.type("ta");
-  expect(footer(page)).toStartWith("Jump: ta · no match");
+  page.app.type("Ta");
+  expect(cursorOn(page)).toBe("beta.ts");
+  expect(footer(page)).toStartWith("Jump: Ta · 1 of 1");
+  // Never a folder's name, its own or a path's.
+  page.app.press("backspace");
+  page.app.press("backspace");
+  page.app.type("app");
+  expect(footer(page)).toStartWith("Jump: app · no match");
+});
+
+test("names that start with the text come first, then the rest, each in the tree's order", () => {
+  const page = show({ columns: 120 });
+  // As drawn: `a/xfoo.ts`, `b/foo.ts`, `c/yfoo.ts`, `foo.md`.
+  put(page, ["a/xfoo.ts", "b/foo.ts", "c/yfoo.ts", "foo.md"]);
+  page.app.press(";");
+  page.app.type("foo");
+  const seen = (): string => `${cursorOn(page)} · ${footer(page).split(" · ")[1]}`;
+  expect(seen()).toBe("foo.ts · 1 of 4");
+  for (const next of ["foo.md · 2 of 4", "xfoo.ts · 3 of 4", "yfoo.ts · 4 of 4", "foo.ts · 1 of 4"]) {
+    page.app.press("ctrl+n");
+    expect(seen()).toBe(next);
+  }
+  page.app.press("ctrl+p");
+  expect(seen()).toBe("yfoo.ts · 4 of 4");
+  // Typing on goes back to the first match of the new text.
+  page.app.type(".");
+  expect(seen()).toBe("foo.ts · 1 of 4");
 });
 
 test("only the closed folders that hold the match open, and close again when the jump leaves them", () => {
@@ -295,7 +320,8 @@ test("the typed text is marked in every match's name, apart on the current one, 
   page.app.press(";");
   expect(marks(page)).toEqual([]);
   page.app.type("A");
-  expect(marks(page)).toEqual(["*a", "a"]);
+  // `alpha.ts` twice, then `beta.ts`, `alto.ts` and `readme.md`, which only hold it.
+  expect(marks(page)).toEqual(["*aa", "a", "a", "a"]);
   page.app.type("L");
   expect(marks(page)).toEqual(["*al", "al"]);
   page.app.press("ctrl+n");
@@ -348,7 +374,8 @@ test("a folder is never marked, and a closed one stays closed", () => {
 test("wide characters, accents and emoji are marked whole", () => {
   const page = show({ columns: 120 });
   put(page, ["e\u0301tude.ts", "👩‍💻.md", "漢字.md"]);
-  for (const [typed, marked] of [["漢", "漢"], ["e", "e\u0301"], ["👩", "👩‍💻"]] as const) {
+  // `字` and `💻` are in the middle of their names, the latter the second half of one emoji.
+  for (const [typed, marked] of [["漢", "漢"], ["e", "e\u0301e"], ["👩", "👩‍💻"], ["字", "字"], ["💻", "👩‍💻"]] as const) {
     page.app.press(";");
     page.app.type(typed);
     expect(marks(page)).toEqual([`*${marked}`]);
@@ -358,7 +385,8 @@ test("wide characters, accents and emoji are marked whole", () => {
 
 test("a cut name marks only the matched characters still drawn", () => {
   const page = show({ columns: 120 });
-  const name = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz.ts";
+  // No character repeats before the extension, so each text is in the name once.
+  const name = "abcdefghijklmnopqrstuvwxyz0123456789αβγδεζηθικλμνξοπρστυφχψω.ts";
   put(page, [name]);
   page.app.press(";");
   page.app.type("ab");
@@ -371,4 +399,35 @@ test("a cut name marks only the matched characters still drawn", () => {
   // The whole name typed marks both ends, never the ellipsis.
   page.app.type(name.slice(head.length + 3));
   expect(marks(page)).toEqual([`*${head}${tail}`]);
+  const only = (typed: string): string[] => {
+    page.app.press("escape");
+    page.app.press(";");
+    page.app.type(typed);
+    return marks(page);
+  };
+  expect(only("ψω")).toEqual(["*ψω"]);
+  // Across where the head is cut: the two characters still drawn.
+  expect(only(name.slice(head.length - 2, head.length + 2))).toEqual([`*${head.slice(-2)}`]);
+});
+
+test("every occurrence of the text in a name is marked, without overlaps", () => {
+  const page = show({ columns: 120 });
+  put(page, ["aaa.ts", "banana.ts"]);
+  for (const [typed, marked] of [["aa", "aa"], ["an", "anan"], ["ana", "ana"]] as const) {
+    page.app.press(";");
+    page.app.type(typed);
+    expect(marks(page)).toEqual([`*${marked}`]);
+    page.app.press("escape");
+  }
+});
+
+test("a character whose lower case is longer is marked whole, and so is every one after it", () => {
+  const page = show({ columns: 120 });
+  put(page, ["İaİbİ.md"]);
+  for (const [typed, marked] of [["a", "a"], ["b", "b"], [".md", ".md"], ["i", "İİİ"], ["İ", "İİİ"]] as const) {
+    page.app.press(";");
+    page.app.type(typed);
+    expect(marks(page)).toEqual([`*${marked}`]);
+    page.app.press("escape");
+  }
 });

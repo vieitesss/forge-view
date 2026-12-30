@@ -859,7 +859,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
           ["gh", "focus the History list, showing it when hidden"],
           ["F", "show or hide the Files pane (remembered)"],
           ["gf", "focus the Files tree, showing it when hidden"],
-          [";", "as gf, then type a file name's start to jump to it"],
+          [";", "as gf, then type part of a file's name to jump to it"],
           ["go / gd", `focus the ${pane}`],
           ...(column.columnShown() ? [["< > =", "narrow, widen or reset the left column"]] as HelpEntry[] : []),
           ...MOUSE_HELP,

@@ -1,5 +1,5 @@
 // The File jump: `;` puts the keys on a page's Files, and what is typed moves the tree's cursor to the
-// file whose name starts with it. The page says which tree its Files draws; this module owns what is
+// file whose name holds it. The page says which tree its Files draws; this module owns what is
 // typed, which folders open for the match and what `esc` puts back.
 
 import { clusterAt, clusterEnd, createTextEditing, widthOf, type Key } from "tui";
@@ -76,21 +76,49 @@ const filesOf = (tree: JumpFiles["tree"]): readonly { path: string; name: string
   return files;
 };
 
-/** The files whose own name starts with `text`, whatever its case, in the order the tree draws them. */
-const matchesOf = ({ tree }: JumpFiles, text: string): string[] => {
+/** Each file list's last search: one key asks for the same matches several times over. */
+const found = new WeakMap<ReturnType<typeof filesOf>, { typed: string; matches: readonly string[] }>();
+
+/** The files whose own name holds `text`, whatever its case: those that start with it first, then
+ * the rest, each in the order the tree draws them. */
+const matchesOf = ({ tree }: JumpFiles, text: string): readonly string[] => {
   if (text === "") return [];
-  const start = text.toLowerCase();
-  return filesOf(tree).flatMap(({ path, name }) => (name.startsWith(start) ? [path] : []));
+  const typed = text.toLowerCase();
+  const files = filesOf(tree);
+  const last = found.get(files);
+  if (last?.typed === typed) return last.matches;
+  const starts: string[] = [];
+  const rest: string[] = [];
+  for (const { path, name } of files) {
+    const at = name.indexOf(typed);
+    if (at === 0) starts.push(path);
+    else if (at > 0) rest.push(path);
+  }
+  const matches = starts.concat(rest);
+  found.set(files, { typed, matches });
+  return matches;
 };
 
-/** How much of `name` a match on `text` covers, in whole characters, so an accent or a joined emoji
- * is never split; 0 when `name` does not start with `text`. */
-const matchedLength = (name: string, text: string): number => {
-  const start = text.toLowerCase();
-  if (!name.toLowerCase().startsWith(start)) return 0;
+/** The stretches of `name` that `text` covers, every occurrence from the left without overlaps, each
+ * in whole characters, so an accent or a joined emoji is never split. */
+const matchedRanges = (name: string, text: string): [number, number][] => {
+  const typed = text.toLowerCase();
+  const lower = name.toLowerCase();
+  const ranges: [number, number][] = [];
+  // `at` walks the name and `low` the same place in its lower case, where a letter may be longer.
   let at = 0;
-  while (name.slice(0, at).toLowerCase().length < start.length) at = clusterEnd(clusterAt(name, at));
-  return at;
+  let low = 0;
+  for (let found = typed === "" ? -1 : lower.indexOf(typed); found >= 0; found = lower.indexOf(typed, low)) {
+    let start: number | null = null;
+    while (low < found + typed.length) {
+      const next = clusterEnd(clusterAt(name, at));
+      low += name.slice(at, next).toLowerCase().length;
+      if (low > found) start ??= at;
+      at = next;
+    }
+    ranges.push([start!, at]);
+  }
+  return ranges;
 };
 
 /** The footer's keys, the first to go on a narrow terminal first. */
@@ -189,7 +217,7 @@ export const createFileJump = (page: FileJumpPage) => {
     marks(): TreeMarks | null {
       if (jump === null) return null;
       const { text, match } = jump;
-      return { length: (name) => matchedLength(name, text), current: match };
+      return { ranges: (name) => matchedRanges(name, text), current: match };
     },
 
     /** `;`: what `gf` does, then the jump. A page with no Files does nothing. */
