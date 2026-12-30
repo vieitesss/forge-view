@@ -1,12 +1,15 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 
 import { fullIssue, fullPR } from "../fixtures.ts";
 import { DIFF_TREE_SETTING } from "./diff-view.ts";
 import { move, release } from "./mouse-testing.ts";
 import { commit, HEAD } from "./history-testing.ts";
 import { changed, context, detail, holdsKeys, manyFiles, show, type Page } from "./item-view-testing.ts";
-import { palette } from "./palette.ts";
+import { DARK, LIGHT, palette, usePalette } from "./palette.ts";
 import { PRINTABLE } from "./printable.ts";
+
+/** Each test draws in the light scheme, whatever one it switched to. */
+afterEach(() => usePalette(LIGHT));
 
 /** In the order the tree draws them: folders first, each by name. */
 const PATHS = ["docs/guide.md", "src/app/alpha.ts", "src/app/beta.ts", "src/lib/alto.ts", "readme.md"];
@@ -314,6 +317,20 @@ test("the typed text is marked in every match's name, apart on the current one, 
   expect(page.app.cell(x + 2, y).bg).toBe(palette().focusBg);
   page.app.press("enter");
   expect(marks(page)).toEqual([]);
+});
+
+test("on the dark page the current match is marked in dark ink on its own band", () => {
+  usePalette(DARK);
+  const page = jumpPage();
+  page.app.press(";");
+  page.app.type("al");
+
+  // The space before a name picks the tree's row over the Diff's header, which spells the path.
+  const current = page.app.find(" alpha.ts")!;
+  expect(page.app.cell(current.x + 1, current.y).bg).toBe(DARK.selectCursorBg);
+  expect(page.app.cell(current.x + 1, current.y).fg).toBe(DARK.selectCursorInk!);
+  const other = page.app.find(" alto.ts")!;
+  expect(page.app.cell(other.x + 1, other.y).bg).toBe(DARK.selectBg);
 });
 
 test("a folder is never marked, and a closed one stays closed", () => {
