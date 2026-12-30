@@ -8,7 +8,6 @@ import type { CommitTree, TreeEntry } from "../github/index.ts";
 import { drawPane, drawPaneMarks, drawWord, paneTitleWords, type TabTitle } from "./chrome.ts";
 import type { PaneSink } from "./encode.ts";
 import { refold, type JumpFiles } from "./file-jump.ts";
-import { followedTop, release, wheelView } from "./follow.ts";
 import { buildTree, clamp, clickTreeRow, drawTreeRows, markOf, treeKey, treeRows, type TreeNode, type TreeRow, type TreeScroll } from "./file-tree.ts";
 import { createFirstRead, type CommitReadDeps } from "./first-read.ts";
 import { pageOf } from "./page.ts";
@@ -144,7 +143,7 @@ export function createCodeFiles(deps: CommitReadDeps): CodeFiles {
       entries: new Map(leaves.map((leaf) => [leaf.path, leaf.entry])),
       rows,
       closed,
-      scroll: { cursor, top, page: before?.scroll.page ?? 1, held: before?.scroll.held },
+      scroll: { cursor, top, page: before?.scroll.page ?? 1 },
       truncated: tree.truncated,
     };
     read.forget();
@@ -212,7 +211,6 @@ export function createCodeFiles(deps: CommitReadDeps): CodeFiles {
     if (loaded !== null) {
       loaded.scroll.cursor = 0;
       loaded.scroll.top = 0;
-      release(loaded.scroll);
     }
     return true;
   }
@@ -240,10 +238,8 @@ export function createCodeFiles(deps: CommitReadDeps): CodeFiles {
     loaded.scroll.page = pageOf(height);
     const scroll = loaded.scroll;
     scroll.cursor = clamp(scroll.cursor, last);
-    scroll.top = followedTop(scroll, loaded.rows.length, height, () => {
-      const top = Math.max(Math.min(scroll.top, scroll.cursor), scroll.cursor - height + 1);
-      return clamp(top, Math.max(0, loaded.rows.length - height));
-    });
+    const top = Math.max(Math.min(scroll.top, scroll.cursor), scroll.cursor - height + 1);
+    scroll.top = clamp(top, Math.max(0, loaded.rows.length - height));
   }
 
   function draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null, focused = false): void {
@@ -310,7 +306,7 @@ export function createCodeFiles(deps: CommitReadDeps): CodeFiles {
     draw,
     jumpFiles,
     wheel: (ticks) => {
-      if (loaded !== null) wheelView(loaded.scroll, ticks);
+      if (loaded !== null) loaded.scroll.cursor = clamp(loaded.scroll.cursor + ticks, loaded.rows.length - 1);
     },
     click: (row) => (loaded === null || row >= drawn ? null : clickTreeRow(loaded.rows, loaded.scroll, loaded.closed, loaded.scroll.top + row)),
     key,

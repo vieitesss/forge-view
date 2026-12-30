@@ -7596,11 +7596,8 @@ const wheelDown = (screen: Screen, over: string): void => {
   screen.app.wheel(x, y, "down");
 };
 
-test("Code's wheel scrolls Files, the README and an open file, each under the pointer", async () => {
+test("Code's wheel scrolls the README and an open file under the pointer", async () => {
   const screen = await busyCode();
-  wheelDown(screen, "f02.ts");
-  expect(screen.text()).not.toContain("f03.ts");
-  expect(screen.text()).toContain("f04.ts");
   wheelDown(screen, "readme 02");
   expect(screen.text()).not.toContain("readme 03");
   expect(screen.text()).toContain("readme 04");
@@ -7610,10 +7607,7 @@ test("Code's wheel scrolls Files, the README and an open file, each under the po
   expect(screen.text()).toContain("focus the pane and pick the row");
   press(screen, "escape");
 
-  // A key takes the cursor's view back to it.
-  press(screen, "g", "f", "j");
-  expect(screen.text()).toContain("f02.ts");
-  press(screen, "g", "g", "enter");
+  press(screen, "g", "f", "enter");
   wheelDown(screen, "line 02");
   expect(screen.text()).not.toContain("line 03");
   expect(screen.text()).toContain("line 04");
@@ -7649,6 +7643,10 @@ const wheeledAsKeys = async (words: string, focus: string): Promise<void> => {
 
 test("Code's wheel moves the commit cursor one commit a report, as `j` and `k` do", async () => {
   await wheeledAsKeys("subject 02", "h");
+});
+
+test("Code's wheel moves the Files cursor one row a report, as `j` and `k` do", async () => {
+  await wheeledAsKeys("f02.ts", "f");
 });
 
 test("Code's wheel moves an open commit's tree cursor and scrolls its patch", async () => {
@@ -7731,30 +7729,6 @@ test("a second click in Code's Files opens a file, and folds or unfolds a folder
   clickOn(screen, "line 05");
   press(screen, "j");
   expect(screen.text()).not.toContain("line 01");
-});
-
-test("a key at an end of Code's Files brings a wheeled view back to the cursor", async () => {
-  const screen = await busyCode();
-  press(screen, "g", "f");
-  wheelDown(screen, "f02.ts");
-  expect(screen.text()).not.toContain("f01.ts");
-  press(screen, "k");
-  expect(screen.text()).toContain("f01.ts");
-  press(screen, "G");
-  screen.app.wheel(spotOf(screen, "f39.ts").x, spotOf(screen, "f39.ts").y, "up");
-  expect(screen.text()).not.toContain("f40.ts");
-  press(screen, "j");
-  expect(screen.text()).toContain("f40.ts");
-});
-
-// The row is in sight where the wheel left it, so only a shorter pane shows the view follows again.
-test("a click on the row Code's Files cursor is on makes its view follow the cursor again", async () => {
-  const screen = await busyCode();
-  press(screen, "g", "f", "j", "j", "j", "j", "j", "j", "j");
-  wheelDown(screen, "f02.ts");
-  clickOn(screen, "f08.ts");
-  screen.app.resize(150, 14);
-  expect(screen.text()).toContain("f08.ts");
 });
 
 const JUMP_PATHS = ["docs/guide.md", "src/app/alpha.ts", "src/app/beta.ts", "src/lib/alto.ts", "README.md"];

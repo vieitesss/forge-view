@@ -7,7 +7,6 @@ import { createTextEditing, widthOf, type Key } from "tui";
 import { tailOf } from "./cells.ts";
 import { SEPARATOR } from "./chrome.ts";
 import { clamp, treeRows, type TreeNode, type TreeRow, type TreeScroll } from "./file-tree.ts";
-import { release } from "./follow.ts";
 import type { WideColumn, WidePane } from "./wide-page.ts";
 
 const { edit: editText } = createTextEditing();
@@ -49,7 +48,6 @@ interface Before {
   cursor: string | null;
   at: number;
   top: number;
-  held: boolean;
 }
 
 /** What a key is to the jump: its own, the app's, or one the page answers as it would without it. */
@@ -63,7 +61,6 @@ const before = (page: FileJumpPage, { tree, closed, scroll, rows }: JumpFiles): 
   cursor: rows()[scroll.cursor]?.node.path ?? null,
   at: scroll.cursor,
   top: scroll.top,
-  held: scroll.held === true,
 });
 
 /** Each tree's files in the order it draws them, listed once: a page that keeps its tree from key to
@@ -118,7 +115,6 @@ const restore = (files: JumpFiles, was: Before): void => {
   const own = rows.findIndex((row) => row.node.path === was.cursor);
   scroll.cursor = own >= 0 ? own : clamp(was.at, rows.length - 1);
   scroll.top = Math.max(0, was.top + scroll.cursor - was.at);
-  scroll.held = was.held;
 };
 
 export const createFileJump = (page: FileJumpPage) => {
@@ -143,7 +139,6 @@ export const createFileJump = (page: FileJumpPage) => {
     const row = files.rows().findIndex((each) => each.node.path === match);
     if (row < 0) return;
     files.scroll.cursor = row;
-    release(files.scroll);
   };
 
   const type = (text: string): void => {
