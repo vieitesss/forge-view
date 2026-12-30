@@ -256,14 +256,14 @@ It holds every printable key, `?`, `/`, `q` and `;` included, and the page ignor
 does nothing, except `ctrl-c` and Debug's `ctrl-o`.
 
 The text matches the start of a file's own name, ignoring case. The cursor goes to the first match in the
-tree's order.
+tree's order. With no text, the cursor is where it was before the jump.
 
 | Key | Action |
 |---|---|
 | letters | type the start of a file's name |
 | `backspace` | delete a character |
 | `enter` | end the jump and do what `enter` does on that file in Files; with no match, nothing |
-| `esc` | end the jump |
+| `esc` | end the jump and put back the focus, the cursor and the view, hiding Files again if `;` showed it |
 
 ### History
 

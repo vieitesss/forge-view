@@ -53,6 +53,20 @@ test("; puts the keys on Files and typing moves the cursor to the first file who
   expect(footer(page)).toStartWith("Jump: ta · no match");
 });
 
+test("esc puts back the focus and the cursor, and hides Files again if ; showed it", () => {
+  const page = jumpPage();
+  page.app.press("4");
+  page.app.press("j");
+  page.app.press("1");
+  page.app.press("F");
+  const before = page.text();
+  page.app.press(";");
+  page.app.type("be");
+  expect(cursorOn(page)).toBe("beta.ts");
+  page.app.press("escape");
+  expect(page.text()).toBe(before);
+});
+
 test("; does nothing on an Issue", () => {
   const page = show({ number: 9 });
   page.store.track("acme/busy");

@@ -1,12 +1,12 @@
 // The File jump: `;` puts the keys on a page's Files, and what is typed moves the tree's cursor to the
 // file whose name starts with it. The page says which tree its Files draws; this module owns what is
-// typed.
+// typed, and what `esc` puts back.
 
 import type { Key } from "tui";
 
-import { treeRows, type TreeNode, type TreeScroll } from "./file-tree.ts";
+import { clamp, treeRows, type TreeNode, type TreeScroll } from "./file-tree.ts";
 import { release } from "./follow.ts";
-import type { WideColumn } from "./wide-page.ts";
+import type { WideColumn, WidePane } from "./wide-page.ts";
 
 /** The tree a page's Files draws, with the folds and the cursor its keys move. */
 export interface JumpFiles {
@@ -16,13 +16,32 @@ export interface JumpFiles {
 }
 
 export interface FileJumpPage {
-  column: Pick<WideColumn, "focusLeft">;
+  column: Pick<WideColumn, "focus" | "filesShown" | "focusLeft" | "setFocus" | "setFilesShown">;
   /** The page's Files, or null while it has none to search. */
   files: () => JumpFiles | null;
 }
 
+/** What `esc` puts back: rows are named by their paths, so a fresh read of the files still finds them. */
+interface Before {
+  focus: WidePane;
+  shown: boolean;
+  cursor: string | null;
+  at: number;
+  top: number;
+  held: boolean;
+}
+
 /** What a key is to the jump: its own, the app's, or one the page answers as it would without it. */
 export type JumpAnswer = "taken" | "app" | "page";
+
+const before = (page: FileJumpPage, { tree, closed, scroll }: JumpFiles): Before => ({
+  focus: page.column.focus,
+  shown: page.column.filesShown(),
+  cursor: treeRows(tree, closed)[scroll.cursor]?.node.path ?? null,
+  at: scroll.cursor,
+  top: scroll.top,
+  held: scroll.held === true,
+});
 
 /** The files whose own name starts with `text`, whatever its case, in the order the tree draws them. */
 const matchesOf = ({ tree }: JumpFiles, text: string): string[] =>
@@ -30,16 +49,26 @@ const matchesOf = ({ tree }: JumpFiles, text: string): string[] =>
     ? []
     : treeRows(tree, new Set()).flatMap(({ node }) => (node.kind === "file" && node.name.toLowerCase().startsWith(text.toLowerCase()) ? [node.path] : []));
 
+/** The folders, the cursor and the view as they stood when the jump started. */
+const restore = (files: JumpFiles, was: Before): void => {
+  const { tree, closed, scroll } = files;
+  const rows = treeRows(tree, closed);
+  const own = rows.findIndex((row) => row.node.path === was.cursor);
+  scroll.cursor = own >= 0 ? own : clamp(was.at, rows.length - 1);
+  scroll.top = Math.max(0, was.top + scroll.cursor - was.at);
+  scroll.held = was.held;
+};
+
 export const createFileJump = (page: FileJumpPage) => {
   /** The open jump: what is typed, and the match the cursor is on. */
-  let jump: { text: string; match: string | null } | null = null;
+  let jump: { text: string; match: string | null; was: Before } | null = null;
 
   /** Puts the tree where what is typed says. With no match, the cursor stays where the last one left it. */
   const show = (): void => {
     const files = page.files();
     if (jump === null || files === null) return;
-    const { match } = jump;
-    if (match === null) return;
+    const { match, was } = jump;
+    if (match === null) return restore(files, was);
     const row = treeRows(files.tree, files.closed).findIndex((each) => each.node.path === match);
     if (row < 0) return;
     files.scroll.cursor = row;
@@ -65,8 +94,9 @@ export const createFileJump = (page: FileJumpPage) => {
     /** `;`: what `gf` does, then the jump. A page with no Files does nothing. */
     start(): true {
       const files = page.files();
+      const was = files === null ? null : before(page, files);
       page.column.focusLeft("files");
-      if (files !== null) jump = { text: "", match: null };
+      if (was !== null) jump = { text: "", match: null, was };
       return true;
     },
 
@@ -74,6 +104,10 @@ export const createFileJump = (page: FileJumpPage) => {
       if (jump === null) return "page";
       if (input.ctrl && input.text === "c") return "app";
       if (input.name === "escape") {
+        const files = page.files();
+        if (files !== null) restore(files, jump.was);
+        page.column.setFocus(jump.was.focus);
+        page.column.setFilesShown(jump.was.shown);
         close();
       } else if (input.name === "enter") {
         if (matchesOf(page.files()!, jump.text).length === 0) return "taken";
