@@ -32,6 +32,7 @@ import { NO_COMMITS } from "./github-testing.ts";
 import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
 import { ITEM_HISTORY_SETTING } from "./item-view.ts";
+import { drag, selected } from "./mouse-testing.ts";
 import { LIGHT, palette } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import { repoScreen } from "./repo-view.ts";
@@ -7631,6 +7632,15 @@ test("Code's wheel scrolls an open commit's tree and patch", async () => {
   const before = spotOf(screen, "patch 05").y;
   wheelDown(screen, "patch 05");
   expect(spotOf(screen, "patch 05").y).toBe(before - 3);
+});
+
+test("a drag on an open commit's patch, which takes no Notes, selects nothing", async () => {
+  const screen = await busyCode();
+  press(screen, "g", "h", "enter");
+
+  drag(screen, "patch 02", "patch 04");
+
+  expect(selected(screen)).toEqual([]);
 });
 
 const clickOn = (screen: Screen, words: string): void => {

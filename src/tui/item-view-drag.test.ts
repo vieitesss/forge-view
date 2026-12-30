@@ -58,6 +58,14 @@ test("a drag back to the first line is a click and leaves no Selection", () => {
   expect(selected(page)).toEqual([]);
 });
 
+test("a drag that passes back over the first line goes on to select", () => {
+  const page = diffing();
+
+  drag(page, "bravo", "delta", "bravo", "echo");
+
+  expect(selected(page)).toEqual(["bravo", "charlie", "delta", "echo"]);
+});
+
 test("a release with no drag report still takes the line it was let go on", () => {
   const page = diffing();
   move(page, "press", spot(page, "bravo"));
