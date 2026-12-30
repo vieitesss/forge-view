@@ -5,9 +5,11 @@
 import { paint, text, truncate, widthOf, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import { cutText, tailOf } from "./cells.ts";
+import { release, type Followed } from "./follow.ts";
 import { FOLD } from "./icons.ts";
 import { movedTo } from "./page.ts";
 import { palette } from "./palette.ts";
+import type { ClickedRow } from "./wide-page.ts";
 
 /** Where a name's extension starts: the first dot of its last segment, so `.test.ts` is one
  * extension and a dot in a folder above the name is not this name's business. `-1` when it has
@@ -170,10 +172,20 @@ export function markOf<T>(rows: readonly TreeRow<T>[], path: string): number | n
 }
 
 /** Where the keys are in the tree, and how far a page of it moves. */
-export interface TreeScroll {
+export interface TreeScroll extends Followed {
   cursor: number;
-  top: number;
   page: number;
+}
+
+/** A click on the tree's row `at`, counted from its first row: the cursor goes there. A second one on
+ * a folder folds or unfolds it, and on a file opens it. */
+export function clickTreeRow<T>(rows: readonly TreeRow<T>[], scroll: TreeScroll, closed: ReadonlySet<string>, at: number): ClickedRow | null {
+  const node = rows[at]?.node;
+  if (node === undefined) return null;
+  release(scroll);
+  scroll.cursor = at;
+  const all = rows.map(({ node }) => [node.path, closed.has(node.path)]);
+  return { row: JSON.stringify([at, all]), again: node.kind === "folder" ? "space" : "enter" };
 }
 
 /** What the tree's file keys ask the caller to do: `space` folds or unfolds the file's own patch,

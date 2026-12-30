@@ -23,7 +23,7 @@ import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, type Notice, type
 import { drawCommitRow, layoutCommitSection, toggleCommitSection, type CommitLine, type CommitSection, type CommitTotals } from "./commit-info.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
-import { buildTree, clamp, drawTreeRows, flip, markOf, treeKey as keyTree, treeRows as rowsOf, type TreeNode, type TreeRow } from "./file-tree.ts";
+import { buildTree, clamp, clickTreeRow, drawTreeRows, flip, markOf, treeKey as keyTree, treeRows as rowsOf, type TreeNode, type TreeRow } from "./file-tree.ts";
 import type { DiffScope } from "./diff-scope.ts";
 import { drawInked } from "./draw-ink.ts";
 import type { PaneRow, PaneSink } from "./encode.ts";
@@ -668,14 +668,7 @@ const lineWords = (line: Line): unknown => {
 /** A click on the tree pane's row `row`, counted from its top, where the counts stand: the cursor goes
  * to the tree's row drawn there. */
 export function clickTree(view: DiffView, row: number): ClickedRow | null {
-  const rows = treeRows(view);
-  const at = view.tree.top + row - 1;
-  const node = row < 1 ? undefined : rows[at]?.node;
-  if (node === undefined) return null;
-  release(view.tree);
-  view.tree.cursor = at;
-  const all = rows.map(({ node }) => [node.path, view.closed.has(node.path)]);
-  return { row: JSON.stringify([at, all]), again: node.kind === "folder" ? "space" : "enter" };
+  return row < 1 ? null : clickTreeRow(treeRows(view), view.tree, view.closed, view.tree.top + row - 1);
 }
 
 /** Draws only the Files tree in the rect a page chose, for a page that shows it beside a pane that
