@@ -211,6 +211,8 @@ export interface DiffView {
   onRows: { line: number; whole: boolean }[];
   /** The PR's Notes and inline GitHub Comments, placed by `src/notes.ts` and drawn under their lines. */
   boxes: Box[];
+  /** The patch's line the tree's cursor last followed; null while the tree has the keys. */
+  followed: string | null;
   /** The lines a Note is being written on, while `V` holds a selection: the row it started at, and the
    * row it reaches now. `j` and `k` move that end inside the hunk it started in. */
   selection: Selection | null;
@@ -320,6 +322,7 @@ export function createDiffView(scope: DiffScope, files: readonly ChangedFile[], 
     onRows: [],
     boxes: boxesOf(options.comments ?? []),
     selection: null,
+    followed: null,
     composer: null,
     notice: null,
     notes: options.notes ?? null,
@@ -702,6 +705,19 @@ function lineDrag(from: number, pressed: string): RowDrag {
   };
 }
 
+/** The file and line the patch's cursor is on, the same words through a read that moves its row. */
+const patchLine = (view: DiffView): string => {
+  const lines = diffLines(view);
+  const at = clamp(view.diff.cursor, lines.length - 1);
+  const line = lines[at];
+  return JSON.stringify([fileAt(lines, at)?.file.path, line === undefined ? null : lineWords(line)]);
+};
+
+/** One wheel report over the tree moves its cursor one row, -1 up and 1 down, as `j` and `k` do. */
+export function wheelTree(view: DiffView, ticks: number): void {
+  view.tree.cursor = clamp(view.tree.cursor + ticks, treeRows(view).length - 1);
+}
+
 /** What one line of the patch is, short of where it is drawn: enough to tell that the lines changed. */
 const lineWords = (line: Line): unknown => {
   if (line.kind === "file") return line.entry.file.path;
@@ -743,9 +759,12 @@ export function drawDiffTree(frame: Frame, rect: Rect, view: DiffView, log?: Pan
   }
 
   const rows = treeRows(view);
-  // While the patch has the keys, the tree marks the file the patch's cursor is in, so both panes
-  // always name one file: the draw sets it, and the draw's own `settle` keeps it in sight.
-  if (!focused) followPatch(view, rows);
+  // While the patch has the keys, the tree marks the file the patch's cursor is in: a cursor that
+  // moved, or keys that left the tree, take the tree's cursor there, and the draw's own `settle` keeps
+  // it in sight. The wheel moves the tree's cursor alone, so it stays while the patch's line does.
+  const line = focused ? null : patchLine(view);
+  if (line !== null && line !== view.followed) followPatch(view, rows);
+  view.followed = line;
   const height = Math.max(0, inner.rows - 1);
   settle(view.tree, () => 1, rows.length, height);
   const notesOn = (node: TreeNode<DiffFile>): number => (node.kind === "file" ? (open.get(node.entry.file.path) ?? 0) : 0);
@@ -1615,7 +1634,6 @@ function followPatch(view: DiffView, rows = treeRows(view)): void {
   const at = markOf(rows, entry.file.path);
   if (at === null || at === view.tree.cursor) return;
   view.tree.cursor = at;
-  release(view.tree);
 }
 
 /**
@@ -1773,6 +1791,7 @@ export function keepPlace(view: DiffView, last: DiffView): void {
   const wasRow = treeRows(last)[last.tree.cursor];
   const row = wasRow === undefined ? -1 : treeRows(view).findIndex((each) => each.node.path === wasRow.node.path);
   view.tree = { ...last.tree, cursor: row < 0 ? last.tree.cursor : row };
+  view.followed = last.followed;
   view.tree.top = Math.max(0, last.tree.top + view.tree.cursor - last.tree.cursor);
 
   const before = diffLines(last);

@@ -148,9 +148,9 @@ test("a click in Files focuses it and puts the cursor on the row under the point
 test("a click in a scrolled Files tree picks the row drawn under the pointer", () => {
   const page = many();
   const at = spot(page, "file10.ts");
-  page.app.wheel(at.x, at.y, "down");
-  page.app.wheel(at.x, at.y, "down");
+  for (let i = 0; i < 15; i++) page.app.wheel(at.x, at.y, "down");
   page.screen();
+  expect(page.text()).not.toContain("file0.ts");
 
   click(page, "file17.ts");
 

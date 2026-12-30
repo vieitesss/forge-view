@@ -7651,12 +7651,21 @@ test("Code's wheel moves the commit cursor one commit a report, as `j` and `k` d
   await wheeledAsKeys("subject 02", "h");
 });
 
-test("Code's wheel scrolls an open commit's tree and patch", async () => {
+test("Code's wheel moves an open commit's tree cursor and scrolls its patch", async () => {
   const screen = await busyCode();
+  const keyed = await busyCode();
   press(screen, "g", "h", "enter");
-  wheelDown(screen, "c02.ts");
-  expect(screen.text()).not.toContain("c03.ts");
-  expect(screen.text()).toContain("c04.ts");
+  press(keyed, "g", "h", "enter", "g", "f");
+  const { x, y } = spotOf(screen, "c02.ts");
+  for (let i = 0; i < 30; i++) screen.app.wheel(x, y, "down");
+  screen.screen();
+  press(screen, "g", "f");
+  for (let i = 0; i < 30; i++) {
+    keyed.app.press("j");
+    keyed.screen();
+  }
+  expect(screen.screen()).toEqual(keyed.screen());
+  press(screen, "g", "d");
   const before = spotOf(screen, "patch 05").y;
   wheelDown(screen, "patch 05");
   expect(spotOf(screen, "patch 05").y).toBe(before - 3);

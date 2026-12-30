@@ -1759,10 +1759,21 @@ test("the wheel moves a list's cursor and scrolls the Diff, each under the point
     expect(await tui.text(), words).toBe(down);
   };
   await over("2", "All changes", 0);
-  // The Files tree is folded until it has had the keys.
+  // The Files tree is folded until it has had the keys, and takes the patch's file as they leave.
   tui.app.press("4");
   tui.app.press("3");
-  await wheels("4 Files", 2);
+  await tui.text();
+  const at = (await tui.text()).split("\n").findIndex((line) => line.includes("4 Files"));
+  for (let i = 0; i < 100; i++) tui.app.wheel(5, at + 2, "down");
+  const wheeled = await tui.text();
+  expect(wheeled).toContain("↑");
+  tui.app.press("4");
+  const cursor = await tui.text();
+  tui.app.press("g");
+  tui.app.press("g");
+  await tui.text();
+  tui.app.press("G");
+  expect(await tui.text()).toBe(cursor);
 });
 
 test("a drag over the Local Diff's lines selects them", async () => {

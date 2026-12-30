@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 
 import { fullPR } from "../fixtures.ts";
 import { commit, HEAD } from "./history-testing.ts";
+import { selected } from "./mouse-testing.ts";
 import { palette } from "./palette.ts";
 import { bandOf, changed, context, detail, FILES, holdsKeys, LONG, longBody, notes, scrollable, show, type Page, manyFiles } from "./item-view-testing.ts";
 
@@ -130,68 +131,100 @@ const forest = (): Page => {
 /** The Files pane's own rows, without the borders, which say who has the keys. */
 const tree = (page: Page): string[] => page.screen().slice(spot(page, "4 Files").y + 1, -3).map((line) => line.slice(2, 35));
 
-test("the wheel over the Files tree moves its view, and `j` brings it back to the cursor", () => {
+/** The frame with the keys put on the tree, after `keys`. */
+const onTree = (page: Page, ...keys: string[]): string => {
+  for (const key of ["4", ...keys]) {
+    page.app.press(key);
+    page.screen();
+  }
+  return page.text();
+};
+
+/** The `forest` on its Diff, the keys on the patch. */
+const read = (): Page => {
   const page = forest();
-  const before = tree(page);
+  page.app.press("3");
+  page.screen();
+  return page;
+};
 
-  wheel(page, inside(page, "4 Files"), "down", 3);
-  const moved = tree(page);
-  expect(moved).not.toEqual(before);
-  page.app.press("4");
-  expect(tree(page)).toEqual(moved);
+test("a wheel report over the Files tree moves its cursor one row, as `j` and `k` do, whichever pane has the keys", () => {
+  for (const focus of ["2", "3"]) {
+    const page = read();
+    page.app.press(focus);
+    page.screen();
+    const at = inside(page, "4 Files");
 
-  page.app.press("j");
-  // The cursor went from the first file to the second, which the view now leads with.
-  expect(tree(page)[1]).toContain("file1.ts");
+    wheel(page, at, "down", 30);
+    expect(holdsKeys(page, focus === "2" ? "2 History" : "3 Diff")).toBe(true);
+    expect(onTree(page), focus).toBe(onTree(read(), ...Array<string>(30).fill("j")));
+  }
 });
 
-test("`k` on the tree's first row brings a moved view back", () => {
-  const page = forest();
-  page.app.press("4");
-  const before = tree(page);
-
-  wheel(page, inside(page, "4 Files"), "down", 3);
-  expect(tree(page)).not.toEqual(before);
-  page.app.press("k");
-
-  expect(tree(page)).toEqual(before);
-});
-
-test("the wheel stops at the tree's first row and last page", () => {
-  const page = forest();
+test("the wheel stops at the tree's first and last row, and `j` goes on from where it left the cursor", () => {
+  const page = read();
   const at = inside(page, "4 Files");
   const top = tree(page);
 
-  wheel(page, at, "down", 100);
-  const bottom = tree(page);
-  expect(bottom.join("\n")).toContain("file9.ts");
-  wheel(page, at, "up", 100);
+  wheel(page, at, "up", 5);
   expect(tree(page)).toEqual(top);
+  wheel(page, at, "down", 100);
+  expect(onTree(page)).toBe(onTree(read(), "G"));
+  page.app.press("3");
+  page.screen();
+  wheel(page, at, "down", 3);
+  wheel(page, at, "up", 100);
+  wheel(page, at, "down", 2);
+  expect(onTree(page, "j")).toBe(onTree(read(), "g", "g", "j", "j", "j"));
 });
 
-test("gg, `zz` and a fold place a moved tree", () => {
-  const page = forest();
-  page.app.press("4");
-  for (let i = 0; i < 20; i++) page.app.press("j");
-  const followed = tree(page);
-  const at = inside(page, "4 Files");
+/** The tree's row the cursor marks while the keys are elsewhere. */
+const marked = (page: Page): string | undefined => {
+  const { y } = spot(page, "4 Files");
+  return tree(page).find((_, row) => page.app.cell(4, y + 1 + row).bg === palette().markBg);
+};
 
-  wheel(page, at, "up", 100);
-  page.app.press("z");
-  page.app.press("z");
-  expect(tree(page)).not.toEqual(followed);
-  expect(tree(page).join("\n")).toContain("file27.ts");
+test("the tree's wheeled cursor stays over a key and a refresh, until the patch's cursor or the keys move", () => {
+  const page = read();
+  const first = marked(page);
+  wheel(page, inside(page, "4 Files"), "down", 3);
+  const moved = marked(page);
+  expect(moved).not.toBe(first);
 
-  wheel(page, at, "down", 100);
-  page.app.press("g");
-  page.app.press("g");
-  const top = tree(page);
-  expect(top.join("\n")).toContain("file0.ts");
+  page.app.press("w");
+  expect(marked(page)).toBe(moved);
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: longBody() }), { files: manyFiles(40), commits: [commit(HEAD)], comments: notes(3) }));
+  expect(marked(page)).toBe(moved);
 
   page.app.press("j");
-  wheel(page, at, "down", 100);
-  page.app.press("h");
-  expect(tree(page).join("\n")).toContain("src/app/");
+  expect(marked(page)).toBe(first);
+});
+
+test("over a tree shorter than its pane, beside the Overview, the wheel moves the cursor alone", () => {
+  const page = busy();
+  const first = marked(page);
+  const rows = tree(page).map((row) => row.trim());
+
+  wheel(page, inside(page, "4 Files"), "down");
+
+  expect(marked(page)).not.toBe(first);
+  expect(tree(page).map((row) => row.trim())).toEqual(rows);
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
+});
+
+test("a Selection made with `V` stays while the wheel moves the tree's cursor", () => {
+  const page = patched();
+  page.app.press("3");
+  for (const key of ["j", "j", "V", "j"]) page.app.press(key);
+  const lines = selected(page);
+  expect(lines).not.toEqual([]);
+
+  const first = marked(page);
+  wheel(page, inside(page, "4 Files"), "up");
+  wheel(page, inside(page, "2 History"), "down", 3);
+
+  expect(marked(page)).not.toBe(first);
+  expect(selected(page)).toEqual(lines);
 });
 
 /** A PR whose one patch is longer than its pane, on the Diff tab with the keys in the History. */

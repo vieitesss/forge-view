@@ -18,7 +18,7 @@ import { createCodeFiles, FILES_TITLE } from "./code-files.ts";
 import { createCodeHistory, HISTORY_TITLE } from "./code-history.ts";
 import { drawCommitRow, layoutCommitSection, toggleCommitSection } from "./commit-info.ts";
 import { diffOwns } from "./diff-keys.ts";
-import { clickPatch, clickTree, DIFF_SECTIONS, diffAnswer, diffTop, drawDiffPanes, encodeSegments, forgetDiff, jumpFiles, toggleCommitMessage, type DiffView } from "./diff-view.ts";
+import { clickPatch, clickTree, wheelTree, DIFF_SECTIONS, diffAnswer, diffTop, drawDiffPanes, encodeSegments, forgetDiff, jumpFiles, toggleCommitMessage, type DiffView } from "./diff-view.ts";
 import type { PaneSink } from "./encode.ts";
 import { createFileJump } from "./file-jump.ts";
 import { ITEM_HISTORY_SETTING } from "./item-view.ts";
@@ -391,7 +391,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         FILES_TITLE,
       );
       column.mousePane(diffBox, { to: "diff", wheel: (ticks) => wheelView(commitView.diff, ticks), click: (row) => clickPatch(commitView, row) });
-      if (commitView.treeShown && treeBox !== null) column.mousePane(treeBox, { to: "files", wheel: (ticks) => wheelView(commitView.tree, ticks), click: (row) => clickTree(commitView, row) });
+      if (commitView.treeShown && treeBox !== null) column.mousePane(treeBox, { to: "files", wheel: (ticks) => wheelTree(commitView, ticks), click: (row) => clickTree(commitView, row) });
       return;
     }
     const title = titleOf();
