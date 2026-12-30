@@ -538,7 +538,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       const writing = view.composer === null ? null : composerBox(box);
       if (view.composer !== null && writing === null) view.composer = null;
       if (writing) coverPanes(frame);
-      drawDiffPanes(frame, { area: box, tree: treeBox, patch: box }, view, theme, now, title, log, focused);
+      drawDiffPanes(frame, { area: box, tree: treeBox, patch: box, marks: jump.marks() }, view, theme, now, title, log, focused);
       column.mousePane(box, { to: "diff", wheel: (ticks) => wheelView(view.diff, ticks), click: (row) => clickPatch(view, row) });
       if (view.treeShown && treeBox !== null) column.mousePane(treeBox, { to: "files", wheel: (ticks) => wheelView(view.tree, ticks), click: (row) => clickTree(view, row) });
       if (writing !== null && view.composer !== null) drawComposer(frame, writing, view.composer, "", log);
