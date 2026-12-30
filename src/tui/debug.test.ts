@@ -364,6 +364,19 @@ test("Home at a narrow and a wide terminal writes the panes it draws, and each o
   }
 });
 
+test("`ctrl-z` while pointing gives the mouse back, and the resume asks for it again", async () => {
+  // Nothing on Home wants the mouse here: only the pointing does.
+  const tui = build();
+  await tui.press("ctrl+o");
+  expect(tui.asked).toEqual([true]);
+
+  tui.app.press("ctrl+z");
+  expect(tui.asked).toEqual([true, false]);
+
+  await tui.show();
+  expect(tui.asked).toEqual([true, false, true]);
+});
+
 test("`esc` and `ctrl-o` both throw the comment away without writing, and give the frame back", async () => {
   const tui = await busy();
   const before = await tui.text();

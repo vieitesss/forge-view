@@ -56,6 +56,8 @@ const parts = (
       asked += 1;
     },
     scheme: (bytes) => writes.push(bytes),
+    // Written beside the scheme's bytes, so a test reads the order the terminal gets both in.
+    mouse: (on) => writes.push(on ? "mouse on" : "mouse off"),
     setTimer: (each) => {
       tick = each;
       return () => {
@@ -379,6 +381,23 @@ test("ctrl-z suspends from the startup warning, and the warning survives the res
   tui.tick();
   tui.app.settle();
   expect(tui.app.screen().join("\n")).toContain("another TUI is running on this store");
+});
+
+test("ctrl-z gives the mouse back with the terminal, and the frame after the resume asks for it again", async () => {
+  const tui = parts();
+  tui.store.track("acme/busy");
+  await tui.store.putRepo("acme/busy", listing("acme/busy", [pr(7)]));
+  tui.tick();
+  tui.app.settle();
+  expect(tui.written()).toEqual(["mouse on"]);
+
+  // The shell under the stopped app would otherwise get the mouse's codes typed into it.
+  tui.app.press("ctrl+z");
+  expect(tui.written()).toEqual(["mouse on", "mouse off", "\x1b[?2031l"]);
+
+  tui.tick();
+  tui.app.settle();
+  expect(tui.written()).toEqual(["mouse on", "mouse off", "\x1b[?2031l", "\x1b[?2031h\x1b[?996n", "mouse on"]);
 });
 
 test("the frame after a resume asks the terminal's scheme again, and only that frame does", () => {
