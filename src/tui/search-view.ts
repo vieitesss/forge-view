@@ -12,6 +12,7 @@ import { borderRoom, drawFloatingBox, drawRule } from "./chrome.ts";
 import { feedChord } from "./chord.ts";
 import { markCodes, type PaneRow, type PaneSink } from "./encode.ts";
 import { NF, drawn, flagSlots, type Drawn } from "./icons.ts";
+import { holds, wheelTicks, type Mouse } from "./mouse.ts";
 import { movedTo } from "./page.ts";
 import { palette } from "./palette.ts";
 
@@ -255,9 +256,25 @@ function settleResults(state: SearchState, cursor: number, lines: readonly Searc
   state.top = Math.max(0, Math.min(state.top, Math.max(0, lines.length - area)));
 }
 
+/** Where a draw put what the mouse reaches. */
+export interface SearchDrawn {
+  /** The lines under the query's rule, headings and blank lines included. */
+  list: Rect;
+}
+
+/** What one report does over what the last draw put up: the wheel over the results moves the cursor
+ * a row. Null for a report that does nothing. */
+export function mouse(state: SearchState, report: Mouse, drawn: SearchDrawn, groups: SearchGroups): SearchState | null {
+  const rows = searchRows(groups);
+  const ticks = wheelTicks(report);
+  if (ticks === 0 || !holds(drawn.list, report, 0)) return null;
+  const cursor = Math.max(0, Math.min(rows.length - 1, cursorOf(state, rows) + ticks));
+  return { ...state, cursor, halfG: false };
+}
+
 /** Draws the overlay inside `rect`, over the body `over` the screen it stands on drew: its box, the
  * query row, and what the query found. */
-export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, groups: SearchGroups, now: number, log?: PaneSink): void {
+export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, groups: SearchGroups, now: number, log?: PaneSink): SearchDrawn | null {
   const { styles, theme } = frame;
   const muted = styles.style(theme.muted);
 
@@ -286,7 +303,7 @@ export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, g
     // The offer to track is not a list: it has nothing past it to scroll to.
     ...(groups.untracked || groups.clone ? {} : { above: state.top, below: Math.max(0, lines.length - state.top - area) }),
   }, over);
-  if (inner.columns < 12 || inner.rows < 3) return;
+  if (inner.columns < 12 || inner.rows < 3) return null;
 
   // The query row: the prompt, what is typed, and the caret where it stands.
   text(frame, inner.x + 2, inner.y, "/", styles.style({ bold: true }), inner);
@@ -320,15 +337,10 @@ export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, g
   const focusedAt = lines.findIndex((line) => line.kind === "row" && line.index === cursor);
   log?.at({ cur: focusedAt < 0 ? 0 : focusedAt, sc: state.top });
 
-  if (groups.clone) {
-    drawClone(frame, inner, groups.clone, log);
-    return;
-  }
-  if (groups.untracked) {
-    drawUntracked(frame, inner, groups.untracked, log);
-    return;
-  }
-  drawResults(frame, inner, state, cursor, lines, area, now, log);
+  if (groups.clone) drawClone(frame, inner, groups.clone, log);
+  else if (groups.untracked) drawUntracked(frame, inner, groups.untracked, log);
+  else drawResults(frame, inner, state, cursor, lines, area, now, log);
+  return { list: resultsBox };
 }
 
 /** A line right-aligned against the box's right edge. */
@@ -499,7 +511,7 @@ function drawUntracked(frame: Frame, inner: Rect, ref: UntrackedRef, log?: PaneS
   y += 1;
 
   if (y < bottom) {
-    text(frame, inner.x, y, " ".repeat(inner.columns), band, inner);
+      text(frame, inner.x, y, " ".repeat(inner.columns), band, inner);
     const chipEnd = text(frame, inner.x + 2, y, " track ", styles.style({ inverse: true }), inner);
     const trackWords = `Track ${ref.repo}`;
     const trackShown = truncate(trackWords, Math.max(0, inner.columns - (chipEnd - inner.x) - 12));

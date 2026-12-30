@@ -11,6 +11,7 @@ import { searchIndex } from "../search-index.ts";
 import { togglePin, track, trackClone, untrack, untrackClone, untrackPrompt } from "../track.ts";
 import { coverPanes, errorNotice, heldNotice, heldNoticeWords, noticeOf, type Notice } from "./chrome.ts";
 import { paneLog } from "./encode.ts";
+import type { Mouse } from "./mouse.ts";
 import { repoScreen } from "./repo-view.ts";
 import type { HelpSection, HomePoller, Intent, ItemOpener, LocalBranchOpener, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE } from "./screen.ts";
@@ -19,8 +20,10 @@ import {
   draw as drawOverlay,
   footer as searchFooter,
   key as searchKey,
+  mouse as searchMouse,
   recallQuery,
   searchLineCount,
+  type SearchDrawn,
   type SearchIntent,
   type SearchRef,
   type SearchState,
@@ -71,6 +74,7 @@ const HELP: readonly HelpSection[] = [
       ["y", "copy the link"],
       ["ctrl-u ctrl-w, alt-backspace", "clear the query / delete the word before the caret"],
       ["ctrl-r", "recall past queries, the latest first"],
+      ["wheel", "move in the results"],
     ],
   },
 ];
@@ -112,6 +116,8 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
   const tracking = new Set<string>();
   /** The panes the overlay drew last frame, recorded for a Debug comment. */
   const log = paneLog();
+  /** What the last draw put up, which is what the owner points at. */
+  let drawn: SearchDrawn | null = null;
   /** Whether Search left the stack, after which a Track that lands opens nothing. */
   let gone = false;
   /** Keeps a query a page opened from, without the spaces around it, for `ctrl-r`. */
@@ -258,8 +264,18 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     return { kind: "copied", url };
   }
 
+  /** One mouse report. None answers or cancels the question `x` asked. */
+  function mouse(report: Mouse): boolean {
+    if (asking !== null || drawn === null) return false;
+    const next = searchMouse(state, report, drawn, groups());
+    if (next === null) return false;
+    state = next;
+    return true;
+  }
+
   /** Applies one key: the overlay's, and what it asks of the store, the browser or the app. */
   function key(input: Key, frame: Frame): boolean | Intent | Promise<Intent | boolean> {
+    if (input.mouse !== undefined) return mouse(input.mouse);
     // The held line says a Track is still in flight, and the next key puts it away; the app clears
     // its timed notice.
     held = null;
@@ -302,7 +318,7 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     // A cursor counts rows from the top, so it starts again rather than name another row.
     if (past !== shownPast) state = { ...state, cursor: null };
     shownPast = past;
-    drawOverlay(frame, boxOf(body, searchLineCount(found)), body, state, found, deps.clock(), log);
+    drawn = drawOverlay(frame, boxOf(body, searchLineCount(found)), body, state, found, deps.clock(), log);
     return corner;
   }
 
@@ -327,6 +343,7 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
       },
       panes: log.panes(),
     }),
+    wantsMouse: () => true,
     stop: () => {
       gone = true;
     },

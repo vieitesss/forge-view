@@ -7888,7 +7888,7 @@ test("the wheel moves a list tab's cursor over the list, and scrolls over the Pr
   expect(banded(screen, "Fix the thing")).toBe(true);
 });
 
-test("a list tab asks the terminal for the mouse, and gives it to Search", async () => {
+test("a list tab asks the terminal for the mouse, and keeps it under Search", async () => {
   const screen = await twoPRs();
   screen.app.press("3");
   screen.text();
@@ -7897,7 +7897,7 @@ test("a list tab asks the terminal for the mouse, and gives it to Search", async
   screen.app.press("/");
   screen.text();
 
-  expect(screen.mouse).toEqual([true, false]);
+  expect(screen.mouse).toEqual([true]);
 });
 
 test("a wheel report neither answers nor cancels the untrack question, and the help holds the list still", async () => {
