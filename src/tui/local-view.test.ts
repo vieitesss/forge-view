@@ -1792,6 +1792,11 @@ test("a drag over the Local Diff's lines selects them", async () => {
   page.screen();
   drag(page, "hello", "two");
   expect(selected(page)).toEqual(["hello", "two"]);
+
+  // The composer gives the mouse back while it is open.
+  tui.app.press("c");
+  page.screen();
+  expect(tui.top().wantsMouse?.()).toBe(false);
 });
 
 test("a click moves the keys and the cursor on each pane, and a second click opens a commit", async () => {

@@ -706,7 +706,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       const columnKeys = column.columnShown();
       return column.focus === "history" ? historyHelp(columnKeys) : diffHelp(columnKeys);
     },
-    wantsMouse: () => !jump.isOpen(),
+    wantsMouse: () => !jump.isOpen() && !composing(),
     stop: () => {
       if (stopped) return;
       stopped = true;
