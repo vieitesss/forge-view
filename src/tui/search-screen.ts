@@ -19,6 +19,7 @@ import {
   draw as drawOverlay,
   footer as searchFooter,
   key as searchKey,
+  recallQuery,
   searchLineCount,
   type SearchIntent,
   type SearchRef,
@@ -69,6 +70,7 @@ const HELP: readonly HelpSection[] = [
       ["o", "open on GitHub"],
       ["y", "copy the link"],
       ["ctrl-u ctrl-w, alt-backspace", "clear the query / delete the word before the caret"],
+      ["ctrl-r", "recall past queries, the latest first"],
     ],
   },
 ];
@@ -110,6 +112,12 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
   const tracking = new Set<string>();
   /** The panes the overlay drew last frame, recorded for a Debug comment. */
   const log = paneLog();
+  /** Whether Search left the stack, after which a Track that lands opens nothing. */
+  let gone = false;
+  /** Keeps a query a page opened from, without the spaces around it, for `ctrl-r`. */
+  const remember = (repo: string, query = state.query): void => {
+    deps.store.rememberQuery(query.trim(), repo);
+  };
 
   /** The index this pass read the store into: `draw` builds it once, and the footer, the hints and
    * the keys that follow match the query against it, so a pass never builds it twice. */
@@ -141,6 +149,8 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
   async function trackRepo(repo: string): Promise<Intent | boolean> {
     if (tracking.has(repo)) return true;
     tracking.add(repo);
+    // The query `enter` was pressed on: the owner may type on while GitHub is checking.
+    const { query } = state;
     try {
       const result = await track(deps.store, repo, deps.githubTransport);
       if (result.status !== "tracked") {
@@ -149,6 +159,7 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
         return true;
       }
       void deps.poller.refreshRepo(result.repo);
+      if (!gone) remember(result.repo, query);
       // One `enter` tracks and opens the view: the app applies this once the Track has landed.
       return { kind: "replace", screen: repoView(result.repo) };
     } finally {
@@ -189,15 +200,21 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
   function apply(intent: SearchIntent, frame: Frame): boolean | Intent | Promise<Intent | boolean> {
     if ("close" in intent) return { kind: "pop" };
     // The Repository view takes Search's place, so `esc` there returns to Search's own opener.
-    if ("openRepo" in intent) return { kind: "replace", screen: repoView(intent.openRepo) };
+    if ("openRepo" in intent) {
+      remember(intent.openRepo);
+      return { kind: "replace", screen: repoView(intent.openRepo) };
+    }
     if ("openLocal" in intent) {
       const page = deps.localBranch(intent.openLocal.repo, intent.openLocal.branch);
       // The Local branch page takes Search's place too, so `esc` there returns to Search's opener;
       // a prunable worktree has no readable gitdir, so the app's opener returns null and nothing
       // opens, running no git in it.
-      return page === null ? false : { kind: "replace", screen: page };
+      if (page === null) return false;
+      remember(intent.openLocal.repo);
+      return { kind: "replace", screen: page };
     }
     if ("open" in intent) {
+      remember(intent.open.repo);
       // The Item page takes Search's place too, so `esc` there returns to Search's own opener.
       return { kind: "replace", screen: deps.item(intent.open.repo, intent.open.number) };
     }
@@ -229,6 +246,10 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
       deps.open(urlOf(intent.browse));
       return true;
     }
+    if ("recall" in intent) {
+      state = recallQuery(state, () => deps.store.queryHistory());
+      return true;
+    }
     const url = urlOf(intent.copy);
     frame.copy(url);
     return { kind: "copied", url };
@@ -247,6 +268,8 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
       if (!(plain && input.text === "y" && input.alone)) return true;
       if (asked.kind === "clone") return untrackCloneAt(asked.target);
       untrack(deps.store, asked.target);
+      // The repository's queries went with it: a walk under way still holds them, so it ends.
+      state = { ...state, recall: null };
       deps.redraw();
       return true;
     }
@@ -297,6 +320,9 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
       },
       panes: log.panes(),
     }),
+    stop: () => {
+      gone = true;
+    },
     helpTitle: () => "Keys on Search",
     help: () => HELP,
   };

@@ -666,6 +666,21 @@ test("`x` asks for `y`, and then untracks the repository through the store", asy
   expect(text).not.toContain("Untrack acme/busy?");
 });
 
+test("untracking a repository ends a `ctrl-r` walk, so its queries are not recalled from it", async () => {
+  const tui = await busy();
+  tui.store.track("acme/other");
+  tui.store.rememberQuery("Epic", "acme/busy");
+  tui.store.rememberQuery("acme", "acme/other");
+  await tui.press("/");
+  expect(queryRow(await tui.press("ctrl+r"))).toBe("acme▉");
+  await tui.press("tab");
+  expect(await tui.press("x")).toContain("Untrack acme/busy? y/n");
+  await tui.press("y");
+
+  expect(queryRow(await tui.press("ctrl+r"))).toBe("acme");
+  expect(queryRow(await tui.press("ctrl+r"))).toBe("acme");
+});
+
 test("a path query offers to track its clone, and enter tracks its repository first and keeps Search open", async () => {
   const repo = tempRepo();
   let reached!: () => void;
@@ -1294,4 +1309,217 @@ test("Search at 80x24 and 200x50 writes panes inside the term and JSON shorter t
     expect(panesOf(comment)).toEqual(["top", "query", "results", "remark", "foot"]);
     expectCommentFits(comment, { columns, rows, frame: was, text, rowsIn: ["query", "results"] });
   }
+});
+
+/** What the query row holds; the caret's block is there only while the query has the keys. */
+const queryRow = (screen: string): string => /┃\s+\/ (.*?)\s*┃/.exec(screen)?.[1] ?? "";
+
+/** What a later Search on the same store recalls first, from the screen under it and back. */
+const recalled = async (tui: Tui): Promise<string> => {
+  await tui.press("/");
+  const query = queryRow(await tui.press("ctrl+r"));
+  await tui.press("escape");
+  return query;
+};
+
+test("a query is remembered, without the spaces around it, when `enter` or `l` opens an Item or a repository", async () => {
+  const tui = await busy();
+  await tui.press("/");
+  await tui.type("  Epic ");
+  await tui.press("enter");
+  await tui.press("escape");
+  expect(await recalled(tui)).toBe("Epic▉");
+
+  await tui.press("/");
+  await tui.type("acme/busy");
+  await tui.press("tab");
+  await tui.press("l");
+  await tui.press("escape");
+  expect(await recalled(tui)).toBe("acme/busy▉");
+});
+
+/** The whole app with one Local branch, `9623535` of `acme/busy`, its worktree prunable or not. */
+const oneBranch = (prunable: boolean): Tui => {
+  const branch: LocalBranch = {
+    repository: "acme/busy",
+    branch: "9623535",
+    worktreePath: join("/", "forge-view-no-such-worktree", String(process.pid)),
+    worktreeFolder: "fs-cli-330",
+    head: "a".repeat(40),
+    baseSha: null,
+    lastPushed: null,
+    lastPushedFallback: false,
+    prHeadMissing: false,
+    unpushedCount: 0,
+    dirty: false,
+    prNumber: null,
+    prunable,
+  };
+  const tui = build({ local: () => [{ repo: "acme/busy", branches: [branch], lastError: null }] });
+  tui.store.track("acme/busy");
+  return tui;
+};
+
+test("a query is remembered when it opens a Local branch page, and not when a prunable one does not open", async () => {
+  const tui = oneBranch(false);
+  await tui.press("/");
+  await tui.type("96235");
+  await tui.press("enter");
+  await tui.press("escape");
+  expect(await recalled(tui)).toBe("96235▉");
+
+  const prunable = oneBranch(true);
+  prunable.store.rememberQuery("older", "acme/busy");
+  await prunable.press("/");
+  await prunable.type("96235");
+  await prunable.press("enter");
+  await prunable.press("escape");
+  expect(await recalled(prunable)).toBe("older▉");
+});
+
+test("a query is remembered when its offer to track lands and opens the view, not when GitHub refuses it", async () => {
+  const tui = await busy();
+  await tui.press("/");
+  await tui.type("acme/new");
+  await tui.press("enter");
+  await tui.press("escape");
+  expect(await recalled(tui)).toBe("acme/new▉");
+
+  const refused = await busy({ githubTransport: refusing() });
+  refused.store.rememberQuery("older", "acme/busy");
+  await refused.press("/");
+  await refused.type("acme/nope");
+  await refused.press("enter");
+  await refused.press("escape");
+  expect(await recalled(refused)).toBe("older▉");
+});
+
+test("a Track that lands after Search closed opens nothing, so its query is not remembered", async () => {
+  let land!: () => void;
+  const landed = new Promise<void>((resolve) => {
+    land = resolve;
+  });
+  const tui = await busy({
+    githubTransport: async (request) => {
+      await landed;
+      return checking()(request);
+    },
+  });
+  tui.store.rememberQuery("older", "acme/busy");
+  await tui.press("/");
+  await tui.type("acme/new");
+  await tui.press("enter");
+  await tui.press("escape");
+  land();
+  await until(() => tui.refreshed.includes("acme/new"));
+  expect(await recalled(tui)).toBe("older▉");
+});
+
+test("`o`, `y`, `p`, `x` and a tracked clone open no page, so their query is not remembered", async () => {
+  const repo = tempRepo();
+  const tui = await busy();
+  tui.store.track(repo.remote);
+  tui.store.trackClone(repo.remote, repo.main);
+  tui.store.rememberQuery("older", "acme/busy");
+  await tui.press("/");
+  await tui.type("Epic");
+  await tui.press("tab");
+  for (const key of ["o", "y", "p", "x", "n"]) await tui.press(key);
+  await tui.press("escape");
+  expect(await recalled(tui)).toBe("older▉");
+
+  await tui.press("/");
+  await tui.type(repo.main);
+  await tui.press("enter");
+  await tui.press("escape");
+  expect(await recalled(tui)).toBe("older▉");
+});
+
+/** A busy TUI whose history is `one`, then `two`, the latest. */
+const remembering = async (): Promise<Tui> => {
+  const tui = await busy();
+  tui.store.rememberQuery("one", "acme/busy");
+  tui.store.rememberQuery("two", "acme/busy");
+  return tui;
+};
+
+test("`ctrl-r` goes a query older each press, then back to what was typed with its caret, then round again", async () => {
+  const tui = await remembering();
+  await tui.press("/");
+  await tui.type("zz");
+  await tui.press("left");
+  const press = async (): Promise<string> => queryRow(await tui.press("ctrl+r"));
+  expect([await press(), await press(), await press()]).toEqual(["two▉", "one▉", "zz"]);
+  expect([await press(), await press(), await press()]).toEqual(["two▉", "one▉", "zz"]);
+  expect(queryRow(await tui.type("X"))).toBe("zXz");
+});
+
+test("`ctrl-r` skips a past query equal to what was typed", async () => {
+  const tui = await remembering();
+  await tui.press("/");
+  await tui.type("two");
+  const press = async (): Promise<string> => queryRow(await tui.press("ctrl+r"));
+  expect([await press(), await press(), await press()]).toEqual(["one▉", "two▉", "one▉"]);
+});
+
+test("an edit of the query ends the recall: what stands there is what was typed", async () => {
+  const tui = await remembering();
+  await tui.press("/");
+  await tui.press("ctrl+r");
+  await tui.type("x");
+  const press = async (): Promise<string> => queryRow(await tui.press("ctrl+r"));
+  expect([await press(), await press(), await press()]).toEqual(["two▉", "one▉", "twox▉"]);
+});
+
+test("`ctrl-r` from the results takes the keys to the query and the results to their first row", async () => {
+  const tui = await releasing({ rows: 30 });
+  tui.store.rememberQuery("older", "acme/busy");
+  tui.store.rememberQuery("rele", "acme/busy");
+  await tui.press("/");
+  await tui.type("release");
+  await tui.press("tab");
+  await tui.press("j");
+  expect((await tui.press("j")).split("\n").at(-1)).toContain("enter open busy#103");
+
+  const first = await tui.press("ctrl+r");
+  expect(queryRow(first)).toBe("rele▉");
+  expect(first.split("\n").at(-1)).toContain("enter open busy#101");
+
+  // Moving in the results does not end the recall: the next press goes on to the older one.
+  await tui.press("down");
+  await tui.press("tab");
+  expect(queryRow(await tui.press("ctrl+r"))).toBe("older▉");
+});
+
+test("`ctrl-r` with nothing to recall changes nothing", async () => {
+  const tui = await busy();
+  await tui.press("/");
+  await tui.type("acme/busy");
+  const before = await tui.press("tab");
+  expect(await tui.press("ctrl+r")).toBe(before);
+
+  const { app, took } = onlySearch();
+  app.press("ctrl+r");
+  expect(took(), "ctrl-r is Search's").toBe(true);
+});
+
+test("`ctrl-r` cancels the untrack question and recalls nothing", async () => {
+  const tui = await remembering();
+  await tui.press("/");
+  await tui.type("acme/busy");
+  await tui.press("tab");
+  await tui.press("x");
+
+  const text = await tui.press("ctrl+r");
+
+  expect(text).not.toContain("Untrack acme/busy?");
+  expect(queryRow(text)).toBe("acme/busy");
+  expect(tui.store.trackedRepositories()).toEqual(["acme/busy"]);
+});
+
+test("a recall reads the store when it starts, so a query added after Search opened is there", async () => {
+  const tui = await remembering();
+  await tui.press("/");
+  tui.store.rememberQuery("three", "acme/busy");
+  expect(queryRow(await tui.press("ctrl+r"))).toBe("three▉");
 });

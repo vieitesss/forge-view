@@ -1264,3 +1264,112 @@ test("a setting round-trips by its key, and a key never set reads null", () => {
   expect(store.setting("tui.diff.view")).toBe("stacked");
   store.close();
 });
+
+test("the query history reads latest first, and keeps a query once, at its latest use", () => {
+  const path = storePath();
+  const first = openStore(path);
+  first.track("prefapp/claims");
+  first.track("prefapp/tfm");
+  expect(first.queryHistory()).toEqual([]);
+  expect(first.rememberQuery("flags", "prefapp/claims")).toBe(true);
+  first.rememberQuery("release", "prefapp/claims");
+  expect(first.queryHistory()).toEqual(["release", "flags"]);
+  // The same query again, on another repository and then on the first one: one place, the latest.
+  first.rememberQuery("flags", "Prefapp/TFM");
+  expect(first.queryHistory()).toEqual(["flags", "release"]);
+  first.rememberQuery("release", "prefapp/claims");
+  expect(first.queryHistory()).toEqual(["release", "flags"]);
+  first.close();
+
+  const second = openStore(path);
+  expect(second.queryHistory()).toEqual(["release", "flags"]);
+  second.close();
+});
+
+test("the query history keeps the 50 queries used last, however many rows each has", () => {
+  const path = storePath();
+  const store = openStore(path);
+  store.track("prefapp/claims");
+  store.track("prefapp/tfm");
+  const rows = (): number => {
+    const raw = new Database(path);
+    const counted = raw.query<{ rows: number }, []>("SELECT count(*) AS rows FROM search_query").get()!;
+    raw.close();
+    return counted.rows;
+  };
+  store.rememberQuery("q0", "prefapp/claims");
+  store.rememberQuery("q0", "prefapp/tfm");
+  for (let at = 1; at < 50; at++) store.rememberQuery(`q${at}`, "prefapp/claims");
+  expect(store.queryHistory()).toHaveLength(50);
+  expect(rows()).toBe(51);
+
+  store.rememberQuery("q50", "prefapp/claims");
+
+  expect(store.queryHistory()).toEqual(Array.from({ length: 50 }, (_, at) => `q${50 - at}`));
+  expect(rows()).toBe(50);
+  store.close();
+});
+
+test("a query is not remembered for a repository outside the Allowlist", () => {
+  const store = openStore(":memory:");
+  expect(store.rememberQuery("flags", "prefapp/claims")).toBe(false);
+  expect(store.queryHistory()).toEqual([]);
+  store.close();
+});
+
+test("untracking a repository deletes every query that opened something in it, and untracking a clone none", () => {
+  const store = openStore(":memory:");
+  store.track("prefapp/claims");
+  store.track("prefapp/tfm");
+  store.trackClone("prefapp/claims", "/code/claims");
+  store.rememberQuery("both", "prefapp/claims");
+  store.rememberQuery("both", "prefapp/tfm");
+  store.rememberQuery("mine", "prefapp/claims");
+  store.rememberQuery("other", "prefapp/tfm");
+
+  store.untrackClone("/code/claims");
+  expect(store.queryHistory()).toEqual(["other", "mine", "both"]);
+
+  store.untrack("prefapp/claims");
+  expect(store.queryHistory()).toEqual(["other"]);
+  store.close();
+});
+
+test("a cache schema reset keeps the query history", () => {
+  const path = storePath();
+  const first = openStore(path);
+  first.track("prefapp/claims");
+  first.rememberQuery("flags", "prefapp/claims");
+  first.close();
+
+  const raw = new Database(path);
+  raw.exec("PRAGMA user_version = 999");
+  raw.close();
+
+  const second = openStore(path);
+  expect(second.queryHistory()).toEqual(["flags"]);
+  second.close();
+});
+
+test("a store from before the query history opens with all it had and an empty history", () => {
+  const path = storePath();
+  const first = openStore(path);
+  first.track("prefapp/claims");
+  first.putItem("prefapp/claims", 12, issueDetail("prefapp/claims", 12));
+  first.pin("prefapp/claims", 12);
+  first.putSetting("tui.overview.wrap", "on");
+  const note = first.createNote(newNote())!;
+  first.close();
+
+  const raw = new Database(path);
+  raw.exec("DROP TABLE search_query");
+  raw.close();
+
+  const second = openStore(path);
+  expect(second.trackedRepositories()).toEqual(["prefapp/claims"]);
+  expect(second.pins()).toEqual([{ repo: "prefapp/claims", number: 12 }]);
+  expect(second.setting("tui.overview.wrap")).toBe("on");
+  expect(second.note(note.id)?.body).toBe("Does this retry twice?");
+  expect(second.queryHistory()).toEqual([]);
+  second.close();
+});
