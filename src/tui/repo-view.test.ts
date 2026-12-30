@@ -7856,3 +7856,28 @@ test("the Code tab's jump ends when the repository's Files go, and the PRs tab t
   const before = tabs.press("2");
   expect(tabs.press(";")).toBe(before);
 });
+
+test("a new head in the middle of the Code tab's jump folds its new folders, and esc keeps the old folds", async () => {
+  const current = { sha: CODE_SHA };
+  const server = headServer(current);
+  const readme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const screen = await liveCode(branchTransport(server), {
+    columns: 120,
+    rows: 30,
+    cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: treeOf(JUMP_PATHS) } },
+  });
+  // `docs/` open and the cursor on its file, the other folders closed.
+  for (const key of ["g", "f", "l", "j"]) screen.press(key);
+  screen.press(";");
+  screen.type("alt");
+  expect(jumpCursor(screen)).toBe("alto.ts");
+
+  await advanceHead(screen, server, current, ["aaa/new.ts", "src/app/albatross.ts", ...JUMP_PATHS]);
+
+  expect(jumpCursor(screen)).toBe("alto.ts");
+  expect(jumpFooter(screen)).toStartWith("Jump: alt · 1 of 1");
+  expect(jumpRows(screen).join("\n")).toContain("▸ aaa/");
+  screen.press("escape");
+  expect(jumpCursor(screen)).toBe("guide.md");
+  expect(jumpRows(screen).join("\n")).toMatch(/▸ aaa\/[^]*▾ docs\/[^]*▸ src\//u);
+});

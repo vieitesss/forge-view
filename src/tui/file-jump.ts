@@ -21,6 +21,8 @@ export interface JumpFiles {
   rows: () => readonly TreeRow<unknown>[];
   /** Leaves `closed` as the folders that are closed. */
   fold: (closed: readonly string[]) => void;
+  /** What `closed`, the folds of the tree `from`, closes in this one. Absent, the same paths. */
+  carry?: (from: readonly TreeNode<unknown>[], closed: readonly string[]) => readonly string[];
 }
 
 /** Closes `folders` of `closed` and opens every other, and says whether that changed it. */
@@ -41,6 +43,8 @@ export interface FileJumpPage {
 interface Before {
   focus: WidePane;
   shown: boolean;
+  /** The tree `closed` was read from. */
+  tree: readonly TreeNode<unknown>[];
   closed: readonly string[];
   cursor: string | null;
   at: number;
@@ -51,9 +55,10 @@ interface Before {
 /** What a key is to the jump: its own, the app's, or one the page answers as it would without it. */
 export type JumpAnswer = "taken" | "app" | "page";
 
-const before = (page: FileJumpPage, { closed, scroll, rows }: JumpFiles): Before => ({
+const before = (page: FileJumpPage, { tree, closed, scroll, rows }: JumpFiles): Before => ({
   focus: page.column.focus,
   shown: page.column.filesShown(),
+  tree,
   closed: [...closed],
   cursor: rows()[scroll.cursor]?.node.path ?? null,
   at: scroll.cursor,
@@ -126,6 +131,10 @@ export const createFileJump = (page: FileJumpPage) => {
     const files = page.files();
     if (jump === null || files === null) return;
     const { was, text } = jump;
+    if (files.carry && files.tree !== was.tree) {
+      was.closed = files.carry(was.tree, was.closed);
+      was.tree = files.tree;
+    }
     const matches = matchesOf(files, text);
     if (jump.match !== null && !matches.includes(jump.match)) jump.match = matches[0] ?? jump.match;
     const { match } = jump;

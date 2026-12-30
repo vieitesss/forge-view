@@ -229,6 +229,8 @@ export function createCodeFiles(deps: CommitReadDeps): CodeFiles {
       fold: (folders) => {
         if (refold(shown.closed, folders)) shown.rows = treeRows(shown.tree, shown.closed);
       },
+      // Only this pane's own trees come back here, and a folder new to one starts folded.
+      carry: (from, folders) => [...carriedFolds(from as readonly TreeNode<TreeEntry>[], new Set(folders), shown.tree)],
     };
   }
 
