@@ -71,6 +71,7 @@ import {
   refreshHistory,
   type HistoryTab,
 } from "./history-tab.ts";
+import { wheelView } from "./follow.ts";
 import { NF, stateAndFlags } from "./icons.ts";
 import { drawLabelRow } from "./label-row.ts";
 import { noteActions } from "./note-actions.ts";
@@ -78,7 +79,7 @@ import { createLabelsOverlay, type LabelsBox } from "./labels-list.ts";
 import { createLinksOverlay, type LinksOverlay } from "./links-tab.ts";
 import { markdownLines, type Lay } from "./markdown.ts";
 import { palette, type Palette } from "./palette.ts";
-import { drawMarkdownBody, keyScrollBody } from "./scroll-body.ts";
+import { drawMarkdownBody, keyScrollBody, wheelScrollBody } from "./scroll-body.ts";
 import type { HelpEntry, HelpSection, Intent, PaneIntent, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE, everywhere } from "./screen.ts";
 import { createWideColumn, pageRect } from "./wide-page.ts";
@@ -754,6 +755,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       const inner = roomy ? drawPane(frame, box, { title, hint: titleOf(tab).number, focused }) : box;
       if (tab === "overview") {
         drawMarkdownBody(state, frame, inner, item.body, lay, log);
+        column.wheelPane(box, (ticks) => wheelScrollBody(state, ticks));
         if (roomy) drawPaneMarks(frame, box, { title: border, above: state.top, below: state.max - state.top });
         return;
       }
@@ -762,7 +764,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       // its cursor: the Overview may be open beside it, and only one row may look selected.
       if (detail === null) loading(inner);
       else {
-        const marks = drawHistory(historyFor(detail), frame, inner, focused, now, panelLay(), log);
+        const tab = historyFor(detail);
+        const marks = drawHistory(tab, frame, inner, focused, now, panelLay(), log);
+        column.wheelPane(box, (ticks) => wheelView(tab, ticks));
         if (roomy) drawPaneMarks(frame, box, { title: border, ...marks });
       }
     };
@@ -797,6 +801,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // The left column holds History and Files, the right pane holds the Overview or the Diff. A hidden
     // pane folds to its title line in its own place, and both hidden become the rail. The right pane
     // names both of its tabs and shows the one it draws.
+    column.forgetPanes();
     const layout = column.columnOf(content);
     const { historyFolded, filesFolded } = layout;
     const rightTitle: TabTitle | TabbedTitle =

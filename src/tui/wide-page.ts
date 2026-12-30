@@ -195,6 +195,11 @@ export interface WideColumn {
   widthKey(input: Key, frame: Frame): boolean;
   /** The mouse on the divider's blank column: press, drag and release; true when it answers. */
   mouseKey(input: Key, frame: Frame): boolean;
+  /** Forgets the panes the wheel can reach, as a draw does before it says which it drew. */
+  forgetPanes(): void;
+  /** A pane the draw put in the box `rect`, which the wheel inside its border moves: `ticks` is -1 for
+   * up, 1 for down. */
+  wheelPane(rect: Rect, wheel: (ticks: number) => void): void;
   /** Ends a drag the column loses, as when the column becomes the rail. */
   endDrag(): void;
 }
@@ -328,7 +333,20 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     return true;
   };
 
+  /** The panes of the last draw, which are what the owner points at. */
+  let panes: { rect: Rect; wheel: (ticks: number) => void }[] = [];
+
+  /** One wheel report over a pane, wherever the keys are; a horizontal one does nothing. */
+  const wheelKey = ({ action, x, y }: NonNullable<Key["mouse"]>): boolean => {
+    const ticks = action === "scroll-up" ? -1 : action === "scroll-down" ? 1 : 0;
+    const under = panes.find(({ rect }) => x > rect.x && x < rect.x + rect.columns - 1 && y > rect.y && y < rect.y + rect.rows - 1);
+    if (ticks === 0 || under === undefined) return false;
+    under.wheel(ticks);
+    return true;
+  };
+
   const mouseKey = (input: Key, frame: Frame): boolean => {
+    if (input.mouse?.action.startsWith("scroll-")) return wheelKey(input.mouse);
     if (!columnShown()) return false;
     const held: Divider = { width: widthNow(), dragging };
     const answer = dividerMouse(held, input, columnRoom(frame), rememberWidth);
@@ -389,6 +407,8 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     widthSetting,
     widthKey,
     mouseKey,
+    forgetPanes: () => void (panes = []),
+    wheelPane: (rect, wheel) => void panes.push({ rect, wheel }),
     endDrag,
   };
 };
