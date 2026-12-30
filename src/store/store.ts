@@ -145,6 +145,17 @@ export interface Store {
   /** Stores a setting under `key`, replacing what was there: the owner's last choice is the one that counts. */
   putSetting(key: string, value: string): void;
   /**
+   * The queries the owner opened a result from in Search, latest first, each once. The history is
+   * the owner's, not cache, so a cache schema change keeps it.
+   */
+  queryHistory(): string[];
+  /**
+   * Remembers `query` as the latest, for the repository its opened result is in, and forgets every
+   * query past the 50 used last. False outside the Allowlist: nothing is written, so no query
+   * outlives untrack.
+   */
+  rememberQuery(query: string, repo: string): boolean;
+  /**
    * A revision of what the store holds: it moves on every write this front end makes, and whenever
    * another process sharing the file commits one. A caller that draws the same rows many times a
    * frame compares it to know whether what it read is still what is stored, without reading it again.
@@ -250,6 +261,11 @@ export function openStore(
   // A front end's settings are the owner's own choices too, and a small table holds them all: what
   // a key means is the front end's business, not the store's.
   db.run("CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  // The query history is the owner's too: a row per query and repository it opened something in, so
+  // untracking finds them. `used` only orders the rows: one more than the highest so far.
+  db.run(
+    "CREATE TABLE IF NOT EXISTS search_query (query TEXT NOT NULL, repo TEXT NOT NULL, used INTEGER NOT NULL, PRIMARY KEY (query, repo))",
+  );
   // A Note is the owner's own writing on a Diff's lines, so it sits beside the pins and the settings,
   // not in the cache: a cache schema change drops what GitHub can refetch, and no Note is that. Its
   // replies are rows of their own. The subject says what it hangs on, the anchor says which commit
@@ -345,6 +361,19 @@ export function openStore(
   const deleteClonePath = db.query<unknown, [string]>("DELETE FROM clone WHERE path = ?");
   const deleteClonesRepo = db.query<unknown, [string]>("DELETE FROM clone WHERE repo = ?");
   const selectSetting = db.query<{ value: string }, [string]>("SELECT value FROM setting WHERE key = ?");
+  // A query's place is its latest use, whichever of its rows holds it.
+  const selectQueries = db.query<{ query: string }, []>("SELECT query FROM search_query GROUP BY query ORDER BY max(used) DESC");
+  const upsertQuery = db.query<unknown, [string, string]>(
+    `INSERT OR REPLACE INTO search_query (query, repo, used)
+     VALUES (?, ?, (SELECT coalesce(max(used), 0) + 1 FROM search_query))`,
+  );
+  const deleteOldQueries = db.query<unknown, []>(
+    "DELETE FROM search_query WHERE query IN (SELECT query FROM search_query GROUP BY query ORDER BY max(used) DESC LIMIT -1 OFFSET 50)",
+  );
+  // Every row of a query that opened something in the repository, the other repositories' too.
+  const deleteRepoQueries = db.query<unknown, [string]>(
+    "DELETE FROM search_query WHERE query IN (SELECT query FROM search_query WHERE repo = ?)",
+  );
   // The rows this connection has changed, which SQLite counts itself, and the version of the file that
   // another connection's commit moves. Together they say what a draw compares: no write path has to
   // remember to count itself, and a write from the other front end counts as much as this one's. Each
@@ -546,6 +575,7 @@ export function openStore(
     deleteClonesRepo.run(id);
     deleteRepoReplies.run(id);
     deleteRepoNotes.run(id);
+    deleteRepoQueries.run(id);
     deleteLinksPrefix.run(prefix, prefix);
     // The rows that went by prefix are nobody's listing now, and neither is what they decoded to.
     decoded.clear();
@@ -556,6 +586,14 @@ export function openStore(
     const id = repoId(repo);
     if (selectTracked.get(id) === null) return false;
     upsertClone.run(id, path);
+    return true;
+  });
+
+  const writeQuery = db.transaction((query: string, repo: string): boolean => {
+    const id = repoId(repo);
+    if (selectTracked.get(id) === null) return false;
+    upsertQuery.run(query, id);
+    deleteOldQueries.run();
     return true;
   });
 
@@ -828,6 +866,8 @@ export function openStore(
     putSetting: (key, value) => {
       upsertSetting.run(key, value);
     },
+    queryHistory: () => selectQueries.all().map((row) => row.query),
+    rememberQuery: (query, repo) => writeQuery.immediate(query, repo),
     revision,
     notesOn: (subject) => selectNotes.all(subject).map((row) => toNote(row, selectReplies.all(row.id))),
     note: (id) => readNote(selectNote.get(id)),
