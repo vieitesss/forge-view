@@ -7,6 +7,7 @@ import { commitTree } from "../commit-tree.ts";
 import type { CommitTree, TreeEntry } from "../github/index.ts";
 import { drawPane, drawPaneMarks, drawWord, paneTitleWords, type TabTitle } from "./chrome.ts";
 import type { PaneSink } from "./encode.ts";
+import { refold, type JumpFiles } from "./file-jump.ts";
 import { followedTop, release, wheelView } from "./follow.ts";
 import { buildTree, clamp, clickTreeRow, drawTreeRows, markOf, treeKey, treeRows, type TreeNode, type TreeRow, type TreeScroll } from "./file-tree.ts";
 import { createFirstRead, type CommitReadDeps } from "./first-read.ts";
@@ -31,6 +32,35 @@ function mergedPaths(parentPath: string, path: string): string[] {
     if (index >= first) paths.push(at);
   }
   return paths;
+}
+
+/** The folders of `next` that start closed, given what was closed in `old`: a row keeps what its
+ * folders had before; a merged row is open only when every folder chain it came from was open, and a
+ * row with a new folder folds. */
+function carriedFolds(old: readonly TreeNode<TreeEntry>[], oldClosed: ReadonlySet<string>, next: readonly TreeNode<TreeEntry>[]): Set<string> {
+  // Every folder the old tree held, including those under a closed row, mapped to the open state
+  // of the row it stood in. Each folder is visited once, so this grows with the folder count.
+  const oldOpen = new Map<string, boolean>();
+  const record = (list: readonly TreeNode<TreeEntry>[], parentPath: string): void => {
+    for (const node of list) {
+      if (node.kind !== "folder") continue;
+      const open = !oldClosed.has(node.path);
+      for (const path of mergedPaths(parentPath, node.path)) oldOpen.set(path, open);
+      record(node.children, node.path);
+    }
+  };
+  record(old, "");
+  const closed = new Set<string>();
+  const foldNew = (list: readonly TreeNode<TreeEntry>[], parentPath: string): void => {
+    for (const node of list) {
+      if (node.kind !== "folder") continue;
+      const open = mergedPaths(parentPath, node.path).every((path) => oldOpen.get(path) === true);
+      if (!open) closed.add(node.path);
+      foldNew(node.children, node.path);
+    }
+  };
+  foldNew(next, "");
+  return closed;
 }
 
 /** The row that marks `oldPath` in `rows`, or the nearest folder that still holds it. */
@@ -77,6 +107,8 @@ export interface CodeFiles {
   draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null, focused?: boolean): void;
   /** Scrolls the rows, and leaves the cursor on its own. */
   wheel(ticks: number): void;
+  /** The loaded tree as a File jump searches it, or null while none is loaded. */
+  jumpFiles(): JumpFiles | null;
   /** Moves the cursor to the tree row drawn `row` rows down the pane; null when none is there. */
   click(row: number): ClickedRow | null;
   /** Applies the tree's keys; `open` hears a file's `enter` or `l`. False when it is not one of them. */
@@ -100,34 +132,9 @@ export function createCodeFiles(deps: CommitReadDeps): CodeFiles {
     const before = loaded;
     const oldRow = before === null ? null : before.rows[clamp(before.scroll.cursor, before.rows.length - 1)];
     const oldPath = oldRow?.node.path ?? null;
-    // Every folder the old tree held, including those under a closed row, mapped to the open state
-    // of the row it stood in. Each folder is visited once, so this grows with the folder count.
-    const oldOpen = new Map<string, boolean>();
-    if (before !== null) {
-      const record = (list: readonly TreeNode<TreeEntry>[], parentPath: string): void => {
-        for (const node of list) {
-          if (node.kind !== "folder") continue;
-          const open = !before.closed.has(node.path);
-          for (const path of mergedPaths(parentPath, node.path)) oldOpen.set(path, open);
-          record(node.children, node.path);
-        }
-      };
-      record(before.tree, "");
-    }
     const leaves = tree.entries.filter((entry) => entry.kind !== "folder").map((entry) => ({ path: entry.path, entry }));
     const nodes = buildTree(leaves);
-    const closed = new Set<string>();
-    // A row keeps what its folders had before; a merged row is open only when every folder chain it
-    // came from was open, and a row with a new folder folds.
-    const foldNew = (list: readonly TreeNode<TreeEntry>[], parentPath: string): void => {
-      for (const node of list) {
-        if (node.kind !== "folder") continue;
-        const open = mergedPaths(parentPath, node.path).every((path) => oldOpen.get(path) === true);
-        if (!open) closed.add(node.path);
-        foldNew(node.children, node.path);
-      }
-    };
-    foldNew(nodes, "");
+    const closed = carriedFolds(before?.tree ?? [], before?.closed ?? new Set(), nodes);
     const rows = treeRows(nodes, closed);
     const cursor = keptCursor(rows, oldPath, before?.scroll.cursor ?? 0);
     const top = before === null ? 0 : Math.max(0, before.scroll.top + cursor - before.scroll.cursor);
@@ -210,6 +217,23 @@ export function createCodeFiles(deps: CommitReadDeps): CodeFiles {
     return true;
   }
 
+  function jumpFiles(): JumpFiles | null {
+    const shown = loaded;
+    if (shown === null) return null;
+    return {
+      tree: shown.tree,
+      closed: shown.closed,
+      scroll: shown.scroll,
+      rows: () => shown.rows,
+      // The jump asks on every draw: the rows are listed again only when the folds move.
+      fold: (folders) => {
+        if (refold(shown.closed, folders)) shown.rows = treeRows(shown.tree, shown.closed);
+      },
+      // Only this pane's own trees come back here, and a folder new to one starts folded.
+      carry: (from, folders) => [...carriedFolds(from as readonly TreeNode<TreeEntry>[], new Set(folders), shown.tree)],
+    };
+  }
+
   /** Keeps the tree's cursor in sight and its page a half-screen of the rows drawn. */
   function settleTree(loaded: LoadedTree, height: number): void {
     const last = Math.max(0, loaded.rows.length - 1);
@@ -284,6 +308,7 @@ export function createCodeFiles(deps: CommitReadDeps): CodeFiles {
     retry,
     clear,
     draw,
+    jumpFiles,
     wheel: (ticks) => {
       if (loaded !== null) wheelView(loaded.scroll, ticks);
     },

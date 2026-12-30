@@ -75,6 +75,8 @@ export interface Page {
   updates: string[];
   /** Every time the app asked the terminal for the mouse, or gave it back: only on a change. */
   mouse: boolean[];
+  /** One entry for every time the app was asked to quit. */
+  quits: true[];
   /** Stops the stack, as quitting does. */
   stop: () => void;
   screen: () => string[];
@@ -162,8 +164,9 @@ export const show = (
     help: () => [],
   });
   const mouse: boolean[] = [];
+  const quits: true[] = [];
   const stack = screenStack(home, {
-    quit: () => {},
+    quit: () => quits.push(true),
     clock,
     mouse: (on) => mouse.push(on),
     notices,
@@ -194,7 +197,7 @@ export const show = (
     app.settle();
     return app.screen();
   };
-  return { app, store, clock, refreshed, opened, updates, mouse, stop: () => stack.stop(), screen: () => settle(), text: () => settle().join("\n") };
+  return { app, store, clock, refreshed, opened, updates, mouse, quits, stop: () => stack.stop(), screen: () => settle(), text: () => settle().join("\n") };
 };
 
 /** Whether the pane titled `title` draws the heavy border that says it holds the keys. */

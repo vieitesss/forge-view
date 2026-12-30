@@ -491,7 +491,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     // the whole footer, so the app appends none of its keys to it.
     hints: () => (state.tab === "code" ? code.hints() : keysLine(pane.previewDrawn(), pane.focus())),
     pinnedHints: () => (state.tab === "code" ? code.pinnedHints() : []),
-    footer: () => state.confirm ?? labels.footer() ?? links.footer(),
+    footer: (columns) => (state.tab === "code" ? code.footer(columns) : null) ?? state.confirm ?? labels.footer() ?? links.footer(),
     // What a Debug comment writes of this screen: the repository it is and the fields that differ
     // from the defaults it opens on, then the panes the last draw put on screen — the list and the
     // Preview beside it, with the rows that landed in them.

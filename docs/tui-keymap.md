@@ -177,6 +177,7 @@ commit as it was. The tree's width is the one the Item page and the Diff remembe
 | `gh` | focus the History list, showing it when hidden |
 | `F` | show or hide the Files pane (remembered); showing it from the rail restores the divider |
 | `gf` | focus the Files tree, showing it when hidden |
+| `;` | start the File jump: put the keys on Files as `gf` does, then type the start of a file's name (see Item page, File jump); over an open commit it moves in that commit's tree |
 | `go` / `gd` | focus the README, open file or commit Diff |
 | `tab` / `shift+tab` | while the left column shows, switch focus between History, Files and the README, open file or commit Diff, skipping hidden panes; on the rail it does nothing |
 | `<` / `>` / `=` | while the left column shows, narrow the left column by 4 columns, widen it by 4 columns, or reset it to its share (remembered; not on the rail) |
@@ -232,6 +233,7 @@ column. `enter` or `l` in Files opens that file in the right Diff.
 | Key | Action |
 |---|---|
 | `1`/`2`/`3`/`4`, `go`/`gh`/`gd`/`gf` | on the right pane, Overview or Diff (`1`/`go` or `3`/`gd`; Issues have no Diff); in the left column, History or Files (`2`/`gh` or `4`/`gf`, showing the pane when hidden); `3`/`gd` focus the patch and `4`/`gf` the Files tree, revealing it when hidden; Issues have no Diff or Files panes |
+| `;` | on a PR, start the File jump: put the keys on Files as `gf` does, then type the start of a file's name (see File jump) |
 | `tab` / `shift+tab` | cycle the drawn panes History, Files and the right pane, skipping hidden ones; `shift+tab` walks a cycle backwards |
 | `H` | hide or show the History pane in the left column (remembered) |
 | `F` | on a PR, hide or show the Files pane in the left column (remembered) |
@@ -247,6 +249,25 @@ column. `enter` or `l` in Files opens that file in the right Diff.
 | `p` | pin or unpin the Issue |
 | `o` | open on GitHub |
 | `y` | copy the link |
+
+### File jump
+
+What `;` opens over Files, from any pane: the footer shows the text typed and which match the cursor is on.
+It holds every printable key, `?`, `/`, `q` and `;` included, and the page ignores the mouse; any other key
+does nothing, except `ctrl-c` and Debug's `ctrl-o`.
+
+The text matches the start of a file's own name, ignoring case. The cursor goes to the first match in the
+tree's order, and only the closed folders that hold it are open. With no text, the cursor and the folders
+are as they were before the jump.
+
+| Key | Action |
+|---|---|
+| letters | type the start of a file's name |
+| paste | type the pasted text, each line break as a space; it is never `enter` |
+| `backspace` | delete a character |
+| `ctrl-n`, `↓` / `ctrl-p`, `↑` | go to the next or the previous match, round the ends |
+| `enter` | end the jump and do what `enter` does on that file in Files; with no match, nothing |
+| `esc` | end the jump and put back the focus, the cursor, the folders and the view, hiding Files again if `;` showed it |
 
 ### History
 
@@ -388,6 +409,7 @@ nothing is written to the settings until there is room.
 | Key | Action |
 |---|---|
 | `1`/`2`/`3`/`4`, `go`/`gh`/`gd`/`gf` | focus the right Diff (`1`/`go` or `3`/`gd`) or the left column's History or Files (`2`/`gh` or `4`/`gf`, showing the pane when hidden) |
+| `;` | start the File jump: put the keys on Files as `gf` does, then type the start of a file's name (see Item page, File jump) |
 | `tab` / `shift+tab` | cycle the drawn panes History, Files and the right pane, skipping hidden ones; `shift+tab` walks the cycle backwards |
 | `H` | hide or show the History pane in the left column (remembered) |
 | `F` | hide or show the Files pane in the left column (remembered) |

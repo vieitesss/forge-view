@@ -1,0 +1,264 @@
+import { expect, test } from "bun:test";
+
+import { fullIssue, fullPR } from "../fixtures.ts";
+import { DIFF_TREE_SETTING } from "./diff-view.ts";
+import { move, release } from "./mouse-testing.ts";
+import { commit, HEAD } from "./history-testing.ts";
+import { changed, context, detail, holdsKeys, manyFiles, show, type Page } from "./item-view-testing.ts";
+import { palette } from "./palette.ts";
+import { PRINTABLE } from "./printable.ts";
+
+/** In the order the tree draws them: folders first, each by name. */
+const PATHS = ["docs/guide.md", "src/app/alpha.ts", "src/app/beta.ts", "src/lib/alto.ts", "readme.md"];
+
+const put = (page: Page, paths: readonly string[] = PATHS): void => {
+  page.store.track("acme/busy");
+  const files = paths.map((path) => changed(path, context(2)));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files, commits: [commit(HEAD)] }));
+  page.text();
+};
+
+const jumpPage = (columns = 120): Page => {
+  const page = show({ columns });
+  put(page);
+  return page;
+};
+
+/** The Files pane's rows as drawn, `>` before the one the cursor bands. */
+const files = (page: Page): string[] => {
+  const lines = page.screen();
+  const top = lines.findIndex((line) => line.includes("4 Files"));
+  const left = lines[top]!.search(/[┌┏]/u);
+  const width = lines[top]!.slice(left + 1).search(/[┐┓]/u);
+  const rows: string[] = [];
+  // The row under the title is the Diff's counts; the rows of the tree follow it.
+  for (let y = top + 2; y < lines.length && !/[└┗]/u.test(lines[y]![left] ?? ""); y += 1) {
+    const words = lines[y]!.slice(left + 1, left + 1 + width).replace(/\s*\+\d.*$/u, "").trimEnd();
+    if (words !== "") rows.push(`${page.app.cell(left + 1, y).bg === palette().focusBg ? ">" : " "}${words}`);
+  }
+  return rows;
+};
+
+const cursorOn = (page: Page): string => files(page).find((row) => row.startsWith(">"))?.slice(1).trim() ?? "";
+
+const footer = (page: Page): string => page.screen().at(-1)!.trim();
+
+/** Closes the folder `downs` rows from the tree's top, one after another. */
+const fold = (page: Page, ...downs: number[]): void => {
+  page.app.press("4");
+  for (const down of downs) {
+    page.app.press("g");
+    page.app.press("g");
+    for (let i = 0; i < down; i += 1) page.app.press("j");
+    page.app.press("space");
+  }
+  page.app.press("g");
+  page.app.press("g");
+  page.text();
+};
+
+test("; puts the keys on Files and typing moves the cursor to the first file whose name starts so", () => {
+  const page = jumpPage();
+  page.app.press(";");
+  page.app.type("AL");
+  expect(cursorOn(page)).toBe("alpha.ts");
+  expect(footer(page)).toStartWith("Jump: AL · 1 of 2");
+  // A name's start, never a folder's or the middle of a name.
+  page.app.press("backspace");
+  page.app.press("backspace");
+  page.app.type("ta");
+  expect(footer(page)).toStartWith("Jump: ta · no match");
+});
+
+test("only the closed folders that hold the match open, and close again when the jump leaves them", () => {
+  const page = jumpPage();
+  // `src/app/`, `src/lib/` and then `src/`, so all three are closed.
+  fold(page, 3, 4, 2);
+  const closed = files(page).map((row) => row.slice(1));
+  page.app.press(";");
+  page.app.type("be");
+  expect(cursorOn(page)).toBe("beta.ts");
+  expect(files(page).join("\n")).toContain("▸ lib/");
+  page.app.press("backspace");
+  page.app.press("backspace");
+  expect(files(page).map((row) => row.slice(1))).toEqual(closed);
+  expect(cursorOn(page)).toContain("docs/");
+  page.app.type("alt");
+  expect(cursorOn(page)).toBe("alto.ts");
+  expect(files(page).join("\n")).toContain("▸ app/");
+  // With no match the cursor and the folders stay.
+  page.app.type("z");
+  expect(cursorOn(page)).toBe("alto.ts");
+  page.app.press("escape");
+  expect(files(page).map((row) => row.slice(1))).toEqual(closed);
+});
+
+test("esc puts back the focus, the cursor and the folders, and hides Files again if ; showed it", () => {
+  const page = jumpPage();
+  page.app.press("4");
+  page.app.press("j");
+  page.app.press("1");
+  page.app.press("F");
+  const before = page.text();
+  page.app.press(";");
+  page.app.type("be");
+  expect(cursorOn(page)).toBe("beta.ts");
+  page.app.press("escape");
+  expect(page.text()).toBe(before);
+});
+
+test("; does nothing on an Issue", () => {
+  const page = show({ number: 9 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 9, detail(fullIssue("acme/busy", 9)));
+  const before = page.text();
+  page.app.press(";");
+  expect(page.text()).toBe(before);
+});
+
+test("ctrl-n and ↓ go to the next match, ctrl-p and ↑ to the previous one, round the ends", () => {
+  const page = jumpPage();
+  page.app.press(";");
+  page.app.type("al");
+  for (const [key, name, at] of [["ctrl+n", "alto.ts", 2], ["down", "alpha.ts", 1], ["up", "alto.ts", 2], ["ctrl+p", "alpha.ts", 1]] as const) {
+    page.app.press(key);
+    expect(cursorOn(page)).toBe(name);
+    expect(footer(page)).toStartWith(`Jump: al · ${at} of 2`);
+  }
+});
+
+test("enter ends the jump and does what enter does on the match in Files", () => {
+  const page = jumpPage();
+  page.app.press(";");
+  page.app.type("zz");
+  const before = page.text();
+  page.app.press("enter");
+  expect(page.text()).toBe(before);
+  for (let i = 0; i < 2; i += 1) page.app.press("backspace");
+  page.app.type("be");
+  page.app.press("enter");
+  expect(footer(page)).not.toContain("Jump:");
+  // The Diff at that file, with the keys on it.
+  expect(holdsKeys(page, "3 Diff")).toBe(true);
+  expect(page.text()).toContain("▾ src/app/beta.ts");
+  expect(cursorOn(page)).toBe("");
+});
+
+test("the jump holds every printable key, and no other key or the mouse reaches the page", () => {
+  const page = jumpPage(200);
+  page.app.press(";");
+  page.app.type(PRINTABLE);
+  expect(footer(page)).toContain(PRINTABLE.trim());
+  const before = page.text();
+  for (const key of ["tab", "left", "right", "home", "ctrl+d", "ctrl+t", "alt+f", "ctrl+o"]) page.app.press(key);
+  move(page, "press", { x: 60, y: 10 });
+  release(page, { x: 60, y: 10 });
+  expect(page.text()).toBe(before);
+  expect(page.mouse.at(-1)).toBe(false);
+  page.app.press("escape");
+  expect(page.mouse.at(-1)).toBe(true);
+});
+
+test("a paste types its text as Search's query takes one, and a line break in it is never enter", () => {
+  const page = jumpPage();
+  page.app.press(";");
+  // Framed as a paste by the terminal, then the same bytes arriving unframed.
+  page.app.input("\x1b[200~be\r\nta\tx\x1b[201~");
+  expect(footer(page)).toStartWith("Jump: be ta x · no match");
+  page.app.press("escape");
+  page.app.press(";");
+  page.app.input("be\r");
+  expect(footer(page)).toStartWith("Jump: be  · no match");
+});
+
+test("ctrl-c stays the app's while the jump is open", () => {
+  const page = jumpPage();
+  page.app.press(";");
+  page.app.press("ctrl+c");
+  expect(page.quits).toEqual([true]);
+});
+
+test("the footer gives up its keys, then the start of the text, and keeps the count", () => {
+  const typed = (columns: number, text: string): string => {
+    const page = jumpPage(columns);
+    page.app.press(";");
+    page.app.type(text);
+    return footer(page);
+  };
+  expect(typed(50, "al")).toBe("Jump: al · 1 of 2 · enter open · esc cancel");
+  expect(typed(30, "al")).toBe("Jump: al · 1 of 2 · esc cancel");
+  expect(typed(20, "al")).toBe("Jump: al · 1 of 2");
+  expect(typed(30, "abcdefghijklmnopqrstuvwxyz")).toBe("Jump: …opqrstuvwxyz · no match");
+  expect(typed(16, "abcdefghij")).toBe("…ghij · no match");
+});
+
+test("a refresh keeps the text and finds the match, and what esc puts back, by their paths", () => {
+  const page = jumpPage();
+  // The cursor on `readme.md`, with `src/lib/` closed.
+  fold(page, 6);
+  page.app.press("G");
+  page.app.press(";");
+  page.app.type("alt");
+  expect(cursorOn(page)).toBe("alto.ts");
+  // Two files arrive above it, one of them a match of `al` but not of `alt`.
+  put(page, ["docs/a.md", "src/app/albatross.ts", ...PATHS]);
+  expect(cursorOn(page)).toBe("alto.ts");
+  expect(footer(page)).toStartWith("Jump: alt · 1 of 1");
+  page.app.press("escape");
+  expect(cursorOn(page)).toBe("readme.md");
+  expect(files(page).join("\n")).toContain("▸ lib/");
+  expect(files(page).join("\n")).toContain("▾ app/");
+});
+
+test("a match a refresh takes away gives way to the first one left", () => {
+  const page = jumpPage();
+  page.app.press(";");
+  page.app.type("al");
+  put(page, PATHS.filter((path) => path !== "src/app/alpha.ts"));
+  expect(cursorOn(page)).toBe("alto.ts");
+  expect(footer(page)).toStartWith("Jump: al · 1 of 1");
+});
+
+test("the jump ends when Files goes away", () => {
+  const hidden = jumpPage();
+  hidden.app.press(";");
+  hidden.store.putSetting(DIFF_TREE_SETTING, "hidden");
+  expect(footer(hidden)).not.toContain("Jump:");
+  // A page too short to draw any pane.
+  const short = jumpPage();
+  short.app.press(";");
+  short.app.resize(120, 5);
+  expect(footer(short)).not.toContain("Jump:");
+  short.app.resize(120, 30);
+  expect(footer(short)).not.toContain("Jump:");
+});
+
+test("; works from the History and the patch, and esc gives each its keys back", () => {
+  const page = jumpPage();
+  for (const [reach, title] of [[["2"], "2 History"], [["3"], "3 Diff"], [["1", "H", "F"], "1 Overview"]] as const) {
+    for (const key of reach) page.app.press(key);
+    const before = page.text();
+    page.app.press(";");
+    expect(holdsKeys(page, "4 Files")).toBe(true);
+    page.app.press("escape");
+    expect(page.text()).toBe(before);
+    expect(holdsKeys(page, title)).toBe(true);
+  }
+});
+
+test("esc puts back the view, one the wheel moved included", () => {
+  const page = show({ rows: 24 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files: [...manyFiles(30), changed("zebra.ts", context(2))], commits: [commit(HEAD)] }));
+  page.text();
+  page.app.press("4");
+  // Three wheel reports down over the tree, away from the cursor's row.
+  const top = page.screen().findIndex((line) => line.includes("4 Files"));
+  for (let i = 0; i < 3; i += 1) page.app.input(`\x1b[<65;5;${top + 4}M`);
+  const before = page.text();
+  page.app.press(";");
+  page.app.type("zeb");
+  expect(cursorOn(page)).toBe("zebra.ts");
+  page.app.press("escape");
+  expect(page.text()).toBe(before);
+});

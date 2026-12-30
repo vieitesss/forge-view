@@ -7743,3 +7743,156 @@ test("a click on the row Code's Files cursor is on makes its view follow the cur
   screen.app.resize(150, 14);
   expect(screen.text()).toContain("f08.ts");
 });
+
+const JUMP_PATHS = ["docs/guide.md", "src/app/alpha.ts", "src/app/beta.ts", "src/lib/alto.ts", "README.md"];
+const JUMP_SHA = "c".repeat(40);
+
+/** The Code tab over a cached tree, whose folders start closed, and one commit with its files. */
+const jumpCode = async (body = "Cached body."): Promise<Screen> => {
+  const readme = readmeOf(`# Cached README\n\n${body}`, "README.md");
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  store.putCommitHistory("acme/busy", {
+    sha: CODE_SHA,
+    nextCursor: null,
+    commits: [
+      {
+        oid: JUMP_SHA,
+        abbreviatedOid: "ccccccc",
+        headline: "Only subject",
+        author: "grace",
+        committedDate: "2026-11-30T23:58:00.000Z",
+        url: `https://github.com/acme/busy/commit/${JUMP_SHA}`,
+        message: "Only subject",
+        pullRequest: null,
+      },
+    ],
+  });
+  store.putCommitFiles("acme/busy", JUMP_SHA, {
+    files: ["lib/first.ts", "lib/second.ts"].map((path) => ({ path, additions: 1, deletions: 0, patch: `@@ -1,1 +1,1 @@\n+in ${path}` })),
+    parent: null,
+  });
+  store.putBlobContents("acme/busy", "src/app/beta.ts-sha", { kind: "text", text: "beta body\n" });
+  return openCode(branchTransport({ requests: [], head: BRANCH_HEAD }), {
+    columns: 120,
+    rows: 30,
+    store,
+    cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: treeOf(JUMP_PATHS) } },
+  });
+};
+
+/** The Code tab Files pane's rows as drawn, `>` before the one the cursor bands. */
+const jumpRows = (screen: Screen): string[] => {
+  const lines = screen.screen();
+  const top = lines.findIndex((line) => line.includes("F Files"));
+  const left = lines[top]!.search(/[┌┏]/u);
+  const width = lines[top]!.slice(left + 1).search(/[┐┓]/u);
+  const rows: string[] = [];
+  for (let y = top + 1; y < lines.length && !/[└┗]/u.test(lines[y]![left] ?? ""); y += 1) {
+    const words = lines[y]!.slice(left + 1, left + 1 + width).replace(/\s*\+\d.*$/u, "").trimEnd();
+    if (words !== "") rows.push(`${screen.app.cell(left + 1, y).bg === palette().focusBg ? ">" : " "}${words}`);
+  }
+  return rows;
+};
+
+const jumpCursor = (screen: Screen): string => jumpRows(screen).find((row) => row.startsWith(">"))?.slice(1).trim() ?? "";
+
+const jumpFooter = (screen: Screen): string => screen.screen().at(-1)!.trim();
+
+test("; on Code opens the closed folders that hold the match, and enter opens the file", async () => {
+  const screen = await jumpCode();
+  screen.press(";");
+  screen.type("be");
+
+  expect(jumpFooter(screen)).toStartWith("Jump: be · 1 of 1");
+  expect(jumpCursor(screen)).toBe("beta.ts");
+  expect(jumpRows(screen).join("\n")).toContain("▸ lib/");
+  expect(screen.mouse.at(-1)).toBe(false);
+
+  expect(screen.press("enter")).toContain("beta body");
+  expect(jumpFooter(screen)).not.toContain("Jump:");
+
+  // From the History over an open file, as `gf` would.
+  screen.press("g");
+  screen.press("h");
+  screen.press(";");
+  screen.type("al");
+  expect(jumpCursor(screen)).toBe("alpha.ts");
+});
+
+test("the Code tab's jump ignores a click, the wheel and a press on the divider", async () => {
+  const screen = await jumpCode(Array.from({ length: 60 }, (_, at) => `para ${at}`).join("\n\n"));
+  screen.press(";");
+  const before = screen.text();
+
+  clickOn(screen, "H History");
+  expect(screen.text()).toBe(before);
+  wheelDown(screen, "para 3");
+  expect(screen.text()).toBe(before);
+  const edge = codeDivider(screen);
+  screen.app.input(`\x1b[<0;${edge};10M`);
+  screen.app.input(`\x1b[<32;${edge + 4};10M`);
+  expect(screen.text()).toBe(before);
+});
+
+test("esc on Code puts the folders back and hides Files again when ; showed it", async () => {
+  const screen = await jumpCode();
+  screen.press("F");
+  const before = screen.text();
+  screen.press(";");
+  screen.type("be");
+  expect(jumpCursor(screen)).toBe("beta.ts");
+
+  screen.press("escape");
+
+  expect(screen.text()).toBe(before);
+  expect(screen.press("F")).toContain("▸ src/");
+});
+
+test("; over an open commit moves in that commit's tree", async () => {
+  const screen = await jumpCode();
+  for (const key of ["g", "h", "enter", ";"]) screen.press(key);
+  screen.type("se");
+
+  expect(jumpCursor(screen)).toBe("second.ts");
+  screen.press("enter");
+  expect(jumpFooter(screen)).not.toContain("Jump:");
+  expect(screen.text()).toMatch(/┏[^\n]*commit ccccccc/u);
+});
+
+test("the Code tab's jump ends when the repository's Files go, and the PRs tab takes no ;", async () => {
+  const screen = await jumpCode();
+  expect(screen.press(";")).toContain("Jump:");
+  screen.store.untrack("acme/busy");
+  expect(screen.text()).toContain("not tracked");
+  expect(jumpFooter(screen)).not.toContain("Jump:");
+
+  const tabs = await jumpCode();
+  const before = tabs.press("2");
+  expect(tabs.press(";")).toBe(before);
+});
+
+test("a new head in the middle of the Code tab's jump folds its new folders, and esc keeps the old folds", async () => {
+  const current = { sha: CODE_SHA };
+  const server = headServer(current);
+  const readme = readmeOf("# Old\n\nOld body.", "README.md", CODE_SHA);
+  const screen = await liveCode(branchTransport(server), {
+    columns: 120,
+    rows: 30,
+    cached: { head: BRANCH_HEAD, readme, trees: { [CODE_SHA]: treeOf(JUMP_PATHS) } },
+  });
+  // `docs/` open and the cursor on its file, the other folders closed.
+  for (const key of ["g", "f", "l", "j"]) screen.press(key);
+  screen.press(";");
+  screen.type("alt");
+  expect(jumpCursor(screen)).toBe("alto.ts");
+
+  await advanceHead(screen, server, current, ["aaa/new.ts", "src/app/albatross.ts", ...JUMP_PATHS]);
+
+  expect(jumpCursor(screen)).toBe("alto.ts");
+  expect(jumpFooter(screen)).toStartWith("Jump: alt · 1 of 1");
+  expect(jumpRows(screen).join("\n")).toContain("▸ aaa/");
+  screen.press("escape");
+  expect(jumpCursor(screen)).toBe("guide.md");
+  expect(jumpRows(screen).join("\n")).toMatch(/▸ aaa\/[^]*▾ docs\/[^]*▸ src\//u);
+});

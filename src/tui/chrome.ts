@@ -58,7 +58,7 @@ export function heldNoticeWords(notice: Notice | null): string | null {
 const WARNING_DISMISSES = " · any key dismisses";
 
 /** What the footer puts between its keys. Every screen joins its own entries with it too. */
-const SEPARATOR = " · ";
+export const SEPARATOR = " · ";
 
 /** The top bar: where the owner is, as `Home › owner/name › #314`, and how old the data is. A `mark`
  * the app keeps at the right of both — `debug` while Debug mode is on — stands before the corner, so

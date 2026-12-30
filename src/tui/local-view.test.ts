@@ -14,7 +14,7 @@ import { COMPOSER_LINE } from "./composer.ts";
 import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, DIFF_VIEW_SETTING } from "./diff-view.ts";
 import { LOCAL_HISTORY_SETTING, openLocalBranch } from "./local-view.ts";
 import { drag, selected } from "./mouse-testing.ts";
-import { LIGHT, usePalette } from "./palette.ts";
+import { LIGHT, palette, usePalette } from "./palette.ts";
 import { searchScreen } from "./search-screen.ts";
 import type { ItemOpener, Screen } from "./screen.ts";
 
@@ -1783,4 +1783,29 @@ test("a click moves the keys and the cursor on each pane, and a second click ope
   tui.app.press("enter");
   expect(twice).not.toBe(once);
   expect(await tui.text()).toBe(twice);
+});
+
+test("; jumps to a file by name on the Local branch page, esc puts the page back and enter opens it", async () => {
+  const tui = show({ columns: 120, rows: 30 });
+  await tui.waitFor("README.md");
+  await loaded(tui);
+  const before = await tui.text();
+  tui.app.press(";");
+  tui.app.type("thr");
+  expect((await tui.text()).split("\n").at(-1)).toContain("Jump: thr · 1 of 1");
+  // The terminal has the mouse back while the jump is open.
+  expect(tui.top().wantsMouse?.()).toBe(false);
+  tui.app.press("escape");
+  expect(await tui.text()).toBe(before);
+  expect(tui.top().wantsMouse?.()).toBe(true);
+  tui.app.press(";");
+  tui.app.type("thr");
+  tui.app.press("enter");
+  const opened = await tui.text();
+  expect(opened).not.toContain("Jump:");
+  expect(holdsKeys(opened, "3 Diff")).toBe(true);
+  // The patch's cursor is on that file's header.
+  const lines = opened.split("\n");
+  const y = lines.findIndex((line) => line.includes("▾ three.txt"));
+  expect(tui.app.cell(lines[y]!.indexOf("▾ three.txt"), y).bg).toBe(palette().focusBg);
 });

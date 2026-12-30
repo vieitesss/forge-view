@@ -31,6 +31,7 @@ import {
   diffSections,
   clickPatch,
   clickTree,
+  jumpFiles,
   diffTop,
   drawDiffPanes,
   forgetDiff,
@@ -50,6 +51,7 @@ import {
   type HistoryTab,
   type LocalHistoryScope,
 } from "./history-tab.ts";
+import { createFileJump } from "./file-jump.ts";
 import { wheelView } from "./follow.ts";
 import { markdownLines, type Lay } from "./markdown.ts";
 import { noteActions } from "./note-actions.ts";
@@ -332,6 +334,18 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
 
   const diffNotes = noteActions(store, subject, () => store.trackedRepositories().includes(repoId));
 
+  /** `;` over Files: the tree it searches is the one the Diff draws, the last one while a read of the
+   * branch is under way. */
+  const jump = createFileJump({
+    column,
+    files: () => {
+      const branch = findBranch();
+      if (branch === null) return null;
+      const view = files === null ? diffView : diffFor(branch, files);
+      return view === null ? null : jumpFiles(view);
+    },
+  });
+
   /** The Diff's view of this scope's files, rebuilt only when the scope, the head, the anchors or the
    * files move, and then with the owner's place in it kept; its own choices are remembered the way the Item page remembers them. */
   function diffFor(branch: LocalBranch, shown: readonly ChangedFile[]): DiffView {
@@ -420,12 +434,13 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     const entries: HelpEntry[] = [
       ["1 2 3 4", "right pane 1/3, left pane 2/4"],
       ["go gh gd gf", "the same panes"],
+      [";", "as gf, then type a file name's start to jump to it"],
       ["tab / shift+tab", "walk the History, Files and right pane"],
       ["H", "show or hide the History pane (remembered)"],
       ["F", "show or hide the Files pane (remembered)"],
       ["a", "show All changes in the Diff"],
     ];
-    if (column) entries.splice(5, 0, ["< > =", "resize the left column / reset its share (remembered)"], ...MOUSE_HELP);
+    if (column) entries.splice(6, 0, ["< > =", "resize the left column / reset its share (remembered)"], ...MOUSE_HELP);
     return { name: "Local branch page", entries };
   };
 
@@ -530,6 +545,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     };
 
     column.settleFocus();
+    jump.sync();
     const hasFiles = branch !== null;
     column.forgetPanes();
     const layout = column.columnOf(rect);
@@ -570,6 +586,12 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     const branch = findBranch();
     ensureLoaded(branch);
     column.settleFocus();
+
+    // An open File jump takes the page's keys; the one it hands back is answered as any other.
+    if (jump.isOpen()) {
+      const answer = jump.key(input);
+      if (answer !== "page") return answer === "taken";
+    }
 
     // The composer stands over the whole pane and takes every key, the page's numbers, `a`, `R`
     // and `g` chords included, so nothing typed into a Note's body moves the page under it.
@@ -612,6 +634,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     if (plain && input.text === "2") return column.focusLeft("history");
     if (plain && input.text === "3") return focusRight();
     if (plain && input.text === "4") return column.focusLeft("files");
+    if (plain && alone && input.text === ";") return jump.start();
     if (column.paneKey(input, frame)) return true;
     if (plain && alone && input.text === "R") {
       invalidate();
@@ -661,6 +684,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     draw,
     key,
     forgetMouse: () => column.forgetMouse(),
+    footer: (columns) => jump.footer(columns),
     hints: () =>
       column.focus === "history" ? LOCAL_HISTORY_HINTS : DIFF_HINTS,
     encode: () => {
@@ -681,7 +705,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       const columnKeys = column.columnShown();
       return column.focus === "history" ? historyHelp(columnKeys) : diffHelp(columnKeys);
     },
-    wantsMouse: () => column.columnShown(),
+    wantsMouse: () => column.columnShown() && !jump.isOpen(),
     stop: () => {
       if (stopped) return;
       stopped = true;

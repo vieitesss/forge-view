@@ -102,6 +102,10 @@ _Avoid_: Links tab
 The box, opened over the Item page or the Preview on Home and the Repository view, that lists all of the focused Item's Labels.
 _Avoid_: Labels tab, tag window
 
+**File jump**:
+The text the owner types after `;` to move the cursor in Files to the file whose name starts with it, on the Item page, the Local branch page and the Code tab. It takes every printable key until `enter` opens the file or `esc` puts Files back as it was.
+_Avoid_: File search, filter, typeahead
+
 **Note**:
 A comment the owner or an agent writes in Forge View on a range of lines in a Diff, of a pull request or a Local branch, with the replies under it. A Note never reaches GitHub. It is open until the owner or an agent resolves it, and outdated once the lines at its Anchor no longer stand on the current version.
 _Avoid_: Comment (that is GitHub's), annotation, remark, review

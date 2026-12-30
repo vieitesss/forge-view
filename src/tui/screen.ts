@@ -160,9 +160,10 @@ export interface Screen {
   /**
    * The whole footer, when this screen says all of it: the app draws these words as they are and
    * appends nothing, not even the keys every screen answers. An open confirm asks its question and
-   * nothing else. Absent or null, the app draws `hints()` and the keys it keeps.
+   * nothing else. `columns` is the footer's width, for words that choose what to leave out. Absent or
+   * null, the app draws `hints()` and the keys it keeps.
    */
-  footer?(): string | null;
+  footer?(columns: number): string | null;
   /**
    * What the `?` box calls this screen in its title, as the tab row names it: `Keys on the Diff`.
    * A screen whose keys change with the tab it shows names the tab, not the screen.

@@ -489,6 +489,15 @@ const STATES: readonly State[] = [
   },
   // `c` over the Diff's patch opens the Note composer, which holds every key while it is open.
   { name: "the Note composer", reach: ["enter", "3", "j", "j", "c"], headings: ["Note composer"] },
+  // `;` puts the keys on Files and takes every printable key, `?` included, so it has no help of its own.
+  { name: "the File jump", reach: ["enter", ";", { typed: "o" }], headings: ["File jump"] },
+  {
+    name: "the File jump on the Code tab",
+    reach: ["r", ";", { typed: "s" }],
+    headings: ["File jump"],
+    // The jump holds the keys of the page under it.
+    covered: ["Everywhere", "Repository view", "Code", "Code, Files focused"],
+  },
 ];
 
 /** The keys that leave a screen by design: the doc's own words keep them out of what a screen
@@ -606,8 +615,8 @@ test("a key the footer lists is in the `?` too", async () => {
   const problems: string[] = [];
   for (const columns of [PREVIEW_MIN_COLUMNS - 1, 149, 150, 160]) {
     for (const state of STATES) {
-      // The composer takes `?` as text, so it has no help of its own.
-      if (state.headings.includes("Note composer")) continue;
+      // The composer and the File jump take `?` as text, so they have no help of their own.
+      if (state.headings.some((heading) => heading === "Note composer" || heading === "File jump")) continue;
       const tui = await reach(columns, state);
       const help = new Set((state.help ?? tui.top().help()).flatMap(({ entries }) => entries.flatMap(([shortcut]) => keys(shortcut))));
       for (const key of footerKeys(tui.screen().at(-1) ?? "")) {
@@ -655,7 +664,7 @@ const UNSEEN: ReadonlyMap<string, readonly string[]> = new Map([
   ["Repository view", ["p", "J", "K", "D", "U", "←", "→"]],
   ["Code, Files focused", ["h"]],
   ["Item page", ["p", "←", "→"]],
-  ["Local branch page", ["4", "gf", "F", "a"]],
+  ["Local branch page", ["4", "gf", ";", "F", "a"]],
 ]);
 
 test("every key the `?` offers is one the screen takes, and a page's own keys each do something", async () => {
