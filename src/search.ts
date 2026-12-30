@@ -97,7 +97,7 @@ export interface UntrackedRef {
 /** The open row first, then pull requests, issues, repositories and Local branches: the order the
  * picker shows them. */
 export interface SearchGroups {
-  /** The latest past queries, while nothing is typed. */
+  /** The past queries what is typed matches, latest first: drawn above everything it found. */
   past: string[];
   /** The Item a qualified reference names but Forge View does not hold: the picker's first row. */
   open: SearchOpenHit | null;
@@ -216,6 +216,13 @@ function openRow(index: SearchIndex, query: Query): SearchOpenHit | null {
   return { kind: "open", repo, number };
 }
 
+/** The latest past queries holding every word typed, less the one that is typed. */
+function pastQueries(index: SearchIndex, raw: string): string[] {
+  const typed = raw.trim();
+  const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
+  return (index.queries ?? []).filter((query) => query !== typed && containsAll(query, words)).slice(0, PAST_LIMIT);
+}
+
 /** The picker's rows: the past queries, the open row a reference names, then groups of at most `LIMIT`
  * hits. A clone path and the offer to track stand alone. */
 export function search(index: SearchIndex, raw: string): SearchGroups {
@@ -235,7 +242,7 @@ export function search(index: SearchIndex, raw: string): SearchGroups {
   if (isClonePath(path)) {
     return { ...empty, clone: { path, tracked: index.clones.includes(absolutePath(path)) } };
   }
-  if (!query.words.length) return { ...empty, past: (index.queries ?? []).slice(0, PAST_LIMIT) };
+  if (!query.words.length) return { ...empty, past: pastQueries(index, raw) };
   // A full `owner/name` that is no Tracked Repository says so, offers to track it, and shows nothing.
   const untracked = untrackedRef(index, query);
   if (untracked) return { ...empty, untracked };
@@ -264,7 +271,7 @@ export function search(index: SearchIndex, raw: string): SearchGroups {
     .map((each) => ({ kind: "local", repo: each.repo, branch: each.branch }));
 
   return {
-    past: [],
+    past: pastQueries(index, raw),
     open: openRow(index, query),
     clone: null,
     untracked: null,

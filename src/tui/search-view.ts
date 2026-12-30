@@ -137,7 +137,10 @@ function searchLines(groups: SearchGroups): SearchLine[] {
     for (const row of rows) lines.push({ kind: "row", row, index: index++ });
   };
   group("Past queries", groups.past.map((query) => ({ kind: "past", query })));
-  if (groups.open) lines.push({ kind: "row", row: groups.open, index: index++ });
+  if (groups.open) {
+    gap();
+    lines.push({ kind: "row", row: groups.open, index: index++ });
+  }
   for (const [label, hitsOf] of GROUP_LABELS) group(label, hitsOf(groups));
   return lines;
 }
@@ -147,9 +150,11 @@ export function searchRows(groups: SearchGroups): SearchRow[] {
   return searchLines(groups).flatMap((line) => (line.kind === "row" ? [line.row] : []));
 }
 
-/** The row the keys are on. */
+/** The row the keys are on: the one a key moved to, else the first result under the past queries, or
+ * the first past query when there are no results. */
 function cursorOf(state: SearchState, rows: readonly SearchRow[]): number {
-  return Math.max(0, Math.min(state.cursor ?? 0, rows.length - 1));
+  const first = rows.findIndex((row) => row.kind !== "past");
+  return Math.max(0, Math.min(state.cursor ?? first, rows.length - 1));
 }
 
 /** How many lines the groups take in the box, headings and the blank line between groups included:
@@ -272,7 +277,7 @@ export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, g
       ? "not tracked"
       : state.query.trim() === ""
         ? ""
-        : `${rows.length} results`;
+        : `${rows.length - groups.past.length} results`;
   const title = truncate("Search", borderRoom(rect, note).title);
   log?.open("query", rect, { bd: "s", ...(title ? { t: title } : {}), in: [0, 0, 0, 2] });
   const inner = drawFloatingBox(frame, rect, {
@@ -362,7 +367,9 @@ function drawResults(
   // One column for every Item's label and one for the rows' right-hand words, so titles line up.
   // A repository's name is longer and has no title beside it: it runs into the title's columns.
   const shown = lines.filter((line): line is Extract<SearchLine, { kind: "row" }> => line.kind === "row");
-  const labelWidth = Math.max(0, ...shown.filter((line) => line.row.kind !== "repo").map((line) => widthOf(labelOf(line.row))));
+  // A past query is the whole row, so it widens no column either.
+  const columned = shown.filter((line) => line.row.kind !== "repo" && line.row.kind !== "past");
+  const labelWidth = Math.max(0, ...columned.map((line) => widthOf(labelOf(line.row))));
   const rightWidth = Math.max(0, ...shown.map((line) => widthOf(rightOf(line.row, now))));
   const labelX = inner.x + 4;
   const endX = inner.x + inner.columns - rightWidth - 2;
