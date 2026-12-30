@@ -270,6 +270,19 @@ test("a refresh that ends the Selection ends the drag", () => {
   expect(selected(page)).toEqual([]);
 });
 
+test("a refresh that moves the lines before the pointer leaves the pressed one ends the drag", () => {
+  const page = diffing();
+  move(page, "press", spot(page, "bravo"));
+
+  // The same line words now stand where `bravo` was pressed, one file up.
+  const files = [changed("0.ts", PATCH), changed("a.ts", PATCH)];
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files, commits: [commit(HEAD)] }));
+  page.screen();
+  move(page, "drag", spot(page, "delta"));
+
+  expect(selected(page)).toEqual([]);
+});
+
 test("a drag that starts in another pane, on the divider or with another button selects nothing", () => {
   const page = diffing();
   const divider = { x: spot(page, "┏").x - 1, y: spot(page, "charlie").y };

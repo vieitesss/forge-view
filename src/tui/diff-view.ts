@@ -655,26 +655,27 @@ export function clickPatch(view: DiffView, row: number): ClickedRow | null {
   release(view.diff);
   view.diff.held = on.whole;
   view.diff.cursor = on.line;
-  const lines = diffLines(view);
-  const drag = view.notes !== null && isCode(lines[on.line]!) ? { drag: lineDrag(on.line, lines[on.line]!) } : {};
-  return { row: JSON.stringify([on.line, lines.map(lineWords)]), again: "enter", ...drag };
+  const clicked = rowWords(view, on.line);
+  const drag = view.notes !== null && isCode(diffLines(view)[on.line]!) ? { drag: lineDrag(on.line, clicked) } : {};
+  return { row: clicked, again: "enter", ...drag };
 }
 
+/** The line `at` of the patch and every line there is: the same words only while no line has moved. */
+const rowWords = (view: DiffView, at: number): string => JSON.stringify([at, diffLines(view).map(lineWords)]);
+
 /**
- * A drag from the code line `from`, pressed on the pane's row `pressedRow`: once the pointer reaches
- * another line it holds the Selection `V` makes there, whose free end follows the pointer. A release
- * back on `from` leaves no Selection, as a click does.
+ * A drag from the code line `from`, `pressed` being its row's words at the press: once the pointer
+ * reaches another line it holds the Selection `V` makes there, whose free end follows the pointer. A
+ * release back on `from` leaves no Selection, as a click does.
  */
-function lineDrag(from: number, pressedLine: Line): RowDrag {
-  const words = JSON.stringify(lineWords(pressedLine));
+function lineDrag(from: number, pressed: string): RowDrag {
   let selecting = false;
   return (view, row, released) => {
     const under = view.onRows[clamp(row, view.onRows.length - 1)]?.line;
     if (under === undefined) return null;
     if (!selecting) {
       if (under === from) return "click";
-      const line = diffLines(view)[from];
-      if (line === undefined || JSON.stringify(lineWords(line)) !== words) return null;
+      if (rowWords(view, from) !== pressed) return null;
       view.diff.cursor = from;
       selecting = startSelection(view);
     }
