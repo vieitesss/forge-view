@@ -657,7 +657,7 @@ const UNSEEN: ReadonlyMap<string, readonly string[]> = new Map([
   ["Repository view", ["p", "J", "K", "D", "U", "←", "→"]],
   ["Code, Files focused", ["h"]],
   ["Item page", ["p", "←", "→"]],
-  ["Local branch page", ["4", "gf", "F", "a"]],
+  ["Local branch page", ["4", "gf", ";", "F", "a"]],
 ]);
 
 test("every key the `?` offers is one the screen takes, and a page's own keys each do something", async () => {

@@ -407,6 +407,7 @@ nothing is written to the settings until there is room.
 | Key | Action |
 |---|---|
 | `1`/`2`/`3`/`4`, `go`/`gh`/`gd`/`gf` | focus the right Diff (`1`/`go` or `3`/`gd`) or the left column's History or Files (`2`/`gh` or `4`/`gf`, showing the pane when hidden) |
+| `;` | start the File jump: put the keys on Files as `gf` does, then type the start of a file's name (see Item page, File jump) |
 | `tab` / `shift+tab` | cycle the drawn panes History, Files and the right pane, skipping hidden ones; `shift+tab` walks the cycle backwards |
 | `H` | hide or show the History pane in the left column (remembered) |
 | `F` | hide or show the Files pane in the left column (remembered) |
