@@ -61,11 +61,25 @@ const before = (page: FileJumpPage, { closed, scroll, rows }: JumpFiles): Before
   held: scroll.held === true,
 });
 
+/** Each tree's files in the order it draws them, listed once: a page that keeps its tree from key to
+ * key is not walked again for a repository's tens of thousands of files. */
+const listed = new WeakMap<JumpFiles["tree"], readonly { path: string; name: string }[]>();
+
+const filesOf = (tree: JumpFiles["tree"]): readonly { path: string; name: string }[] => {
+  let files = listed.get(tree);
+  if (files === undefined) {
+    files = treeRows(tree, new Set()).flatMap(({ node }) => (node.kind === "file" ? [{ path: node.path, name: node.name.toLowerCase() }] : []));
+    listed.set(tree, files);
+  }
+  return files;
+};
+
 /** The files whose own name starts with `text`, whatever its case, in the order the tree draws them. */
-const matchesOf = ({ tree }: JumpFiles, text: string): string[] =>
-  text === ""
-    ? []
-    : treeRows(tree, new Set()).flatMap(({ node }) => (node.kind === "file" && node.name.toLowerCase().startsWith(text.toLowerCase()) ? [node.path] : []));
+const matchesOf = ({ tree }: JumpFiles, text: string): string[] => {
+  if (text === "") return [];
+  const start = text.toLowerCase();
+  return filesOf(tree).flatMap(({ path, name }) => (name.startsWith(start) ? [path] : []));
+};
 
 /** The footer's keys, the first to go on a narrow terminal first. */
 const KEYS = ["ctrl-n ↓ next", "ctrl-p ↑ previous", "backspace erase", "enter open", "esc cancel"];
