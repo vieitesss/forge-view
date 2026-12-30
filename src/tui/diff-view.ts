@@ -27,7 +27,7 @@ import { buildTree, clamp, clickTreeRow, drawTreeRows, flip, markOf, treeKey as 
 import type { DiffScope } from "./diff-scope.ts";
 import { drawInked } from "./draw-ink.ts";
 import type { PaneRow, PaneSink } from "./encode.ts";
-import type { JumpFiles } from "./file-jump.ts";
+import { refold, type JumpFiles } from "./file-jump.ts";
 import { followedTop, release, type Followed } from "./follow.ts";
 import type { ClickedRow, RowDrag } from "./wide-page.ts";
 import { CONTINUED, FOLD } from "./icons.ts";
@@ -644,7 +644,16 @@ function treeRows(view: DiffView): TreeRow<DiffFile>[] {
 }
 
 /** The tree a File jump searches: the Diff's own, with the folds and the cursor its keys move. */
-export const jumpFiles = (view: DiffView): JumpFiles => ({ tree: fileTree(view), closed: view.closed, scroll: view.tree });
+export const jumpFiles = (view: DiffView): JumpFiles => {
+  const tree = fileTree(view);
+  return {
+    tree,
+    closed: view.closed,
+    scroll: view.tree,
+    rows: () => rowsOf(tree, view.closed),
+    fold: (folders) => void refold(view.closed, folders),
+  };
+};
 
 /** One tree row as the file writes it: a folder by its chain and whether it is folded, a file by its
  * whole path and the counts beside it, and how many of its Notes are still open. */

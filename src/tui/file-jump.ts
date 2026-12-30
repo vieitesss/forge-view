@@ -6,7 +6,7 @@ import { createTextEditing, widthOf, type Key } from "tui";
 
 import { tailOf } from "./cells.ts";
 import { SEPARATOR } from "./chrome.ts";
-import { clamp, treeRows, type TreeNode, type TreeScroll } from "./file-tree.ts";
+import { clamp, treeRows, type TreeNode, type TreeRow, type TreeScroll } from "./file-tree.ts";
 import { release } from "./follow.ts";
 import type { WideColumn, WidePane } from "./wide-page.ts";
 
@@ -15,9 +15,21 @@ const { edit: editText } = createTextEditing();
 /** The tree a page's Files draws, with the folds and the cursor its keys move. */
 export interface JumpFiles {
   tree: readonly TreeNode<unknown>[];
-  closed: Set<string>;
+  closed: ReadonlySet<string>;
   scroll: TreeScroll;
+  /** The rows Files draws now: the tree's, with closed folders left out. */
+  rows: () => readonly TreeRow<unknown>[];
+  /** Leaves `closed` as the folders that are closed. */
+  fold: (closed: readonly string[]) => void;
 }
+
+/** Closes `folders` of `closed` and opens every other, and says whether that changed it. */
+export const refold = (closed: Set<string>, folders: readonly string[]): boolean => {
+  if (folders.length === closed.size && folders.every((folder) => closed.has(folder))) return false;
+  closed.clear();
+  for (const folder of folders) closed.add(folder);
+  return true;
+};
 
 export interface FileJumpPage {
   column: Pick<WideColumn, "focus" | "filesShown" | "focusLeft" | "setFocus" | "setFilesShown">;
@@ -39,11 +51,11 @@ interface Before {
 /** What a key is to the jump: its own, the app's, or one the page answers as it would without it. */
 export type JumpAnswer = "taken" | "app" | "page";
 
-const before = (page: FileJumpPage, { tree, closed, scroll }: JumpFiles): Before => ({
+const before = (page: FileJumpPage, { closed, scroll, rows }: JumpFiles): Before => ({
   focus: page.column.focus,
   shown: page.column.filesShown(),
   closed: [...closed],
-  cursor: treeRows(tree, closed)[scroll.cursor]?.node.path ?? null,
+  cursor: rows()[scroll.cursor]?.node.path ?? null,
   at: scroll.cursor,
   top: scroll.top,
   held: scroll.held === true,
@@ -76,16 +88,14 @@ const jumpLine = (text: string, count: string, columns: number): string => {
 };
 
 /** Closes what the owner had closed, less the folders that hold `match`. */
-const fold = ({ closed }: JumpFiles, was: Before, match: string | null): void => {
-  closed.clear();
-  for (const folder of was.closed) if (!match?.startsWith(`${folder}/`)) closed.add(folder);
-};
+const fold = (files: JumpFiles, was: Before, match: string | null): void =>
+  files.fold(was.closed.filter((folder) => !match?.startsWith(`${folder}/`)));
 
 /** The folders, the cursor and the view as they stood when the jump started. */
 const restore = (files: JumpFiles, was: Before): void => {
-  const { tree, closed, scroll } = files;
+  const { scroll } = files;
   fold(files, was, null);
-  const rows = treeRows(tree, closed);
+  const rows = files.rows();
   const own = rows.findIndex((row) => row.node.path === was.cursor);
   scroll.cursor = own >= 0 ? own : clamp(was.at, rows.length - 1);
   scroll.top = Math.max(0, was.top + scroll.cursor - was.at);
@@ -107,7 +117,7 @@ export const createFileJump = (page: FileJumpPage) => {
     const { match } = jump;
     if (match === null) return restore(files, was);
     fold(files, was, match);
-    const row = treeRows(files.tree, files.closed).findIndex((each) => each.node.path === match);
+    const row = files.rows().findIndex((each) => each.node.path === match);
     if (row < 0) return;
     files.scroll.cursor = row;
     release(files.scroll);
