@@ -314,6 +314,14 @@ function holdingRow<T>(rows: readonly TreeRow<T>[], path: string): number | null
   return held;
 }
 
+/** What a File jump marks in the tree's file names. */
+export interface TreeMarks {
+  /** How many of `name`'s first characters matched, in whole characters; 0 marks nothing. */
+  length: (name: string) => number;
+  /** The path of the current match, whose mark is the stronger one. */
+  current: string | null;
+}
+
 /** What the caller draws beside a file's name in the tree: its counts on the right, and the text that
  * follows the name. `row` hears every row drawn, in drawn order. */
 export interface TreeSide<T> {
@@ -322,6 +330,8 @@ export interface TreeSide<T> {
   counts?: (frame: Frame, inner: Rect, y: number, node: FileNode<T>, tone: (input: StyleInput) => number) => number;
   /** The text that follows the file's name, counted against the room beside it (e.g. ` · 3`). */
   note?: (node: FileNode<T>) => string;
+  /** The File jump's marks while one is open. */
+  marks?: TreeMarks | null;
   /** Called for each row drawn, before it is painted. */
   row?: (node: TreeNode<T>, folded: boolean) => void;
 }
@@ -344,7 +354,7 @@ export function drawTreeRows<T>(
   side: TreeSide<T> = {},
 ): void {
   const { styles } = frame;
-  const { focusBg, markBg, tone: tones } = palette();
+  const { focusBg, markBg, selectBg, selectCursorBg, selectCursorInk, tone: tones } = palette();
   const band = styles.style({ bg: focusBg });
   const faint = styles.style({ bg: markBg });
 
@@ -381,8 +391,21 @@ export function drawTreeRows<T>(
     const pad = Math.min(2, room);
     // A file's open Notes follow its name, in what the counts on the right leave of the row.
     const mark = side.note?.(node) ?? "";
-    const name = truncateMiddle(node.name, Math.max(0, room - pad - widthOf(mark)));
+    const parts = cutMiddle(node.name, Math.max(0, room - pad - widthOf(mark)));
+    const name = parts.map((part) => part.text).join("");
     text(frame, x, at, " ".repeat(pad) + name, tone({ bold: on }), inner);
+    const matched = side.marks?.length(node.name) ?? 0;
+    if (matched > 0) {
+      const current = node.path === side.marks!.current;
+      const ink = current && selectCursorInk !== null ? { fg: selectCursorInk } : {};
+      const marked = styles.style({ bold: on, bg: current ? selectCursorBg : selectBg, ...ink });
+      // The matched characters are the name's first, drawn over wherever the cut kept them.
+      let column = x + pad;
+      for (const part of parts) {
+        if (part.from !== null && part.from < matched) text(frame, column, at, part.text.slice(0, matched - part.from), marked, inner);
+        column += widthOf(part.text);
+      }
+    }
     if (mark !== "") text(frame, x + pad + widthOf(name), at, mark, tone({ fg: tones.muted }), inner);
   });
 }

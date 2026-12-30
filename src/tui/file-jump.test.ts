@@ -262,3 +262,96 @@ test("esc puts back the view, one the wheel moved included", () => {
   page.app.press("escape");
   expect(page.text()).toBe(before);
 });
+
+/** What each Files row has marked: the text on a Selection's band, or `*` and it on the cursor's. */
+const marks = (page: Page): string[] => {
+  const { selectBg, selectCursorBg, selectCursorInk } = palette();
+  const lines = page.screen();
+  const top = lines.findIndex((line) => line.includes("4 Files"));
+  const left = lines[top]!.search(/[┌┏]/u);
+  const width = lines[top]!.slice(left + 1).search(/[┐┓]/u);
+  const found: string[] = [];
+  for (let y = top + 1; y < lines.length; y += 1) {
+    let plain = "";
+    let current = "";
+    for (let x = left + 1; x <= left + width; x += 1) {
+      const cell = page.app.cell(x, y);
+      if (cell.bg === selectBg) plain += cell.text;
+      if (cell.bg !== selectCursorBg) continue;
+      current += cell.text;
+      if (selectCursorInk !== null) expect(cell.fg).toBe(selectCursorInk);
+    }
+    if (plain !== "") found.push(plain);
+    if (current !== "") found.push(`*${current}`);
+  }
+  return found;
+};
+
+test("the typed text is marked in every match's name, apart on the current one, and follows each key", () => {
+  const page = jumpPage();
+  page.app.press(";");
+  expect(marks(page)).toEqual([]);
+  page.app.type("A");
+  expect(marks(page)).toEqual(["*a", "a"]);
+  page.app.type("L");
+  expect(marks(page)).toEqual(["*al", "al"]);
+  page.app.press("ctrl+n");
+  expect(marks(page)).toEqual(["al", "*al"]);
+  page.app.press("ctrl+p");
+  expect(marks(page)).toEqual(["*al", "al"]);
+  page.app.type("z");
+  expect(marks(page)).toEqual([]);
+  page.app.press("backspace");
+  expect(marks(page)).toEqual(["*al", "al"]);
+  page.app.press("escape");
+  expect(marks(page)).toEqual([]);
+  page.app.press(";");
+  page.app.type("be");
+  expect(marks(page)).toEqual(["*be"]);
+  // The rest of the row keeps the tree's band, and `enter` takes the mark away.
+  const y = page.screen().findIndex((line) => line.includes("beta.ts"));
+  const x = page.screen()[y]!.indexOf("beta.ts");
+  expect(page.app.cell(x + 2, y).bg).toBe(palette().focusBg);
+  page.app.press("enter");
+  expect(marks(page)).toEqual([]);
+});
+
+test("a folder is never marked, and a closed one stays closed", () => {
+  const page = show({ columns: 120 });
+  put(page, ["apps/one.ts", "lib/apple.ts", "api.ts"]);
+  fold(page, 0);
+  page.app.press(";");
+  page.app.type("ap");
+  // `lib/apple.ts` and `api.ts`, never the folder `apps/`.
+  expect(marks(page)).toEqual(["*ap", "ap"]);
+  expect(files(page).join("\n")).toContain("▸ apps/");
+  expect(files(page).join("\n")).toContain("▾ lib/");
+});
+
+test("wide characters, accents and emoji are marked whole", () => {
+  const page = show({ columns: 120 });
+  put(page, ["e\u0301tude.ts", "👩‍💻.md", "漢字.md"]);
+  for (const [typed, marked] of [["漢", "漢"], ["e", "e\u0301"], ["👩", "👩‍💻"]] as const) {
+    page.app.press(";");
+    page.app.type(typed);
+    expect(marks(page)).toEqual([`*${marked}`]);
+    page.app.press("escape");
+  }
+});
+
+test("a cut name marks only the matched characters still drawn", () => {
+  const page = show({ columns: 120 });
+  const name = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz.ts";
+  put(page, [name]);
+  page.app.press(";");
+  page.app.type("ab");
+  expect(marks(page)).toEqual(["*ab"]);
+  const drawn = files(page)[0]!.slice(1).trim();
+  const [head, tail] = drawn.split("…") as [string, string];
+  // Typed past the head: the ellipsis and the tail stay unmarked.
+  page.app.type(name.slice(2, head.length + 3));
+  expect(marks(page)).toEqual([`*${head}`]);
+  // The whole name typed marks both ends, never the ellipsis.
+  page.app.type(name.slice(head.length + 3));
+  expect(marks(page)).toEqual([`*${head}${tail}`]);
+});
