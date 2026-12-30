@@ -666,6 +666,21 @@ test("`x` asks for `y`, and then untracks the repository through the store", asy
   expect(text).not.toContain("Untrack acme/busy?");
 });
 
+test("untracking a repository ends a `ctrl-r` walk, so its queries are not recalled from it", async () => {
+  const tui = await busy();
+  tui.store.track("acme/other");
+  tui.store.rememberQuery("Epic", "acme/busy");
+  tui.store.rememberQuery("acme", "acme/other");
+  await tui.press("/");
+  expect(queryRow(await tui.press("ctrl+r"))).toBe("acme▉");
+  await tui.press("tab");
+  expect(await tui.press("x")).toContain("Untrack acme/busy? y/n");
+  await tui.press("y");
+
+  expect(queryRow(await tui.press("ctrl+r"))).toBe("acme");
+  expect(queryRow(await tui.press("ctrl+r"))).toBe("acme");
+});
+
 test("a path query offers to track its clone, and enter tracks its repository first and keeps Search open", async () => {
   const repo = tempRepo();
   let reached!: () => void;

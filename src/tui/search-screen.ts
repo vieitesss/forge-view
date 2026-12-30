@@ -268,6 +268,8 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
       if (!(plain && input.text === "y" && input.alone)) return true;
       if (asked.kind === "clone") return untrackCloneAt(asked.target);
       untrack(deps.store, asked.target);
+      // The repository's queries went with it: a walk under way still holds them, so it ends.
+      state = { ...state, recall: null };
       deps.redraw();
       return true;
     }
