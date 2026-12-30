@@ -491,6 +491,13 @@ const STATES: readonly State[] = [
   { name: "the Note composer", reach: ["enter", "3", "j", "j", "c"], headings: ["Note composer"] },
   // `;` puts the keys on Files and takes every printable key, `?` included, so it has no help of its own.
   { name: "the File jump", reach: ["enter", ";", { typed: "o" }], headings: ["File jump"] },
+  {
+    name: "the File jump on the Code tab",
+    reach: ["r", ";", { typed: "s" }],
+    headings: ["File jump"],
+    // The jump holds the keys of the page under it.
+    covered: ["Everywhere", "Repository view", "Code", "Code, Files focused"],
+  },
 ];
 
 /** The keys that leave a screen by design: the doc's own words keep them out of what a screen

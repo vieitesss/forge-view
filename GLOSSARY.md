@@ -103,7 +103,7 @@ The box, opened over the Item page or the Preview on Home and the Repository vie
 _Avoid_: Labels tab, tag window
 
 **File jump**:
-The text the owner types after `;` to move the cursor in Files to the file whose name starts with it, on the Item page and the Local branch page. It takes every printable key until `enter` opens the file or `esc` puts Files back as it was.
+The text the owner types after `;` to move the cursor in Files to the file whose name starts with it, on the Item page, the Local branch page and the Code tab. It takes every printable key until `enter` opens the file or `esc` puts Files back as it was.
 _Avoid_: File search, filter, typeahead
 
 **Note**:

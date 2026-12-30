@@ -146,9 +146,9 @@ export const createFileJump = (page: FileJumpPage) => {
     jump = null;
   };
 
-  /** Brings the jump up to the page as it is now: a page with no Files left to show ends it. */
+  /** Brings the jump up to the page as it is now: a page with no Files left ends it. */
   const sync = (): void => {
-    if (jump !== null && !page.column.filesShown()) close();
+    if (jump !== null && (!page.column.filesShown() || page.files() === null)) close();
     show();
   };
 

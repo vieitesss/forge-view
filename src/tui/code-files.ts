@@ -7,6 +7,7 @@ import { commitTree } from "../commit-tree.ts";
 import type { CommitTree, TreeEntry } from "../github/index.ts";
 import { drawPane, drawPaneMarks, drawWord, paneTitleWords, type TabTitle } from "./chrome.ts";
 import type { PaneSink } from "./encode.ts";
+import { refold, type JumpFiles } from "./file-jump.ts";
 import { followedTop, release, wheelView } from "./follow.ts";
 import { buildTree, clamp, clickTreeRow, drawTreeRows, markOf, treeKey, treeRows, type TreeNode, type TreeRow, type TreeScroll } from "./file-tree.ts";
 import { createFirstRead, type CommitReadDeps } from "./first-read.ts";
@@ -77,6 +78,8 @@ export interface CodeFiles {
   draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null, focused?: boolean): void;
   /** Scrolls the rows, and leaves the cursor on its own. */
   wheel(ticks: number): void;
+  /** The loaded tree as a File jump searches it, or null while none is loaded. */
+  jumpFiles(): JumpFiles | null;
   /** Moves the cursor to the tree row drawn `row` rows down the pane; null when none is there. */
   click(row: number): ClickedRow | null;
   /** Applies the tree's keys; `open` hears a file's `enter` or `l`. False when it is not one of them. */
@@ -210,6 +213,21 @@ export function createCodeFiles(deps: CommitReadDeps): CodeFiles {
     return true;
   }
 
+  function jumpFiles(): JumpFiles | null {
+    const shown = loaded;
+    if (shown === null) return null;
+    return {
+      tree: shown.tree,
+      closed: shown.closed,
+      scroll: shown.scroll,
+      rows: () => shown.rows,
+      // The jump asks on every draw: the rows are listed again only when the folds move.
+      fold: (folders) => {
+        if (refold(shown.closed, folders)) shown.rows = treeRows(shown.tree, shown.closed);
+      },
+    };
+  }
+
   /** Keeps the tree's cursor in sight and its page a half-screen of the rows drawn. */
   function settleTree(loaded: LoadedTree, height: number): void {
     const last = Math.max(0, loaded.rows.length - 1);
@@ -284,6 +302,7 @@ export function createCodeFiles(deps: CommitReadDeps): CodeFiles {
     retry,
     clear,
     draw,
+    jumpFiles,
     wheel: (ticks) => {
       if (loaded !== null) wheelView(loaded.scroll, ticks);
     },

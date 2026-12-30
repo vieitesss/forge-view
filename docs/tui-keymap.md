@@ -177,6 +177,7 @@ commit as it was. The tree's width is the one the Item page and the Diff remembe
 | `gh` | focus the History list, showing it when hidden |
 | `F` | show or hide the Files pane (remembered); showing it from the rail restores the divider |
 | `gf` | focus the Files tree, showing it when hidden |
+| `;` | start the File jump: put the keys on Files as `gf` does, then type the start of a file's name (see Item page, File jump); over an open commit it moves in that commit's tree |
 | `go` / `gd` | focus the README, open file or commit Diff |
 | `tab` / `shift+tab` | while the left column shows, switch focus between History, Files and the README, open file or commit Diff, skipping hidden panes; on the rail it does nothing |
 | `<` / `>` / `=` | while the left column shows, narrow the left column by 4 columns, widen it by 4 columns, or reset it to its share (remembered; not on the rail) |

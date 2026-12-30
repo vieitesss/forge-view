@@ -18,8 +18,9 @@ import { createCodeFiles, FILES_TITLE } from "./code-files.ts";
 import { createCodeHistory, HISTORY_TITLE } from "./code-history.ts";
 import { drawCommitRow, layoutCommitSection, toggleCommitSection } from "./commit-info.ts";
 import { diffOwns } from "./diff-keys.ts";
-import { clickPatch, clickTree, DIFF_SECTIONS, diffAnswer, diffTop, drawDiffPanes, encodeSegments, forgetDiff, toggleCommitMessage, type DiffView } from "./diff-view.ts";
+import { clickPatch, clickTree, DIFF_SECTIONS, diffAnswer, diffTop, drawDiffPanes, encodeSegments, forgetDiff, jumpFiles, toggleCommitMessage, type DiffView } from "./diff-view.ts";
 import type { PaneSink } from "./encode.ts";
+import { createFileJump } from "./file-jump.ts";
 import { ITEM_HISTORY_SETTING } from "./item-view.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
@@ -62,6 +63,8 @@ export interface CodeTab {
   hints(): string;
   /** Entries of `hints()` that must survive narrow widths whole. */
   pinnedHints(): readonly string[];
+  /** The whole footer while the File jump is open, else null. */
+  footer(columns: number): string | null;
   /** Every key the Code tab answers, for `?`, in the sections the keymap names. */
   help(): readonly HelpSection[];
   /** Ends a divider drag and forgets the first click a second one would follow: on a key, and when
@@ -128,6 +131,15 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     hasFiles: () => true,
     diffView: () => commit.view(),
     forgetChord: () => chord.forget(),
+  });
+  /** `;` over Files: the tree it searches is the one drawn, the open commit's or the head's. */
+  const jump = createFileJump({
+    column,
+    files: () => {
+      if (!commit.isOpen()) return files.jumpFiles();
+      const view = commit.view();
+      return view === null ? null : jumpFiles(view);
+    },
   });
   let view: CodeView = { kind: "loading" };
   let error: string | null = null;
@@ -303,6 +315,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     const before = column.focus;
     column.settleFocus();
     if (column.focus !== before) chord.forget();
+    jump.sync();
     column.forgetPanes();
     const layout = column.columnOf(pageRect(frame, box));
     const openCommit = commit.isOpen() ? commit.commit() : null;
@@ -450,6 +463,11 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       const answer = column.mouseKey(input, frame);
       return typeof answer === "boolean" ? answer : key(answer, frame, showTab);
     }
+    // An open File jump takes the tab's keys; the one it hands back is answered as any other.
+    if (jump.isOpen()) {
+      const answer = jump.key(input);
+      if (answer !== "page") return answer === "taken";
+    }
     // `esc` closes an open file or commit from either pane; with neither open it reaches the app's way back.
     if (input.name === "escape" && (file.isOpen() || commit.isOpen())) return showReadme();
     const answer = chord.feed(input);
@@ -487,6 +505,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     }
     // The column answers F, tab and the width keys wherever the keys sit.
     if (column.paneKey(input, frame)) return true;
+    if (plain && input.alone && input.text === ";") return jump.start();
     if (plain && input.alone && input.text === "m" && commit.isOpen()) {
       const view = commit.view();
       if (view !== null) return toggleCommitMessage(view);
@@ -842,6 +861,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
           ["gh", "focus the History list, showing it when hidden"],
           ["F", "show or hide the Files pane (remembered)"],
           ["gf", "focus the Files tree, showing it when hidden"],
+          [";", "as gf, then type a file name's start to jump to it"],
           ["go / gd", `focus the ${pane}`],
           ...(column.columnShown() ? [["< > =", "narrow, widen or reset the left column"], ...MOUSE_HELP] as HelpEntry[] : []),
         ] as HelpEntry[],
@@ -887,8 +907,9 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     shownCommit,
     hints,
     pinnedHints,
+    footer: (columns) => jump.footer(columns),
     help,
     forgetMouse: () => column.forgetMouse(),
-    wantsMouse: () => column.columnShown(),
+    wantsMouse: () => column.columnShown() && !jump.isOpen(),
   };
 }
