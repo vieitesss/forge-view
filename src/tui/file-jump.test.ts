@@ -4,7 +4,7 @@ import { fullIssue, fullPR } from "../fixtures.ts";
 import { DIFF_TREE_SETTING } from "./diff-view.ts";
 import { move, release } from "./mouse-testing.ts";
 import { commit, HEAD } from "./history-testing.ts";
-import { changed, context, detail, holdsKeys, show, type Page } from "./item-view-testing.ts";
+import { changed, context, detail, holdsKeys, manyFiles, show, type Page } from "./item-view-testing.ts";
 import { palette } from "./palette.ts";
 import { PRINTABLE } from "./printable.ts";
 
@@ -219,4 +219,34 @@ test("the jump ends when Files goes away", () => {
   expect(footer(short)).not.toContain("Jump:");
   short.app.resize(120, 30);
   expect(footer(short)).not.toContain("Jump:");
+});
+
+test("; works from the History and the patch, and esc gives each its keys back", () => {
+  const page = jumpPage();
+  for (const [reach, title] of [[["2"], "2 History"], [["3"], "3 Diff"], [["1", "H", "F"], "1 Overview"]] as const) {
+    for (const key of reach) page.app.press(key);
+    const before = page.text();
+    page.app.press(";");
+    expect(holdsKeys(page, "4 Files")).toBe(true);
+    page.app.press("escape");
+    expect(page.text()).toBe(before);
+    expect(holdsKeys(page, title)).toBe(true);
+  }
+});
+
+test("esc puts back the view, one the wheel moved included", () => {
+  const page = show({ rows: 24 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files: [...manyFiles(30), changed("zebra.ts", context(2))], commits: [commit(HEAD)] }));
+  page.text();
+  page.app.press("4");
+  // Three wheel reports down over the tree, away from the cursor's row.
+  const top = page.screen().findIndex((line) => line.includes("4 Files"));
+  for (let i = 0; i < 3; i += 1) page.app.input(`\x1b[<65;5;${top + 4}M`);
+  const before = page.text();
+  page.app.press(";");
+  page.app.type("zeb");
+  expect(cursorOn(page)).toBe("zebra.ts");
+  page.app.press("escape");
+  expect(page.text()).toBe(before);
 });
