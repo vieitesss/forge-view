@@ -1721,7 +1721,7 @@ test("a left-side Note anchors to the scope's old version: merge-base, last push
   uncommitted.stop();
 });
 
-test("the wheel scrolls the History, the Files tree and the Diff under the pointer", async () => {
+test("the wheel moves a list's cursor and scrolls the Diff, each under the pointer", async () => {
   const repo = copyRepo();
   for (let i = 0; i < 12; i++) gitIn(repo.worktree, ["commit", "-q", "--no-verify", "--allow-empty", "-m", `Step ${i}`]);
   for (let i = 10; i < 50; i++) await Bun.write(`${repo.worktree}/file${i}.txt`, "one\n");
@@ -1739,8 +1739,26 @@ test("the wheel scrolls the History, the Files tree and the Diff under the point
     const after = (await tui.text()).split("\n");
     expect(after[y]!.slice(x, x + 30), drawn).toBe(before[y + 3]!.slice(x, x + 30));
   };
-  await wheels("All changes", 0);
   await wheels("hello", 0);
+  // Over a list a report is one `j`, and the keys stay with the Diff. Enough reports to scroll it.
+  const over = async (list: string, words: string, below: number) => {
+    const frame = async (...keys: string[]) => {
+      for (const key of keys) {
+        tui.app.press(key);
+        await tui.text();
+      }
+      return tui.text();
+    };
+    const before = await frame();
+    const down = await frame(list, ...Array<string>(12).fill("j"), "3");
+    expect(down, words).not.toBe(before);
+    expect(await frame(list, ...Array<string>(12).fill("k"), "3"), words).toBe(before);
+    const lines = before.split("\n");
+    const y = lines.findIndex((line) => line.includes(words));
+    for (let i = 0; i < 12; i++) tui.app.wheel(lines[y]!.indexOf(words), y + below, "down");
+    expect(await tui.text(), words).toBe(down);
+  };
+  await over("2", "All changes", 0);
   // The Files tree is folded until it has had the keys.
   tui.app.press("4");
   tui.app.press("3");

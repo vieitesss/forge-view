@@ -47,6 +47,7 @@ import {
   clickHistory,
   historyToTop,
   keyHistory,
+  wheelHistory,
   refreshLocalHistory,
   type HistoryTab,
   type LocalHistoryScope,
@@ -512,7 +513,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       const roomy = box.columns >= 3 && box.rows >= 3;
       log.open("hist", box, roomy ? { bd: "s", t: border } : {});
       const inner = roomy ? drawPane(frame, box, { title: border, hint: title.number, focused }) : box;
-      column.mousePane(box, { to: "history", wheel: (ticks) => wheelView(historyTab, ticks), click: (row) => clickHistory(historyTab, row) });
+      column.mousePane(box, { to: "history", wheel: (ticks) => wheelHistory(historyTab, ticks), click: (row) => clickHistory(historyTab, row) });
       if (branch === null) {
         loading(inner);
         return;

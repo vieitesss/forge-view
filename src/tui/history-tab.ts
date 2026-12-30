@@ -12,7 +12,6 @@ import { ALL_CHANGES, ALL_CHANGES_KEY, UNCOMMITTED, UNPUSHED } from "./diff-scop
 import { ago } from "../home.ts";
 import { reviewState, reviewStateMark, type Tone } from "../marks.ts";
 import { FOLD, NF, drawn } from "./icons.ts";
-import { followedTop, release, type Followed } from "./follow.ts";
 import { clampListTop } from "./item-list.ts";
 import type { PaneSink } from "./encode.ts";
 import type { ClickedRow } from "./wide-page.ts";
@@ -62,7 +61,7 @@ interface LocalHistoryState {
 const PROSE_COLUMNS = 80;
 
 /** Where the History tab's keys and folds stand: the entries, the folds the owner made, and the cursor. */
-export interface HistoryTab extends Followed {
+export interface HistoryTab {
   /** The line each entry started at as last drawn, then the line past the last: what a click reads. */
   starts: number[];
   /** The entries as `historyOf` lists them; a review holds the threads it started. */
@@ -324,9 +323,11 @@ export const cursorEntry = (tab: HistoryTab): HistoryEntry | null => historyStop
 /** Puts the tab's cursor back on its first entry, as `gg` does on the Diff: the page's chord, which
  * the tab itself never sees. */
 export const historyToTop = (tab: HistoryTab): void => {
-  release(tab);
   cursorTo(tab, 0);
 };
+
+/** One wheel report over the list moves its cursor one entry, -1 up and 1 down, as `j` and `k` do. */
+export const wheelHistory = (tab: HistoryTab, ticks: number): void => cursorTo(tab, tab.cursor + ticks);
 
 /** A click on the pane's row `row`, counted from its top: the cursor goes to the entry drawn there,
  * whichever of its lines that is. */
@@ -334,7 +335,6 @@ export function clickHistory(tab: HistoryTab, row: number): ClickedRow | null {
   const line = tab.top + row;
   const next = tab.starts.findIndex((start) => start > line);
   if (next < 1) return null;
-  release(tab);
   cursorTo(tab, next - 1);
   const rows = historyStops(tab).map(({ entry }) => [entry.key, foldedIn(tab.folds, entry)]);
   return { row: JSON.stringify([tab.cursor, rows]), again: "enter" };
@@ -535,7 +535,7 @@ export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, focused: 
   cursorTo(tab, tab.cursor);
   tab.page = pageOf(pane.rows);
   const height = Math.min(heights[tab.cursor] ?? 1, pane.rows);
-  tab.top = followedTop(tab, lines, pane.rows, () => clampListTop({ top: tab.top, rows: pane.rows, total: lines }, offsets[tab.cursor] ?? 0, height));
+  tab.top = clampListTop({ top: tab.top, rows: pane.rows, total: lines }, offsets[tab.cursor] ?? 0, height);
 
   // The timeline: one muted line down the icons' column, from the first entry's icon to the last
   // one's, through the bodies and the blank rows between them. It scrolls with the entries, and
@@ -582,7 +582,6 @@ export function keyHistory(tab: HistoryTab, input: Key, detail: HistorySource | 
   const plain = !input.ctrl && !input.alt;
   const entry = entries[tab.cursor]?.entry;
   const to = (at: number): true => {
-    release(tab);
     if (detail !== null || local) cursorTo(tab, at);
     return true;
   };
@@ -598,7 +597,6 @@ export function keyHistory(tab: HistoryTab, input: Key, detail: HistorySource | 
       // `h` folds and `l` unfolds; `space` flips whichever fold the entry carries now.
       const now = foldedIn(tab.folds, entry);
       const next = input.text === " " ? !now : input.text === "h";
-      if (next !== now) release(tab);
       tab.folds.set(entry.key, next);
     }
     return true;

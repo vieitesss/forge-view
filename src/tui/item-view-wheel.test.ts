@@ -46,36 +46,30 @@ const inside = (page: Page, title: string): { x: number; y: number } => {
   return { x: x + 2, y: y + 2 };
 };
 
-test("the wheel over the History moves its view and leaves the cursor, until a key moves it", () => {
+/** The frame the keys leave: `focus` takes them to a list, `keys` move its cursor, `back` leaves it,
+ * drawing after each. */
+const keyed = (make: () => Page, focus: string, keys: string[], back = "1"): string => {
+  const page = make();
+  for (const key of [focus, ...keys, back]) {
+    page.app.press(key);
+    page.screen();
+  }
+  return page.text();
+};
+
+test("a wheel report over the History moves its cursor one entry, as `j` and `k` do, and leaves the keys", () => {
   const page = busy();
-  page.app.press("2");
-  const banded = bandOf(page);
-  page.app.press("1");
-  const before = page.text();
+  const at = inside(page, "2 History");
 
-  wheel(page, inside(page, "2 History"), "down", 8);
+  wheel(page, at, "down", 12);
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
+  expect(page.text()).toBe(keyed(busy, "2", Array(12).fill("j")));
 
-  expect(page.text()).not.toBe(before);
-  page.app.press("2");
-  expect(bandOf(page)).toBe("");
-  page.app.press("j");
-  expect(bandOf(page)).not.toBe("");
-  expect(bandOf(page)).not.toBe(banded);
+  wheel(page, at, "up", 5);
+  expect(page.text()).toBe(keyed(busy, "2", [...Array(12).fill("j"), ...Array(5).fill("k")]));
 });
 
-test("a cursor already at the first History entry comes back on `k`", () => {
-  const page = busy();
-  page.app.press("2");
-  const banded = bandOf(page);
-
-  wheel(page, inside(page, "2 History"), "down", 8);
-  expect(bandOf(page)).toBe("");
-  page.app.press("k");
-
-  expect(bandOf(page)).toBe(banded);
-});
-
-test("the wheel stops at the History's first line and last page", () => {
+test("the wheel stops at the History's first and last entry", () => {
   const page = busy();
   const at = inside(page, "2 History");
   const top = page.text();
@@ -84,29 +78,29 @@ test("the wheel stops at the History's first line and last page", () => {
   expect(page.text()).toBe(top);
 
   wheel(page, at, "down", 100);
-  const bottom = page.text();
-  wheel(page, at, "down");
-  expect(page.text()).toBe(bottom);
-  // No rows were stored past the end: one report back moves the view at once.
+  expect(page.text()).toBe(keyed(busy, "2", ["G"]));
   wheel(page, at, "up");
-  expect(page.text()).not.toBe(bottom);
-
-  wheel(page, at, "up", 100);
-  expect(page.text()).toBe(top);
+  expect(page.text()).toBe(keyed(busy, "2", ["G", "k"]));
 });
 
-test("a History the wheel moved stays there over a key in another pane and a refresh", () => {
-  const page = busy();
-  wheel(page, inside(page, "2 History"), "down", 4);
-  /** The History pane's own rows: its borders carry counts, which a refresh changes. */
-  const history = (): string[] => page.screen().filter((line) => line.startsWith(" │")).map((line) => line.slice(0, 30));
-  const moved = history();
+test("over a History shorter than its pane the wheel moves the cursor and no line", () => {
+  const short = (): Page => {
+    const page = show({ rows: 30 });
+    page.store.track("acme/busy");
+    page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files: FILES, comments: notes(2) }));
+    page.screen();
+    return page;
+  };
+  const page = short();
 
-  page.app.press("j");
-  expect(history()).toEqual(moved);
-
-  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: longBody() }), { files: FILES, comments: notes(31) }));
-  expect(history()).toEqual(moved);
+  wheel(page, inside(page, "2 History"), "down");
+  page.app.press("2");
+  const moved = bandOf(page);
+  const fresh = short();
+  fresh.app.press("2");
+  expect(moved).not.toBe(bandOf(fresh));
+  fresh.app.press("j");
+  expect(page.text()).toBe(fresh.text());
 });
 
 test("the wheel over a border, the footer or the page behind the help moves nothing", () => {

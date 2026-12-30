@@ -72,6 +72,7 @@ import {
   clickHistory,
   historyToTop,
   keyHistory,
+  wheelHistory,
   refreshHistory,
   type HistoryTab,
 } from "./history-tab.ts";
@@ -792,7 +793,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       } else {
         const tab = historyFor(detail);
         const marks = drawHistory(tab, frame, inner, focused, now, panelLay(), log);
-        column.mousePane(box, { to: "history", wheel: (ticks) => wheelView(tab, ticks), click: (row) => clickHistory(tab, row) });
+        column.mousePane(box, { to: "history", wheel: (ticks) => wheelHistory(tab, ticks), click: (row) => clickHistory(tab, row) });
         if (roomy) drawPaneMarks(frame, box, { title: border, ...marks });
       }
     };
