@@ -54,7 +54,7 @@ import { wheelView } from "./follow.ts";
 import { markdownLines, type Lay } from "./markdown.ts";
 import { noteActions } from "./note-actions.ts";
 import { EVERYWHERE, everywhere, type HelpEntry, type HelpSection, type Intent, type PaneIntent, type Screen, type ScreenDeps } from "./screen.ts";
-import { createWideColumn, pageRect, type WidePane } from "./wide-page.ts";
+import { createWideColumn, MOUSE_HELP, pageRect, type WidePane } from "./wide-page.ts";
 
 /** What the Local branch page says while the branch's snapshot or its files are being read. */
 const LOADING = "loading…";
@@ -425,7 +425,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       ["F", "show or hide the Files pane (remembered)"],
       ["a", "show All changes in the Diff"],
     ];
-    if (column) entries.splice(5, 0, ["< > =", "resize the left column / reset its share (remembered)"]);
+    if (column) entries.splice(5, 0, ["< > =", "resize the left column / reset its share (remembered)"], ...MOUSE_HELP);
     return { name: "Local branch page", entries };
   };
 

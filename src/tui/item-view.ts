@@ -85,7 +85,7 @@ import { palette, type Palette } from "./palette.ts";
 import { drawMarkdownBody, keyScrollBody, wheelScrollBody } from "./scroll-body.ts";
 import type { HelpEntry, HelpSection, Intent, PaneIntent, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE, everywhere } from "./screen.ts";
-import { createWideColumn, pageRect } from "./wide-page.ts";
+import { createWideColumn, MOUSE_HELP, pageRect } from "./wide-page.ts";
 import { keepWrap, wrapOf } from "./wrap.ts";
 
 /** What the footer says while `U`'s question waits: it holds the page, so it says the whole footer
@@ -154,7 +154,7 @@ const pageKeys = (issue: boolean, column: boolean, rest: readonly HelpEntry[]): 
   tabPanes(issue),
   HISTORY_PANE,
   ...(issue ? [] : [FILES_PANE]),
-  ...(column ? [COLUMN_WIDTH] : []),
+  ...(column ? [COLUMN_WIDTH, ...MOUSE_HELP] : []),
   ...rest,
 ];
 

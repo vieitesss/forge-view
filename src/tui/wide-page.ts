@@ -5,6 +5,7 @@ import type { Frame, Key, Rect } from "tui";
 
 import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, forgetDiff, treeColumnsFor, treeShownIn, treeWidthIn, type DiffView } from "./diff-view.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerEdge } from "./divider.ts";
+import type { HelpEntry } from "./screen.ts";
 
 /** The panes Tab walks, in the order it visits them forward. */
 export type WidePane = "files" | "diff" | "history";
@@ -224,6 +225,12 @@ export interface ClickedRow {
   /** The key a second click on it presses. */
   again: "enter" | "space";
 }
+
+/** What the `?` says of the mouse on a page that shows its divider, which is when it has the mouse. */
+export const MOUSE_HELP: readonly HelpEntry[] = [
+  ["wheel", "scroll the pane under the pointer"],
+  ["click", "focus the pane and pick the row; again: open it, or fold a folder"],
+];
 
 /** The key `name`, pressed on its own. */
 const keyOf = (name: ClickedRow["again"]): Key => {
