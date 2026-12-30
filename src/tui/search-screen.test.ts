@@ -1745,6 +1745,26 @@ test("the wheel over Search's results moves one result a report, stopping at the
   expect(await tui.type("x")).toContain("/ releasex");
 });
 
+test("the wheel or a click on Search's box forgets a half `g`, also when nothing moves", async () => {
+  const { tui, page } = await searching();
+  const nothing: Array<() => void> = [
+    () => wheel(page, "release issue 204", "down"),
+    () => wheel(page, "/ release", "down"),
+    () => click(page, "Issues"),
+  ];
+
+  for (const mouse of nothing) {
+    // The first round takes the keys to the results, at their end.
+    await tui.press("tab");
+    wheel(page, "release pr 10", "down", 40);
+    await tui.press("g");
+    mouse();
+    await tui.press("g");
+    expect(banded(page, "release issue 204")).toBe(true);
+    await tui.press("tab");
+  }
+});
+
 test("a click puts the keys on a result and a second one opens it; a click on the query row takes them back", async () => {
   const { tui, page } = await searching();
 

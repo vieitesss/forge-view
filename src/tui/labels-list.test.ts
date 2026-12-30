@@ -421,6 +421,25 @@ test("the Labels box over the page draws the whole screen", () => {
   `);
 });
 
+test("the wheel or a click on the Labels box forgets a half `g`, also at its end", () => {
+  const labels = Array.from({ length: 30 }, (_, i) => label(`label-${String(i + 1).padStart(2, "0")}`));
+  const page = onItem(labels, { columns: 60, rows: 18 });
+  page.app.press("t");
+  page.app.press("G");
+  const atEnd = boxOf(page.screen()).inner;
+  const { top, left } = boxOf(page.screen());
+  const inBox = { x: left + 2, y: top + 3 };
+
+  for (const mouse of [(): void => wheel(page, inBox, "down"), (): void => click(page, inBox)]) {
+    page.app.press("g");
+    mouse();
+    page.app.press("g");
+    expect(boxOf(page.screen()).inner).toEqual(atEnd);
+    // The second `g` is a first one, which this key forgets.
+    page.app.press("G");
+  }
+});
+
 test("the wheel over the Labels box scrolls it a line a report, and a click does nothing", () => {
   const labels = Array.from({ length: 30 }, (_, i) => label(`label-${String(i + 1).padStart(2, "0")}`));
   const page = onItem(labels, { columns: 60, rows: 18 });

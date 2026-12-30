@@ -381,11 +381,14 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
   /** The pane whose border holds the cell. */
   const paneAt = (mouse: Mouse, border: 0 | 1): (MousePane & { rect: Rect }) | undefined => panes.find(({ rect }) => holds(rect, mouse, border));
 
-  /** One wheel report over a pane, wherever the keys are; a horizontal one does nothing. */
+  /** One wheel report over a pane, wherever the keys are; a horizontal one does nothing. It forgets
+   * a half `g` whether or not the pane moves. */
   const wheelKey = (mouse: Mouse): boolean => {
     const ticks = wheelTicks(mouse);
     const under = paneAt(mouse, 1);
-    if (ticks === 0 || under?.wheel === undefined) return false;
+    if (ticks === 0 || under === undefined) return false;
+    options.forgetChord();
+    if (under.wheel === undefined) return false;
     under.wheel(ticks);
     return true;
   };

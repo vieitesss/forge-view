@@ -2454,6 +2454,31 @@ test("the wheel moves the cursor of a list too narrow for a Preview", async () =
   expect(banded(screen, "Second thing")).toBe(true);
 });
 
+test("the wheel or a click on a pane forgets a half `g`, also when nothing moves", async () => {
+  const screen = await long();
+  const cases: [row: string, keys: string, mouse: () => void][] = [
+    // At the list's end.
+    ["Second thing", "j", () => wheel(screen, "Fix the thing", "down")],
+    // Over an Item's Preview, and over a repository's summary, which takes neither wheel nor keys.
+    ["Second thing", "j", () => wheel(screen, inPreview(screen), "down")],
+    ["acme/busy  ─", "k", () => wheel(screen, inPreview(screen), "down")],
+    ["acme/busy  ─", "k", () => click(screen, inPreview(screen))],
+  ];
+
+  for (const [row, key, mouse] of cases) {
+    screen.press(key);
+    expect(banded(screen, row)).toBe(true);
+    screen.press("g");
+    mouse();
+    screen.press("g");
+    expect(banded(screen, row)).toBe(true);
+    // The second `g` is a first one, which this key forgets.
+    screen.press("J");
+    if (row === "Second thing") screen.press("k");
+    else screen.press("j");
+  }
+});
+
 test("Home ignores the mouse behind its help and its Labels list", async () => {
   const screen = await busy(show(), [{ name: "bug", color: "d73a4a" }]);
   screen.draw();

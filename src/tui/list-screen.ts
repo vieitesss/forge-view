@@ -307,6 +307,7 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
   function wheel(report: Mouse, ticks: -1 | 1, rows: readonly T[]): boolean {
     if (drawnAt === null) return false;
     if (holds(drawnAt.list, report, 1)) {
+      chord.forget();
       const here = indexOf(stopsOf(rows));
       const to = Math.max(0, Math.min(last, here + ticks));
       // At an end nothing moves, so the Preview stays scrolled where it is.
@@ -314,6 +315,7 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
       return true;
     }
     if (drawnAt.preview === null || !holds(drawnAt.preview, report, 1)) return false;
+    chord.forget();
     view.top = Math.max(0, Math.min(view.max, view.top + ticks * WHEEL_ROWS));
     return true;
   }
@@ -322,10 +324,11 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
    * it, and the cursor to the stop on that line, if there is one. */
   function click(report: Mouse, rows: readonly T[]): boolean | Key {
     if (drawnAt === null) return false;
-    const onPreview = drawnAt.preview !== null && besideTakesKeys && holds(drawnAt.preview, report, 0);
+    const onPreview = drawnAt.preview !== null && holds(drawnAt.preview, report, 0);
     if (!onPreview && !holds(drawnAt.list, report, 0)) return false;
     chord.forget();
     if (onPreview) {
+      if (!besideTakesKeys) return false;
       if (spec.tabFocus) where = "preview";
       return true;
     }

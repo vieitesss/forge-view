@@ -151,7 +151,13 @@ export function createLabelsOverlay(): FloatingWindow<LabelsBox> {
     layout: (inside, item) => labelsBox(inside, item),
     draw: (frame, boxed, log) => drawLabels(tab, frame, boxed, log),
     key: (input, _frame, _item, close) => keyLabels(tab, input, close),
+    // The wheel and a click forget a half `g`, though a click picks nothing here.
+    click: () => {
+      tab.chord.forget();
+      return null;
+    },
     wheel: (_boxed, ticks) => {
+      tab.chord.forget();
       tab.top = Math.max(0, Math.min(tab.max, tab.top + ticks));
     },
     footer: LABELS_KEYS,

@@ -70,6 +70,19 @@ test("a wheel report over the History moves its cursor one entry, as `j` and `k`
   expect(page.text()).toBe(keyed(busy, "2", [...Array(12).fill("j"), ...Array(5).fill("k")]));
 });
 
+test("the wheel over a pane forgets a half `g`, also at its list's end", () => {
+  const page = busy();
+  page.app.press("2");
+  page.app.press("G");
+  const atEnd = page.text();
+
+  page.app.press("g");
+  wheel(page, inside(page, "2 History"), "down");
+  page.app.press("g");
+
+  expect(page.text()).toBe(atEnd);
+});
+
 test("the wheel stops at the History's first and last entry", () => {
   const page = busy();
   const at = inside(page, "2 History");

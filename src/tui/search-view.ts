@@ -280,17 +280,19 @@ export interface SearchMouseAnswer {
 export function mouse(state: SearchState, report: Mouse, drawn: SearchDrawn, groups: SearchGroups): SearchMouseAnswer | null {
   const rows = searchRows(groups);
   const ticks = wheelTicks(report);
+  // Either one on the box forgets a half `g`, also where it does nothing else.
+  if ((ticks !== 0 || (report.action === "press" && report.button === "left")) && holds(drawn.box, report, 1)) state.halfG = false;
   if (ticks !== 0) {
     if (!holds(drawn.list, report, 0)) return null;
     const cursor = Math.max(0, Math.min(rows.length - 1, cursorOf(state, rows) + ticks));
-    return { state: { ...state, cursor, halfG: false }, row: null };
+    return { state: { ...state, cursor }, row: null };
   }
   if (report.action !== "press" || report.button !== "left" || !holds(drawn.box, report, 1)) return null;
-  if (report.y === drawn.queryY) return { state: { ...state, focus: "query", halfG: false }, row: null };
+  if (report.y === drawn.queryY) return { state: { ...state, focus: "query" }, row: null };
   const index = drawn.rows.get(report.y);
   if (index === undefined) return null;
   const all = rows.map((row) => [row.kind, labelOf(row), "repo" in row ? row.repo : ""]);
-  return { state: { ...state, focus: "results", cursor: index, halfG: false }, row: JSON.stringify([index, all]) };
+  return { state: { ...state, focus: "results", cursor: index }, row: JSON.stringify([index, all]) };
 }
 
 /** Draws the overlay inside `rect`, over the body `over` the screen it stands on drew: its box, the
