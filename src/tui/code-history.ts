@@ -11,6 +11,7 @@ import { drawPane, drawPaneMarks, drawWord, paneTitleWords, type TabTitle } from
 import type { PaneSink } from "./encode.ts";
 import { clamp } from "./file-tree.ts";
 import { createFirstRead, type CommitReadDeps } from "./first-read.ts";
+import { followedTop, release, wheelView, type Followed } from "./follow.ts";
 import { clampListTop } from "./item-list.ts";
 import { movedTo, pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
@@ -23,12 +24,11 @@ const SUBJECT_MIN = 20;
 const NEAR_END = 10;
 
 /** One commit's page as the pane holds it: the commits, the next page's cursor, and the cursor. */
-interface LoadedHistory {
+interface LoadedHistory extends Followed {
   sha: string;
   commits: HistoryCommit[];
   nextCursor: string | null;
   cursor: number;
-  top: number;
   page: number;
 }
 
@@ -46,6 +46,8 @@ interface CodeHistory {
   /** Draws the pane, or the word that stands in its place while the page has none. The commit whose
    * Diff is open keeps a mark band on its row while the History is unfocused. */
   draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null, focused?: boolean, activeOid?: string | null): void;
+  /** Scrolls the rows, and leaves the cursor on its own. */
+  wheel(ticks: number): void;
   /** Applies the commit list's keys. False when it is not one of them. */
   key(input: Key): boolean;
   /** The commit under the cursor, when a page is loaded. */
@@ -85,6 +87,7 @@ export function createCodeHistory(deps: CommitReadDeps): CodeHistory {
       cursor,
       top,
       page: before?.page ?? 1,
+      held: before?.held,
     };
     nextReading = null;
     nextFailed = null;
@@ -203,8 +206,10 @@ export function createCodeHistory(deps: CommitReadDeps): CodeHistory {
     const last = loaded.commits.length - 1;
     const moved = movedTo(loaded.cursor, loaded.page, input, last);
     if (moved === null) return false;
-    loaded.cursor = moved === "last" ? last : moved;
     const at = loaded;
+    const next = moved === "last" ? last : moved;
+    if (next !== at.cursor) release(at);
+    at.cursor = next;
     if (at.nextCursor !== null && nextReading === null) {
       const failure = hasNextFailure(at);
       if (at.cursor === last && failure) {
@@ -221,6 +226,7 @@ export function createCodeHistory(deps: CommitReadDeps): CodeHistory {
     if (loaded !== null) {
       loaded.cursor = 0;
       loaded.top = 0;
+      release(loaded);
     }
     return true;
   }
@@ -228,7 +234,7 @@ export function createCodeHistory(deps: CommitReadDeps): CodeHistory {
   function settle(page: LoadedHistory, height: number): void {
     page.page = pageOf(height);
     page.cursor = clamp(page.cursor, Math.max(0, page.commits.length - 1));
-    page.top = clampListTop({ top: page.top, rows: height, total: page.commits.length }, page.cursor, 1);
+    page.top = followedTop(page, page.commits.length, height, () => clampListTop({ top: page.top, rows: height, total: page.commits.length }, page.cursor, 1));
   }
 
   /** Draws one commit's row: sha, subject cut to the room, author when room beside the subject
@@ -324,5 +330,9 @@ export function createCodeHistory(deps: CommitReadDeps): CodeHistory {
     return loaded?.commits[loaded.cursor] ?? null;
   }
 
-  return { sync, readAfterTree, retry, clear, draw, key, commit, top, url };
+  const wheel = (ticks: number): void => {
+    if (loaded !== null) wheelView(loaded, ticks);
+  };
+
+  return { sync, readAfterTree, retry, clear, draw, wheel, key, commit, top, url };
 }

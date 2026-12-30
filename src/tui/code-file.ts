@@ -15,7 +15,7 @@ import { drawInked } from "./draw-ink.ts";
 import type { PaneSink } from "./encode.ts";
 import type { Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
-import { drawMarkdownBody, keyScrollBody, type ScrollBody } from "./scroll-body.ts";
+import { drawMarkdownBody, keyScrollBody, wheelScrollBody, type ScrollBody } from "./scroll-body.ts";
 import type { RefreshPoller } from "./screen.ts";
 import { keepWrap, wrapOf } from "./wrap.ts";
 
@@ -151,6 +151,8 @@ export interface CodeFile {
   retry(): void;
   /** Rereads a failed open file, as Enter in Files or `R` asks. */
   reread(): void;
+  /** Scrolls the body. */
+  wheel(ticks: number): void;
   /** Applies the file's keys; false when the key is not one of them. */
   key(input: Key): boolean;
   /** `gg`: the first row. */
@@ -473,6 +475,7 @@ export function createCodeFile(deps: CodeFileDeps): CodeFile {
     isSubmodule: () => open?.entry.kind === "submodule",
     retry,
     reread,
+    wheel: (ticks) => wheelScrollBody(scroll, ticks),
     key: (input) => {
       if (open === null) return false;
       syncWrap();

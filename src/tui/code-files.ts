@@ -7,6 +7,7 @@ import { commitTree } from "../commit-tree.ts";
 import type { CommitTree, TreeEntry } from "../github/index.ts";
 import { drawPane, drawPaneMarks, drawWord, paneTitleWords, type TabTitle } from "./chrome.ts";
 import type { PaneSink } from "./encode.ts";
+import { followedTop, release, wheelView } from "./follow.ts";
 import { buildTree, clamp, drawTreeRows, markOf, treeKey, treeRows, type TreeNode, type TreeRow, type TreeScroll } from "./file-tree.ts";
 import { createFirstRead, type CommitReadDeps } from "./first-read.ts";
 import { pageOf } from "./page.ts";
@@ -73,6 +74,8 @@ export interface CodeFiles {
   /** Draws the pane: the tree, or the word that stands in its place; `baseWord` overrides the tree
    * when the page has no commit to show, and `focused` draws its heavy border and cursor band. */
   draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null, focused?: boolean): void;
+  /** Scrolls the rows, and leaves the cursor on its own. */
+  wheel(ticks: number): void;
   /** Applies the tree's keys; `open` hears a file's `enter` or `l`. False when it is not one of them. */
   key(input: Key, open?: (entry: TreeEntry, path: string) => void): boolean;
   /** `gg`: the cursor to the first row. */
@@ -129,7 +132,7 @@ export function createCodeFiles(deps: CommitReadDeps): CodeFiles {
       entries: new Map(leaves.map((leaf) => [leaf.path, leaf.entry])),
       rows,
       closed,
-      scroll: { cursor, top, page: before?.scroll.page ?? 1 },
+      scroll: { cursor, top, page: before?.scroll.page ?? 1, held: before?.scroll.held },
       truncated: tree.truncated,
     };
     read.forget();
@@ -186,10 +189,12 @@ export function createCodeFiles(deps: CommitReadDeps): CodeFiles {
   function key(input: Key, open?: (entry: TreeEntry, path: string) => void): boolean {
     if (loaded === null) return false;
     const folded = loaded.closed.size;
+    const cursor = loaded.scroll.cursor;
     const handled = treeKey(loaded.rows, loaded.scroll, loaded.closed, input, {
       open: (node) => open?.(node.entry, node.path),
     });
     if (handled && loaded.closed.size !== folded) loaded.rows = treeRows(loaded.tree, loaded.closed);
+    if (loaded.scroll.cursor !== cursor || loaded.closed.size !== folded) release(loaded.scroll);
     return handled;
   }
 
@@ -197,6 +202,7 @@ export function createCodeFiles(deps: CommitReadDeps): CodeFiles {
     if (loaded !== null) {
       loaded.scroll.cursor = 0;
       loaded.scroll.top = 0;
+      release(loaded.scroll);
     }
     return true;
   }
@@ -205,10 +211,12 @@ export function createCodeFiles(deps: CommitReadDeps): CodeFiles {
   function settleTree(loaded: LoadedTree, height: number): void {
     const last = Math.max(0, loaded.rows.length - 1);
     loaded.scroll.page = pageOf(height);
-    loaded.scroll.cursor = clamp(loaded.scroll.cursor, last);
-    if (loaded.scroll.cursor < loaded.scroll.top) loaded.scroll.top = loaded.scroll.cursor;
-    if (loaded.scroll.cursor >= loaded.scroll.top + height) loaded.scroll.top = loaded.scroll.cursor - height + 1;
-    loaded.scroll.top = clamp(loaded.scroll.top, Math.max(0, loaded.rows.length - height));
+    const scroll = loaded.scroll;
+    scroll.cursor = clamp(scroll.cursor, last);
+    scroll.top = followedTop(scroll, loaded.rows.length, height, () => {
+      const top = Math.max(Math.min(scroll.top, scroll.cursor), scroll.cursor - height + 1);
+      return clamp(top, Math.max(0, loaded.rows.length - height));
+    });
   }
 
   function draw(frame: Frame, box: Rect, log: PaneSink, baseWord: string | null, focused = false): void {
@@ -271,6 +279,9 @@ export function createCodeFiles(deps: CommitReadDeps): CodeFiles {
     retry,
     clear,
     draw,
+    wheel: (ticks) => {
+      if (loaded !== null) wheelView(loaded.scroll, ticks);
+    },
     key,
     top,
   };

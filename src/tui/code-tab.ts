@@ -23,9 +23,10 @@ import type { PaneSink } from "./encode.ts";
 import { ITEM_HISTORY_SETTING } from "./item-view.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
-import { drawMarkdownBody, keyScrollBody, type ScrollBody } from "./scroll-body.ts";
+import { drawMarkdownBody, keyScrollBody, wheelScrollBody, type ScrollBody } from "./scroll-body.ts";
 import { EVERYWHERE, type HelpEntry, type HelpSection, type Intent, type ItemOpener, type RefreshPoller } from "./screen.ts";
 import { createWideColumn, pageRect } from "./wide-page.ts";
+import { wheelView } from "./follow.ts";
 import { keepWrap, wrapOf } from "./wrap.ts";
 
 /** What the Code tab reads and writes: the store it caches in, the poller that fills the repository
@@ -301,6 +302,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
     const before = column.focus;
     column.settleFocus();
     if (column.focus !== before) chord.forget();
+    column.forgetPanes();
     const layout = column.columnOf(pageRect(frame, box));
     const openCommit = commit.isOpen() ? commit.commit() : null;
     const commitView = openCommit === null ? null : commit.view();
@@ -318,6 +320,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         log.open("hist", layout.history, { t: paneTitleWords(HISTORY_TITLE) });
       } else {
         history.draw(frame, layout.history, log, filesWord(), column.focus === "history", openCommit?.oid ?? null);
+        column.mousePane(layout.history, { to: "history", wheel: history.wheel });
       }
     }
     if (layout.files !== null) {
@@ -326,8 +329,10 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         log.open("tree", layout.files, { t: paneTitleWords(FILES_TITLE) });
       } else if (openCommit === null) {
         files.draw(frame, layout.files, log, filesWord(), column.focus === "files");
+        column.mousePane(layout.files, { to: "files", wheel: files.wheel });
       } else if (commitView === null) {
         wordPane("tree", layout.files, FILES_TITLE, commitWord(), column.focus === "files", commit.error() !== null);
+        column.mousePane(layout.files, { to: "files" });
       }
     }
     const readmeBox = layout.right;
@@ -335,6 +340,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
       const diffBox = readmeBox;
       const title = commit.title()!;
       if (commitView === null) {
+        column.mousePane(diffBox, { to: "diff" });
         const border = paneTitleWords(title);
         const roomy = diffBox.columns >= 3 && diffBox.rows >= 3;
         log.open("patch", diffBox, roomy ? { bd: "s", t: border } : {});
@@ -370,6 +376,8 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         column.focus !== "history",
         FILES_TITLE,
       );
+      column.mousePane(diffBox, { to: "diff", wheel: (ticks) => wheelView(commitView.diff, ticks) });
+      if (commitView.treeShown && treeBox !== null) column.mousePane(treeBox, { to: "files", wheel: (ticks) => wheelView(commitView.tree, ticks) });
       return;
     }
     const title = titleOf();
@@ -381,10 +389,13 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
         : wrap(`could not refresh the default branch: ${error}`, inner.columns).slice(0, inner.rows);
     const body: Rect = { ...inner, rows: Math.max(0, inner.rows - failure.length) };
 
+    let wheel: ((ticks: number) => void) | undefined;
     if (file.isOpen()) {
+      wheel = file.wheel;
       const marks = file.draw(frame, body, log);
       drawPaneMarks(frame, readmeBox, { title, ...marks });
     } else if (view.kind === "readme" && view.readme.text !== null) {
+      wheel = (ticks) => wheelScrollBody(scroll, ticks);
       drawMarkdownBody(scroll, frame, body, view.readme.text, lines, log);
       drawPaneMarks(frame, readmeBox, { title, above: scroll.top, below: scroll.max - scroll.top });
     } else {
@@ -400,6 +411,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
                 : LOADING;
       drawWord(frame, body, message, log);
     }
+    column.mousePane(readmeBox, { to: "diff", wheel });
     if (failure.length > 0) {
       const bad = frame.styles.style({ fg: palette().tone.bad });
       for (const [offset, line] of failure.entries()) {

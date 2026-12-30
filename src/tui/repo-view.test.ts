@@ -7542,3 +7542,88 @@ test("the Code tab draws the whole screen", async () => {
   `);
 });
 
+
+const numbered = (count: number, word: (at: string) => string): string[] =>
+  Array.from({ length: count }, (_, at) => word(String(at + 1).padStart(2, "0")));
+const BUSY_PATHS = numbered(40, (at) => `f${at}.ts`);
+const BUSY_README = readmeOf(numbered(60, (at) => `- readme ${at}`).join("\n"), "README.md");
+const BUSY_COMMIT = "b".repeat(40);
+
+/** A Code tab whose every pane has more rows than it can draw: history, tree, README, one file and
+ * one commit, all cached. */
+const busyCode = async (): Promise<Screen> => {
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const oids = numbered(40, (at) => (at === "01" ? BUSY_COMMIT : at.padStart(40, "c")));
+  const commits = oids.map((oid, at) => ({
+    oid,
+    abbreviatedOid: oid.slice(0, 7),
+    headline: `subject ${String(at + 1).padStart(2, "0")}`,
+    author: "grace",
+    committedDate: "2026-11-30T23:58:00.000Z",
+    url: `https://github.com/acme/busy/commit/${oid}`,
+    message: `subject ${String(at + 1).padStart(2, "0")}`,
+    pullRequest: null,
+  }));
+  store.putCommitHistory("acme/busy", { sha: CODE_SHA, commits, nextCursor: null });
+  const patch = `@@ -0,0 +1,60 @@\n${numbered(60, (at) => `+patch ${at}`).join("\n")}`;
+  const changed = numbered(40, (at) => `c${at}.ts`).map((path) => ({ path, additions: 60, deletions: 0, patch }));
+  store.putCommitFiles("acme/busy", BUSY_COMMIT, { files: changed, parent: null });
+  store.putBlobContents("acme/busy", "f01.ts-sha", { kind: "text", text: numbered(60, (at) => `line ${at}`).join("\n") });
+  return openCode(branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: BUSY_README }, trees: { [CODE_SHA]: rawTree(BUSY_PATHS) } }), {
+    columns: 150,
+    rows: 30,
+    store,
+    cached: { head: BRANCH_HEAD, readme: BUSY_README, trees: { [CODE_SHA]: treeOf(BUSY_PATHS) } },
+  });
+};
+
+const press = (screen: Screen, ...keys: string[]): void => {
+  for (const key of keys) screen.app.press(key);
+};
+
+/** Where `words` are first drawn. */
+const spotOf = (screen: Screen, words: string): { x: number; y: number } => {
+  const lines = screen.screen();
+  const y = lines.findIndex((line) => line.includes(words));
+  expect(y).toBeGreaterThanOrEqual(0);
+  return { x: lines[y]!.indexOf(words), y };
+};
+const wheelDown = (screen: Screen, over: string): void => {
+  const { x, y } = spotOf(screen, over);
+  screen.app.wheel(x, y, "down");
+};
+
+test("Code's wheel scrolls History, Files, the README and an open file, each under the pointer", async () => {
+  const screen = await busyCode();
+  wheelDown(screen, "subject 02");
+  expect(screen.text()).not.toContain("subject 03");
+  expect(screen.text()).toContain("subject 04");
+  expect(screen.text()).toContain("f01.ts");
+  wheelDown(screen, "f02.ts");
+  expect(screen.text()).not.toContain("f03.ts");
+  expect(screen.text()).toContain("f04.ts");
+  expect(screen.text()).toContain("subject 04");
+  wheelDown(screen, "readme 02");
+  expect(screen.text()).not.toContain("readme 03");
+  expect(screen.text()).toContain("readme 04");
+
+  // A key takes the cursor's view back to it.
+  press(screen, "g", "f", "j");
+  expect(screen.text()).toContain("f02.ts");
+  press(screen, "g", "g", "enter");
+  wheelDown(screen, "line 02");
+  expect(screen.text()).not.toContain("line 03");
+  expect(screen.text()).toContain("line 04");
+});
+
+test("Code's wheel scrolls an open commit's tree and patch", async () => {
+  const screen = await busyCode();
+  press(screen, "g", "h", "enter");
+  wheelDown(screen, "c02.ts");
+  expect(screen.text()).not.toContain("c03.ts");
+  expect(screen.text()).toContain("c04.ts");
+  const before = spotOf(screen, "patch 05").y;
+  wheelDown(screen, "patch 05");
+  expect(spotOf(screen, "patch 05").y).toBe(before - 3);
+});
