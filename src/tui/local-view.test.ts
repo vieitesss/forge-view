@@ -1793,8 +1793,11 @@ test("; jumps to a file by name on the Local branch page, esc puts the page back
   tui.app.press(";");
   tui.app.type("thr");
   expect((await tui.text()).split("\n").at(-1)).toContain("Jump: thr · 1 of 1");
+  // The terminal has the mouse back while the jump is open.
+  expect(tui.top().wantsMouse?.()).toBe(false);
   tui.app.press("escape");
   expect(await tui.text()).toBe(before);
+  expect(tui.top().wantsMouse?.()).toBe(true);
   tui.app.press(";");
   tui.app.type("thr");
   tui.app.press("enter");
