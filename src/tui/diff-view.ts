@@ -28,7 +28,7 @@ import type { DiffScope } from "./diff-scope.ts";
 import { drawInked } from "./draw-ink.ts";
 import type { PaneRow, PaneSink } from "./encode.ts";
 import { followedTop, release, type Followed } from "./follow.ts";
-import type { ClickedRow } from "./wide-page.ts";
+import type { ClickedRow, RowDrag } from "./wide-page.ts";
 import { CONTINUED, FOLD } from "./icons.ts";
 import { movedTo, pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
@@ -655,7 +655,35 @@ export function clickPatch(view: DiffView, row: number): ClickedRow | null {
   release(view.diff);
   view.diff.held = on.whole;
   view.diff.cursor = on.line;
-  return { row: JSON.stringify([on.line, diffLines(view).map(lineWords)]), again: "enter" };
+  const lines = diffLines(view);
+  const drag = view.notes !== null && isCode(lines[on.line]!) ? { drag: lineDrag(on.line, lines[on.line]!) } : {};
+  return { row: JSON.stringify([on.line, lines.map(lineWords)]), again: "enter", ...drag };
+}
+
+/**
+ * A drag from the code line `from`, pressed on the pane's row `pressedRow`: once the pointer reaches
+ * another line it holds the Selection `V` makes there, whose free end follows the pointer. A release
+ * back on `from` leaves no Selection, as a click does.
+ */
+function lineDrag(from: number, pressedLine: Line): RowDrag {
+  const words = JSON.stringify(lineWords(pressedLine));
+  let selecting = false;
+  return (view, row, released) => {
+    const under = view.onRows[row]?.line;
+    if (under === undefined) return null;
+    if (!selecting) {
+      if (under === from) return "click";
+      const line = diffLines(view)[from];
+      if (line === undefined || JSON.stringify(lineWords(line)) !== words) return null;
+      view.diff.cursor = from;
+      selecting = startSelection(view);
+    }
+    if (view.selection === null) return null;
+    selectTo(view, under);
+    if (under !== view.selection.anchor) return "selection";
+    if (released) view.selection = null;
+    return "click";
+  };
 }
 
 /** What one line of the patch is, short of where it is drawn: enough to tell that the lines changed. */
@@ -1773,6 +1801,18 @@ function extendSelection(view: DiffView, step: 1 | -1): boolean {
     return true;
   }
   return true;
+}
+
+/** Takes the free end of the selection to the code line `under` the pointer, in the hunk it started
+ * in. The cursor goes with it. */
+function selectTo(view: DiffView, under: number): void {
+  const selection = view.selection!;
+  const lines = diffLines(view);
+  const [first, last] = hunkBounds(lines, selection.anchor);
+  if (under < first || under > last || !isCode(lines[under]!)) return;
+  release(view.diff);
+  selection.at = under;
+  view.diff.cursor = under;
 }
 
 /**
