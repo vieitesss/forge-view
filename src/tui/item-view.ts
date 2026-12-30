@@ -741,6 +741,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
           if (view.composer !== null && writing === null) view.composer = null;
           if (writing) coverPanes(frame);
           drawDiffPanes(frame, { area: diff.area, tree: diff.tree, patch: box }, view, theme, now, diffTitle, log, focused);
+          column.wheelPane(box, (ticks) => wheelView(view.diff, ticks));
           if (diff.tree !== null) column.wheelPane(diff.tree, (ticks) => wheelView(view.tree, ticks));
           if (writing !== null && view.composer !== null) drawComposer(frame, writing, view.composer, "", log);
         }

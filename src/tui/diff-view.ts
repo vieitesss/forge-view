@@ -358,10 +358,12 @@ export function revealLine(view: DiffView, path: string, line: number): void {
   view.deleting = null;
   const at = view.files.findIndex((entry) => entry.file.path === path);
   if (at < 0) {
+    release(view.diff);
     view.diff.cursor = 0;
     view.diff.top = 0;
     return;
   }
+  release(view.diff);
   view.folded.delete(path);
   const lines = diffLines(view);
   const header = lines.findIndex((each) => each.kind === "file" && each.entry.file.path === path);
@@ -541,7 +543,7 @@ function anchoredTop(heightOf: (index: number) => number, cursor: number, height
  */
 function settle(scroll: Scroll, heightOf: (index: number) => number, count: number, height: number): void {
   scroll.cursor = clamp(scroll.cursor, Math.max(0, count - 1));
-  scroll.top = followedTop(scroll, count, height, () => cursorTop(scroll, heightOf, count, height));
+  scroll.top = followedTop(scroll, count, height, () => cursorTop(scroll, heightOf, count, height), heightOf);
   scroll.page = pageOf(height);
 }
 
@@ -825,6 +827,7 @@ function drawPatch(
   if (view.revealNote !== null) {
     const at = lines.findIndex((line) => line.kind === "box" && line.box.comment.id === view.revealNote);
     if (at >= 0) view.diff.cursor = at;
+    release(view.diff);
     view.revealNote = null;
   }
   const numberColumns = numberColumnsOf(lines);
@@ -856,7 +859,8 @@ function drawPatch(
     view.selection === null ? null : [Math.min(view.selection.anchor, view.selection.at), Math.max(view.selection.anchor, view.selection.at)];
   // The rows of each file on the pane this frame: a large file's ink is read for them, and not for
   // every hunk it holds that the owner has scrolled past.
-  const shown = shownRows(lines, view.diff.top, inner.rows, heightOf);
+  const skip = view.diff.skip ?? 0;
+  const shown = shownRows(lines, view.diff.top, skip + inner.rows, heightOf);
   // Each file's ink is asked for once a frame, with the rows it shows, not once a code line: the
   // frame's tokenising budget is one file's, not every line's.
   const inks = new Map<DiffFile, Ink | null>();
@@ -879,7 +883,7 @@ function drawPatch(
   // The file whose rows are drawn from the top: the pane may start past its header, which is why
   // the header is looked for above `top` and not only walked past.
   let entry = entryAt(lines, view.diff.top);
-  let y = inner.y;
+  let y = inner.y - skip;
   // The lines the walk drew, so the ones the pane leaves under it are the rest; the ones it leaves
   // over it are the `top` it started at. A line is one of them however many rows it wraps to.
   let through = view.diff.top;
@@ -892,7 +896,7 @@ function drawPatch(
     // as visible over changed lines as over context ones.
     const inSelection = held !== null && i >= held[0] && i <= held[1];
     const band = on ? (held === null ? focusBg : selectCursorBg) : inSelection ? selectBg : null;
-    if (band !== null) paint(frame, { x: inner.x, y, columns: inner.columns, rows: Math.min(tall, bottom - y) }, styles.style({ bg: band }));
+    if (band !== null) paint(frame, { x: inner.x, y: Math.max(y, inner.y), columns: inner.columns, rows: Math.min(y + tall, bottom) - Math.max(y, inner.y) }, styles.style({ bg: band }));
     // The full Sunflower leaves the dark page's own ink unreadable, so the cursor's row in a selection
     // takes the dark ink the palette names for it: its numbers, its sign and its code alike.
     const ink = band === selectCursorBg ? selectCursorInk : null;
@@ -926,7 +930,7 @@ function drawPatch(
   // The line the keys and the scroll stand at, as the file writes them.
   log?.at({ cur: view.diff.cursor, sc: view.diff.top });
   // What its scroll leaves over it and under it, in its own box's borders, beside the tab's title.
-  drawPaneMarks(frame, rect, { title: words, above: view.diff.top, below: Math.max(0, lines.length - through) });
+  drawPaneMarks(frame, rect, { title: words, above: view.diff.top + (skip > 0 ? 1 : 0), below: Math.max(0, lines.length - through) });
 }
 
 /**
@@ -1203,6 +1207,7 @@ function drawCode(frame: Frame, inner: Rect, line: PatchLine, view: DiffView, in
   for (let k = 0; k < tall; k++) {
     const at = y + k;
     if (at >= bottom) return;
+    if (at < inner.y) continue;
     // Split's divider runs the pair's whole height, a blank side and all.
     if (line.kind === "pair") text(frame, halves[0]!.x + halves[0]!.columns, at, DIVIDER, tone(muted), { ...inner, y: at, rows: 1 });
     sides.forEach((row, slot) => {
@@ -1282,6 +1287,14 @@ export const forgetDiff = (view: DiffView | null): void => {
  */
 export function diffKey(view: DiffView, key: Key): boolean | PaneIntent {
   followSettings(view);
+  const was = patchRows(view);
+  const answer = answerKey(view, key);
+  // A key that moved the patch's cursor or re-laid its rows takes the view back from the wheel.
+  if (patchRows(view) !== was) release(view.diff);
+  return answer;
+}
+
+function answerKey(view: DiffView, key: Key): boolean | PaneIntent {
   const plain = !key.ctrl && !key.alt;
   // A composer takes every key while it is open, the mouse included: nothing typed into a Note's body
   // moves the Diff under it. Only `ctrl-c` is the app's, and it answers that itself.
@@ -1345,20 +1358,11 @@ export function diffAnswer(
  * is what `j` and `k` move.
  */
 const rowLayout = (view: DiffView): string =>
-  JSON.stringify([
-    view.diff.cursor,
-    view.diff.anchor,
-    view.tree.cursor,
-    view.tree.anchor,
-    view.focus,
-    view.deleting,
-    view.wrap,
-    view.split,
-    view.treeShown,
-    [...view.folded].sort(),
-    [...view.closed].sort(),
-    view.boxes.map(boxRows),
-  ]);
+  JSON.stringify([patchRows(view), view.diff.anchor, view.tree.cursor, view.tree.anchor, view.focus, view.deleting, view.treeShown, [...view.closed].sort()]);
+
+/** The part of `rowLayout` the patch's own lines answer for: its cursor and the rows it lays. */
+const patchRows = (view: DiffView): string =>
+  JSON.stringify([view.diff.cursor, view.wrap, view.split, [...view.folded].sort(), view.boxes.map(boxRows)]);
 
 /**
  * The rows one box takes of the diff, and where it stands: a read of the Comments that moves either
@@ -1464,6 +1468,7 @@ function jumpKey(view: DiffView, key: Key, plain: boolean): boolean {
   if (!plain) return false;
   const file = key.text === "]" || key.text === "[";
   if (!file && key.text !== "}" && key.text !== "{") return false;
+  release(view.diff);
   const lines = diffLines(view);
   const step: 1 | -1 = key.text === "]" || key.text === "}" ? 1 : -1;
   const to = seek(lines, view.diff.cursor, step, step > 0 ? lines.length - 1 : 0, file ? isFile : isHunk);
@@ -1481,6 +1486,7 @@ function jumpKey(view: DiffView, key: Key, plain: boolean): boolean {
  */
 function boxKey(view: DiffView, key: Key, plain: boolean): boolean {
   if (!plain || (key.text !== "n" && key.text !== "N")) return false;
+  release(view.diff);
   const step: 1 | -1 = key.text === "n" ? 1 : -1;
   let lines = diffLines(view);
   // The box the cursor stands in, whose other stops are not somewhere else to go.
@@ -1725,6 +1731,7 @@ function startSelection(view: DiffView): boolean {
  */
 function extendSelection(view: DiffView, step: 1 | -1): boolean {
   const selection = view.selection!;
+  release(view.diff);
   const lines = diffLines(view);
   const [first, last] = hunkBounds(lines, selection.anchor);
   for (let i = selection.at + step; i >= first && i <= last; i += step) {
@@ -1932,6 +1939,7 @@ function treeKey(view: DiffView, key: Key): boolean {
       const header = diffLines(view).findIndex((line) => line.kind === "file" && line.entry === entry);
       view.diff.cursor = Math.max(0, header);
       view.diff.top = view.diff.cursor;
+      release(view.diff);
     },
   });
   if (asks || view.tree.cursor !== was[0] || view.closed.size !== was[1]) release(view.tree);
@@ -1941,7 +1949,10 @@ function treeKey(view: DiffView, key: Key): boolean {
 function patchKey(view: DiffView, key: Key, plain: boolean): boolean {
   const lines = diffLines(view);
   const last = lines.length - 1;
-  if (moveKey(view.diff, key, last)) return true;
+  if (moveKey(view.diff, key, last)) {
+    release(view.diff);
+    return true;
+  }
 
   // `0` is the first column; `h`/`l` step the code sideways, leaving the gutter where it is. A
   // wrapped line shows every column it has, so there is nothing to step.

@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 
 import { fullPR } from "../fixtures.ts";
 import { commit, HEAD } from "./history-testing.ts";
-import { bandOf, detail, FILES, holdsKeys, longBody, notes, scrollable, show, type Page, manyFiles } from "./item-view-testing.ts";
+import { palette } from "./palette.ts";
+import { bandOf, changed, context, detail, FILES, holdsKeys, LONG, longBody, notes, scrollable, show, type Page, manyFiles } from "./item-view-testing.ts";
 
 /** Where `words` first stands on the drawn frame. */
 const spot = (page: Page, words: string): { x: number; y: number } => {
@@ -197,4 +198,142 @@ test("gg, `zz` and a fold place a moved tree", () => {
   wheel(page, at, "down", 100);
   page.app.press("h");
   expect(tree(page).join("\n")).toContain("src/app/");
+});
+
+/** A PR whose one patch is longer than its pane, on the Diff tab with the keys in the History. */
+const patched = (patch = context(80)): Page => {
+  const page = show({ rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files: [changed("src/a.ts", patch)], commits: [commit(HEAD)] }));
+  page.screen();
+  page.app.press("3");
+  page.app.press("2");
+  return page;
+};
+
+/** The first cell of the right pane's box, whose title leads with the Overview's tab. */
+const rightBox = (page: Page): { x: number; y: number } => {
+  const { x, y } = spot(page, "1 Overview");
+  return { x: x - 2, y };
+};
+
+/** The patch pane's own rows, without its borders. */
+const patch = (page: Page): string[] => {
+  const { x, y } = rightBox(page);
+  return page.screen().slice(y + 1, -3).map((line) => line.slice(x).replace(/[│┃]/gu, "").trimEnd());
+};
+
+test("the wheel over the Diff scrolls its patch 3 rows a report and leaves the keys", () => {
+  const page = patched();
+  const before = patch(page);
+
+  wheel(page, inside(page, "3 Diff"), "down");
+
+  expect(patch(page).slice(0, -3)).toEqual(before.slice(3));
+  expect(holdsKeys(page, "2 History")).toBe(true);
+});
+
+test("the patch's cursor stays off screen until a key moves it, even at its first line", () => {
+  for (const key of ["j", "k"]) {
+    const page = patched();
+    page.app.press("3");
+    const before = patch(page);
+
+    wheel(page, inside(page, "3 Diff"), "down", 5);
+    expect(bandOfPatch(page), key).toBe(-1);
+    page.app.press(key);
+
+    expect(bandOfPatch(page), key).not.toBe(-1);
+    expect(patch(page)[0], key).toBe(before[key === "j" ? 1 : 0]!);
+  }
+});
+
+/** The row of the patch pane the cursor bands, or -1 when it is out of view. */
+const bandOfPatch = (page: Page): number => {
+  const { x, y } = rightBox(page);
+  const rows = patch(page).length;
+  for (let row = 0; row < rows; row++) if (page.app.cell(x + 2, y + 1 + row).bg === palette().focusBg) return row;
+  return -1;
+};
+
+test("the wheel stops at the patch's first row and last page", () => {
+  const page = patched();
+  const at = inside(page, "3 Diff");
+  const top = patch(page);
+
+  wheel(page, at, "up", 5);
+  expect(patch(page)).toEqual(top);
+  wheel(page, at, "down", 100);
+  const bottom = patch(page);
+  expect(bottom.join("\n")).toContain("line 80");
+  expect(bottom.at(-1)).toContain("line 80");
+  wheel(page, at, "up");
+  expect(patch(page).slice(3)).toEqual(bottom.slice(0, -3));
+  wheel(page, at, "up", 100);
+  expect(patch(page)).toEqual(top);
+});
+
+test("over wrapped lines a report still moves 3 rows, not 3 lines", () => {
+  const long = `@@ -1,30 +1,30 @@\n${Array.from({ length: 30 }, (_, i) => ` ${i} ${LONG} ${LONG}`).join("\n")}`;
+  const page = patched(long);
+  page.app.press("3");
+  page.app.press("w");
+  const at = inside(page, "3 Diff");
+  let before = patch(page);
+
+  for (let i = 0; i < 6; i++) {
+    wheel(page, at, "down");
+    expect(patch(page).slice(0, -3), `report ${i}`).toEqual(before.slice(3));
+    before = patch(page);
+  }
+  for (let i = 0; i < 6; i++) {
+    wheel(page, at, "up");
+    expect(patch(page).slice(3), `report ${i}`).toEqual(before.slice(0, -3));
+    before = patch(page);
+  }
+});
+
+test("a Note's box scrolls a row at a time, and nothing moves the page under the composer", () => {
+  const page = patched();
+  page.app.press("3");
+  page.app.press("j");
+  page.app.press("j");
+  const at = inside(page, "3 Diff");
+  page.app.press("c");
+  page.app.type("one");
+  for (const word of ["two", "three", "four", "five"]) {
+    page.app.press("enter");
+    page.app.press("enter");
+    page.app.type(word);
+  }
+  const composing = page.text();
+  wheel(page, at, "down", 3);
+  expect(page.text()).toBe(composing);
+  page.app.press("ctrl+s");
+
+  let before = patch(page);
+  for (let i = 0; i < 6; i++) {
+    wheel(page, at, "down");
+    expect(patch(page).slice(0, -3), `report ${i}`).toEqual(before.slice(3));
+    before = patch(page);
+  }
+});
+
+test("a patch the wheel moved stays over a key in another pane and a refresh, until a jump places it", () => {
+  const page = patched();
+  wheel(page, inside(page, "3 Diff"), "down", 5);
+  const moved = patch(page);
+
+  page.app.press("j");
+  expect(patch(page)).toEqual(moved);
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files: [changed("src/a.ts", context(80))], commits: [commit(HEAD)], comments: notes(3) }));
+  expect(patch(page)).toEqual(moved);
+
+  page.app.press("3");
+  page.app.press("z");
+  page.app.press("z");
+  expect(patch(page)).not.toEqual(moved);
+  wheel(page, inside(page, "3 Diff"), "down", 5);
+  page.app.press("{");
+  expect(patch(page).join("\n")).toContain("@@ -1,80");
 });
