@@ -186,6 +186,8 @@ commit as it was. The tree's width is the one the Item page and the Diff remembe
 | `L` | on an open commit that names a pull request, open that pull request's Item page; offered only when there is one |
 | `enter`, `l` | in the Files tree, open a file or focus it when already open; on a History commit `enter` opens its Diff beside its files, and in the commit's Files `enter`/`l` jump to the file's patch |
 | mouse drag on the divider | while the left column shows, press the left button on the blank column between the left column and the README and drag to resize the left column (remembered) |
+| mouse wheel | scroll the view of the pane under the pointer by 3 rows, wherever the keys are; the cursor stays on its row until a key moves it |
+| mouse click | while the left column shows, a left click focuses the pane under the pointer and moves its cursor to the row; a click on the README, an open file, a border or an empty part only focuses; a second click on the same row, with nothing in between, does what `enter` does there, and folds or unfolds a folder |
 
 ### Code, Files focused
 

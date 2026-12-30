@@ -7608,6 +7608,11 @@ test("Code's wheel scrolls History, Files, the README and an open file, each und
   expect(screen.text()).not.toContain("readme 03");
   expect(screen.text()).toContain("readme 04");
 
+  press(screen, "?");
+  expect(screen.text()).toContain("scroll the pane under the pointer");
+  expect(screen.text()).toContain("focus the pane and pick the row");
+  press(screen, "escape");
+
   // A key takes the cursor's view back to it.
   press(screen, "g", "f", "j");
   expect(screen.text()).toContain("f02.ts");

@@ -25,7 +25,7 @@ import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
 import { drawMarkdownBody, keyScrollBody, wheelScrollBody, type ScrollBody } from "./scroll-body.ts";
 import { EVERYWHERE, type HelpEntry, type HelpSection, type Intent, type ItemOpener, type RefreshPoller } from "./screen.ts";
-import { createWideColumn, pageRect } from "./wide-page.ts";
+import { createWideColumn, MOUSE_HELP, pageRect } from "./wide-page.ts";
 import { wheelView } from "./follow.ts";
 import { keepWrap, wrapOf } from "./wrap.ts";
 
@@ -842,7 +842,7 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
           ["F", "show or hide the Files pane (remembered)"],
           ["gf", "focus the Files tree, showing it when hidden"],
           ["go / gd", `focus the ${pane}`],
-          ...(column.columnShown() ? [["< > =", "narrow, widen or reset the left column"]] as HelpEntry[] : []),
+          ...(column.columnShown() ? [["< > =", "narrow, widen or reset the left column"], ...MOUSE_HELP] as HelpEntry[] : []),
         ] as HelpEntry[],
       },
       ...(focused
