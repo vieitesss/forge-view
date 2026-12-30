@@ -436,7 +436,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     const entries: HelpEntry[] = [
       ["1 2 3 4", "right pane 1/3, left pane 2/4"],
       ["go gh gd gf", "the same panes"],
-      [";", "as gf, then type a file name's start to jump to it"],
+      [";", "as gf, then type part of a file's name to jump to it"],
       ["tab / shift+tab", "walk the History, Files and right pane"],
       ["H", "show or hide the History pane (remembered)"],
       ["F", "show or hide the Files pane (remembered)"],
