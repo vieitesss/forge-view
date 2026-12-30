@@ -101,19 +101,56 @@ bun run fvv keys -l $'\x1b[<32;96;2M'  # drag to column 96
 bun run fvv keys -l $'\x1b[<0;96;2m'  # release (lowercase m)
 ```
 
-**Suspend and resume.** `bun run fvv keys C-z` gives the terminal back and leaves the TUI waiting to
-be continued: the pane runs the TUI as its own command, so no shell job holds it and `fg` would have
-nothing to continue. Continue it, and the screen draws again:
+**Suspend and resume.** `bun run fvv keys C-z` does not leave the TUI suspended. The pane runs the
+TUI as its own command with no shell behind it, so the OS ignores `SIGTSTP`. `tui` 0.5.3 then
+re-enters the alternate screen after 100 ms.
+
+To prove a real suspend and resume, start an interactive shell in the checkout's private tmux
+socket, run `bun src/main.ts` against a throwaway store, suspend with `C-z`, and resume with `fg`:
 
 ```sh
-sock=fvv-$(printf %s "$(git rev-parse --show-toplevel)" | cksum | cut -d' ' -f1)  # the socket fvv start printed
-kill -CONT -"$(tmux -L "$sock" list-panes -t "=${FVV_SESSION:-fvv-tui}:" -F '#{pane_pid}')"
+(
+  set -euo pipefail
+  export FVV_SESSION="fvv-suspend-$$"
+  sock="fvv-$(printf %s "$(git rev-parse --show-toplevel)" | cksum | cut -d' ' -f1)"
+  mkdir -p .verify/stores
+  store="$(mktemp -d .verify/stores/suspend-XXXXXX)"
+  trap 'bun run fvv stop >/dev/null 2>&1 || true; rm -rf "$store"' EXIT
+
+  wait_shell() {
+    for _ in $(seq 1 75); do
+      tmux -L "$sock" capture-pane -p -t "=$FVV_SESSION:" | grep -qF -- "$1" && return 0
+      sleep 0.2
+    done
+    echo "timed out waiting for: $1" >&2; return 1
+  }
+
+  tmux -L "$sock" -f /dev/null new-session -d -s "$FVV_SESSION" -x 120 -y 30 \
+    "PS1='READY> ' bash --norc --noprofile -i"
+  wait_shell "READY>"
+  bun run fvv keys -l "FORGE_VIEW_DB=$store/forge-view.db bun src/main.ts"
+  bun run fvv keys Enter
+  bun run fvv wait "Home" 30
+  echo "before C-z: alternate_on=$(tmux -L "$sock" display-message -t "=$FVV_SESSION:" -p '#{alternate_on}')"
+
+  bun run fvv keys C-z
+  wait_shell "Stopped"
+  echo "after  C-z: alternate_on=$(tmux -L "$sock" display-message -t "=$FVV_SESSION:" -p '#{alternate_on}')"
+  tmux -L "$sock" capture-pane -p -t "=$FVV_SESSION:" | grep -E 'Stopped|READY>'
+
+  bun run fvv keys -l "fg"
+  bun run fvv keys Enter
+  bun run fvv wait "Home" 15
+  echo "after  fg:  alternate_on=$(tmux -L "$sock" display-message -t "=$FVV_SESSION:" -p '#{alternate_on}')"
+)
 ```
 
-A TUI started by hand with `bun run sandbox` needs the same signal: `bun run` keeps a wrapper of its
-own inside the job the shell would continue, so `C-z` leaves the shell with no prompt to type `fg`
-at. Run alone (`bun src/main.ts`), the TUI is the whole job: `C-z` stops it, the shell takes the
-terminal back, and `fg` continues it.
+Expect `alternate_on=1` before `C-z`, `alternate_on=0` with `Stopped` and the `READY>` prompt after
+`C-z`, and `alternate_on=1` after `fg`.
+
+A TUI started from a shell with `bun run sandbox` still leaves the shell without a prompt after
+`C-z`. `bun src/main.ts` stops and leaves the alternate screen, while `bun run` and
+`scripts/sandbox.ts` stay in the foreground waiting on it.
 
 `fvv snap <file>` writes plain text, which is what a diff wants. **Bands, focus marks, carets and faint tones need `--ansi`**: they exist only in the styled cells, so `fvv snap --ansi <file>` is the proof for a highlighted row, a focused pane or a dimmed label.
 
