@@ -1591,18 +1591,112 @@ test("what is typed narrows the past queries to the latest five holding every wo
   expect(none).toContain('nothing matches "fix thing zz"');
 });
 
-test("the cursor starts on the first result, and `ctrl-p` and `gg` reach the past queries above it", async () => {
-  const tui = await withPast(["fix older", "fix newer"]);
+/** Two past queries, one holding the other, that both match "epi", the query `acme/busy#280` matches. */
+const withEpics = (): Promise<Tui> => withPast(["epic reliability", "epic"]);
+
+test("after an edit of the query the cursor starts on the first past query that matches, else on the first result", async () => {
+  const tui = await withEpics();
   await tui.press("/");
 
-  const typed = await tui.type("fix");
-  expect(typed).toContain("1 results");
-  expect(footerOf(typed)).toContain("enter open busy#7");
-  expect(footerOf(await tui.press("ctrl+p"))).toContain("enter put it in the query");
+  expect(footerOf(await tui.type("epi"))).toContain("enter put it in the query");
+  await tui.press("ctrl+n");
+  expect(footerOf(await tui.press("ctrl+n"))).toContain("enter open busy#280");
+  // Moving the caret is no edit.
+  expect(footerOf(await tui.press("left"))).toContain("enter open busy#280");
+
+  // A letter, a paste, a delete and a clear each start it again.
+  for (const edit of [() => tui.type("p"), () => tui.type("provi"), () => tui.press("backspace"), () => tui.press("ctrl+u")]) {
+    await tui.press("ctrl+u");
+    await tui.type("epi");
+    await tui.press("ctrl+g");
+    await edit();
+    await tui.press("ctrl+u");
+    await tui.type("epi");
+    expect(footerOf(await tui.text())).toContain("enter put it in the query");
+  }
+  await tui.press("ctrl+g");
+  expect(footerOf(await tui.press("backspace"))).toContain("enter put it in the query");
+  // The first of them: the latest.
+  expect(queryRow(await tui.press("enter"))).toBe("epic▉");
+
+  await tui.press("ctrl+u");
+  const unmatched = await tui.type("provisioner");
+  expect(pastRows(unmatched)).toEqual([]);
+  expect(footerOf(unmatched)).toContain("enter open busy#280");
+});
+
+test("`enter` on a past query leaves the cursor on the first result though another still matches, so `enter` again opens it", async () => {
+  const tui = await withEpics();
+  await tui.press("/");
+  await tui.type("epi");
+
+  const put = await tui.press("enter");
+  expect(queryRow(put)).toBe("epic▉");
+  expect(pastRows(put)).toEqual(["epic reliability"]);
+  expect(footerOf(put)).toContain("enter open busy#280");
+  expect(footerOf(await tui.press("left"))).toContain("enter open busy#280");
+
+  expect((await tui.press("enter")).split("\n")[0]).toContain("acme/busy#280");
+});
+
+test("`l` or two clicks on a past query leave the cursor on the first result, until the next edit", async () => {
+  const tui = await withEpics();
+  await tui.press("/");
+  await tui.type("epi");
+  await tui.press("tab");
+  expect(footerOf(await tui.press("l"))).toContain("enter open busy#280");
+  expect(footerOf(await tui.press("backspace"))).toContain("enter put it in the query");
+
+  const page = pointing(tui);
+  click(page, "epic");
+  click(page, "epic");
+  const clicked = await tui.text();
+  expect(queryRow(clicked)).toBe("epic▉");
+  expect(pastRows(clicked)).toEqual(["epic reliability"]);
+  expect(footerOf(clicked)).toContain("enter open busy#280");
+});
+
+test("`ctrl-r` leaves the cursor on the first result though past queries match, until the next edit", async () => {
+  const tui = await withEpics();
+  await tui.press("/");
+  await tui.type("epi");
+
+  for (const query of ["epic▉", "epic reliability▉", "epi▉"]) {
+    const recalled = await tui.press("ctrl+r");
+    expect(queryRow(recalled)).toBe(query);
+    expect(footerOf(recalled), query).toContain("enter open busy#280");
+  }
+  expect(footerOf(await tui.type("c"))).toContain("enter put it in the query");
+});
+
+test("when the past queries change under a cursor nobody moved, it starts again by the same rule", async () => {
+  const tui = await withEpics();
+  await tui.press("/");
+  await tui.type("provisioner");
+  expect(footerOf(await tui.text())).toContain("enter open busy#280");
+
+  // Remembered from elsewhere, so the group appears with no key pressed here.
+  tui.store.rememberQuery("provisioner reliability", "acme/busy");
+  expect(footerOf(await tui.text())).toContain("enter put it in the query");
+
+  expect(footerOf(await tui.press("ctrl+r"))).toContain("enter open busy#280");
+  tui.store.rememberQuery("provisioner reliability epic", "acme/busy");
+  const changed = await tui.text();
+  expect(pastRows(changed)).toEqual(["provisioner reliability epic"]);
+  expect(footerOf(changed)).toContain("enter open busy#280");
+});
+
+test("`ctrl-p` and `gg` reach the past queries above the results", async () => {
+  const tui = await withPast(["fix older", "fix newer"]);
+  await tui.press("/");
+  await tui.type("fix");
+  await tui.press("ctrl+g");
+  await tui.press("ctrl+p");
   expect(queryRow(await tui.press("enter"))).toBe("fix older▉");
 
   await tui.press("ctrl+u");
   await tui.type("fix");
+  await tui.press("ctrl+g");
   await tui.press("tab");
   await tui.press("g");
   await tui.press("g");
@@ -1656,6 +1750,9 @@ test("after an untrack from Search the queries it forgot are gone at once, and t
   await tui.press("/");
   await tui.type("busy");
   await tui.press("tab");
+  // Past the one past query that is left once `acme/busy` goes, and the one that goes with it.
+  await tui.press("j");
+  await tui.press("j");
   expect(footerOf(await tui.text())).toContain("enter open acme/busy");
   await tui.press("x");
 
@@ -1681,16 +1778,19 @@ test("the smallest box Search draws shows the row under the cursor, past query o
   const tui = await withPast(["fix older", "fix newer"], { columns: 18, rows: 10 });
   await tui.press("/");
 
-  expect(await tui.type("fix")).toContain("6m ago");
-  expect(await tui.press("ctrl+p")).toContain("fix o…");
+  expect(await tui.type("fix")).toContain("fix n…");
+  expect(await tui.press("ctrl+n")).toContain("fix o…");
+  expect(await tui.press("ctrl+n")).toContain("6m ago");
 });
 
-test("an untrack that takes past queries from above the cursor puts it back on the first result", async () => {
+test("an untrack that takes past queries from above the cursor starts it again on the first result", async () => {
   const tui = await withPast(["busy one", "busy two"]);
   for (const repo of ["acme/busy-b", "acme/busy-c"]) tui.store.track(repo);
   await tui.press("/");
   await tui.type("busy");
   await tui.press("tab");
+  await tui.press("j");
+  await tui.press("j");
   expect(footerOf(await tui.text())).toContain("enter open acme/busy ·");
   await tui.press("x");
 
