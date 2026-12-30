@@ -642,6 +642,15 @@ const treeRowOf = (node: TreeNode<DiffFile>, notes: number, folded: boolean): Pa
     ? [`${node.label}/`, folded ? "folded" : "open"]
     : [node.entry.file.path, `+${node.entry.file.additions} −${node.entry.file.deletions}`, ...(notes > 0 ? [`notes ${notes}`] : [])];
 
+/** A click on the tree pane's row `row`, counted from its top, where the counts stand: the cursor goes
+ * to the tree's row drawn there. */
+export function clickTree(view: DiffView, row: number): void {
+  const at = view.tree.top + row - 1;
+  if (row < 1 || at >= treeRows(view).length) return;
+  release(view.tree);
+  view.tree.cursor = at;
+}
+
 /** Draws only the Files tree in the rect a page chose, for a page that shows it beside a pane that
  * is not the Diff. */
 export function drawDiffTree(frame: Frame, rect: Rect, view: DiffView, log?: PaneSink, pageFocused = true, titleOverride?: PaneTitle): void {

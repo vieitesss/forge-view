@@ -45,6 +45,7 @@ import { diffOwns } from "./diff-keys.ts";
 import {
   DIFF_HINTS,
   DIFF_SECTIONS,
+  clickTree,
   createDiffView,
   diffAnswer,
   diffTop,
@@ -745,7 +746,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
           if (writing) coverPanes(frame);
           drawDiffPanes(frame, { area: diff.area, tree: diff.tree, patch: box }, view, theme, now, diffTitle, log, focused);
           column.mousePane(box, { to: "diff", wheel: (ticks) => wheelView(view.diff, ticks) });
-          if (diff.tree !== null) column.mousePane(diff.tree, { to: "files", wheel: (ticks) => wheelView(view.tree, ticks) });
+          if (diff.tree !== null) column.mousePane(diff.tree, { to: "files", wheel: (ticks) => wheelView(view.tree, ticks), click: (row) => clickTree(view, row) });
           if (writing !== null && view.composer !== null) drawComposer(frame, writing, view.composer, "", log);
         }
         return;
@@ -793,7 +794,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       const view = diffFor(detail, files);
       if (focused) view.focus = "tree";
       drawDiffTree(frame, box, view, log, focused);
-      column.mousePane(box, { to: "files", wheel: (ticks) => wheelView(view.tree, ticks) });
+      column.mousePane(box, { to: "files", wheel: (ticks) => wheelView(view.tree, ticks), click: (row) => clickTree(view, row) });
     };
 
     if (item.kind !== "pr" && state.right === "diff") state.right = "overview";
