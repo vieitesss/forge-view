@@ -1,0 +1,3 @@
+# tui's `scriptc` compiler is never run here, and its optional platform packages add about 1.1 GB.
+[install]
+optional = false
