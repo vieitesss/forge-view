@@ -11,7 +11,6 @@ import { drawPane, drawPaneMarks, drawWord, paneTitleWords, type TabTitle } from
 import type { PaneSink } from "./encode.ts";
 import { clamp } from "./file-tree.ts";
 import { createFirstRead, type CommitReadDeps } from "./first-read.ts";
-import { followedTop, release, wheelView, type Followed } from "./follow.ts";
 import { clampListTop } from "./item-list.ts";
 import { movedTo, pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
@@ -25,11 +24,13 @@ const SUBJECT_MIN = 20;
 const NEAR_END = 10;
 
 /** One commit's page as the pane holds it: the commits, the next page's cursor, and the cursor. */
-interface LoadedHistory extends Followed {
+interface LoadedHistory {
   sha: string;
   commits: HistoryCommit[];
   nextCursor: string | null;
   cursor: number;
+  /** The first commit on screen. */
+  top: number;
   page: number;
 }
 
@@ -92,7 +93,6 @@ export function createCodeHistory(deps: CommitReadDeps): CodeHistory {
       cursor,
       top,
       page: before?.page ?? 1,
-      held: before?.held,
     };
     nextReading = null;
     nextFailed = null;
@@ -218,7 +218,6 @@ export function createCodeHistory(deps: CommitReadDeps): CodeHistory {
   /** Puts the cursor on a commit, and reads the next page once it is near the end of this one. */
   function moveTo(at: LoadedHistory, cursor: number): void {
     const last = at.commits.length - 1;
-    release(at);
     at.cursor = cursor;
     if (at.nextCursor !== null && nextReading === null) {
       const failure = hasNextFailure(at);
@@ -243,7 +242,6 @@ export function createCodeHistory(deps: CommitReadDeps): CodeHistory {
     if (loaded !== null) {
       loaded.cursor = 0;
       loaded.top = 0;
-      release(loaded);
     }
     return true;
   }
@@ -251,7 +249,7 @@ export function createCodeHistory(deps: CommitReadDeps): CodeHistory {
   function settle(page: LoadedHistory, height: number): void {
     page.page = pageOf(height);
     page.cursor = clamp(page.cursor, Math.max(0, page.commits.length - 1));
-    page.top = followedTop(page, page.commits.length, height, () => clampListTop({ top: page.top, rows: height, total: page.commits.length }, page.cursor, 1));
+    page.top = clampListTop({ top: page.top, rows: height, total: page.commits.length }, page.cursor, 1);
   }
 
   /** Draws one commit's row: sha, subject cut to the room, author when room beside the subject
@@ -349,8 +347,9 @@ export function createCodeHistory(deps: CommitReadDeps): CodeHistory {
     return loaded?.commits[loaded.cursor] ?? null;
   }
 
+  /** One wheel report over the commits moves their cursor one, as `j` and `k` do. */
   const wheel = (ticks: number): void => {
-    if (loaded !== null) wheelView(loaded, ticks);
+    if (loaded !== null && loaded.commits.length > 0) moveTo(loaded, clamp(loaded.cursor + ticks, loaded.commits.length - 1));
   };
 
   return { sync, readAfterTree, retry, clear, draw, wheel, click, key, commit, top, url };
