@@ -576,7 +576,10 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       return answerDiff(branch !== null && files !== null ? diffFor(branch, files) : diffView, input, frame);
     }
 
-    if (input.name === "mouse") return column.mouseKey(input, frame);
+    if (input.name === "mouse") {
+      const answer = column.mouseKey(input, frame);
+      return typeof answer === "boolean" ? answer : key(answer, frame);
+    }
 
     const answer = chord.feed(input);
     if (answer === "held") {

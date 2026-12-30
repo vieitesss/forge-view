@@ -944,7 +944,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // only the Item, so it holds the page before the detail lands too.
     if (links.isOpen() && detail) return links.key(input, frame, detail.item);
     if (labels.isOpen() && item) return labels.key(input, frame, item);
-    if (input.name === "mouse") return column.mouseKey(input, frame);
+    if (input.name === "mouse") {
+      const answer = column.mouseKey(input, frame);
+      return typeof answer === "boolean" ? answer : key(answer, frame);
+    }
     column.settleFocus(detail?.item.kind === "pr");
     /** Switches the page's right pane and puts the keys there. */
     const rightTo = (to: "overview" | "diff"): true => {

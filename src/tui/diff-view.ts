@@ -28,6 +28,7 @@ import type { DiffScope } from "./diff-scope.ts";
 import { drawInked } from "./draw-ink.ts";
 import type { PaneRow, PaneSink } from "./encode.ts";
 import { followedTop, release, type Followed } from "./follow.ts";
+import type { ClickedRow } from "./wide-page.ts";
 import { CONTINUED, FOLD } from "./icons.ts";
 import { movedTo, pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
@@ -648,21 +649,33 @@ const treeRowOf = (node: TreeNode<DiffFile>, notes: number, folded: boolean): Pa
 
 /** A click on the patch pane's row `row`, counted from its top: the cursor goes to the line drawn
  * there. The view stays where it is for a line it shows whole, and else moves as a key would. */
-export function clickPatch(view: DiffView, row: number): void {
+export function clickPatch(view: DiffView, row: number): ClickedRow | null {
   const on = view.onRows[row];
-  if (on === undefined) return;
+  if (on === undefined) return null;
   release(view.diff);
   view.diff.held = on.whole;
   view.diff.cursor = on.line;
+  return { row: JSON.stringify([on.line, diffLines(view).map(lineWords)]), again: "enter" };
 }
+
+/** What one line of the patch is, short of where it is drawn: enough to tell that the lines changed. */
+const lineWords = (line: Line): unknown => {
+  if (line.kind === "file") return line.entry.file.path;
+  if (line.kind === "box") return [line.box.comment.id, line.at, line.box.folded];
+  return line;
+};
 
 /** A click on the tree pane's row `row`, counted from its top, where the counts stand: the cursor goes
  * to the tree's row drawn there. */
-export function clickTree(view: DiffView, row: number): void {
+export function clickTree(view: DiffView, row: number): ClickedRow | null {
+  const rows = treeRows(view);
   const at = view.tree.top + row - 1;
-  if (row < 1 || at >= treeRows(view).length) return;
+  const node = row < 1 ? undefined : rows[at]?.node;
+  if (node === undefined) return null;
   release(view.tree);
   view.tree.cursor = at;
+  const all = rows.map(({ node }) => [node.path, view.closed.has(node.path)]);
+  return { row: JSON.stringify([at, all]), again: node.kind === "folder" ? "space" : "enter" };
 }
 
 /** Draws only the Files tree in the rect a page chose, for a page that shows it beside a pane that

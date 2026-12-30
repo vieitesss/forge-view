@@ -15,6 +15,7 @@ import { FOLD, NF, drawn } from "./icons.ts";
 import { followedTop, release, type Followed } from "./follow.ts";
 import { clampListTop } from "./item-list.ts";
 import type { PaneSink } from "./encode.ts";
+import type { ClickedRow } from "./wide-page.ts";
 import { rowText, type Lay } from "./markdown.ts";
 import { movedTo, pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
@@ -329,12 +330,14 @@ export const historyToTop = (tab: HistoryTab): void => {
 
 /** A click on the pane's row `row`, counted from its top: the cursor goes to the entry drawn there,
  * whichever of its lines that is. */
-export function clickHistory(tab: HistoryTab, row: number): void {
+export function clickHistory(tab: HistoryTab, row: number): ClickedRow | null {
   const line = tab.top + row;
   const next = tab.starts.findIndex((start) => start > line);
-  if (next < 1) return;
+  if (next < 1) return null;
   release(tab);
   cursorTo(tab, next - 1);
+  const rows = historyStops(tab).map(({ entry }) => [entry.key, foldedIn(tab.folds, entry)]);
+  return { row: JSON.stringify([tab.cursor, rows]), again: "enter" };
 }
 
 /** How many lines a stop takes drawn: a commit's two rows, else its header, its body when it is

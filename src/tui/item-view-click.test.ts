@@ -253,3 +253,103 @@ test("a click ends a Selection made with `V`", () => {
 
   expect(patchCursor(page)).toEqual([expect.stringContaining("old line")]);
 });
+
+test("a second click on a History commit does what `enter` does there", () => {
+  const keyed = diffing();
+  click(keyed, "Fix the thing");
+  keyed.app.press("enter");
+  const clicked = diffing();
+  click(clicked, "Fix the thing");
+  const once = clicked.text();
+
+  click(clicked, "Fix the thing");
+
+  expect(clicked.text()).not.toBe(once);
+  expect(clicked.text()).toBe(keyed.text());
+});
+
+test("a second click on a file in Files opens it as `enter` does", () => {
+  const keyed = diffing();
+  click(keyed, "    other.ts");
+  keyed.app.press("enter");
+  const clicked = diffing();
+  click(clicked, "    other.ts");
+
+  click(clicked, "    other.ts");
+
+  expect(holdsKeys(clicked, "3 Diff")).toBe(true);
+  expect(clicked.text()).toBe(keyed.text());
+});
+
+test("a second click on a folder folds it, and the next pair unfolds it", () => {
+  const page = diffing();
+  const at = spot(page, "▾ src/ ");
+  click(page, "▾ src/ ");
+  expect(page.text()).toContain("app auth.ts             +1");
+
+  click(page, "▾ src/ ");
+
+  expect(page.text()).not.toContain("app auth.ts             +1");
+
+  // The folded folder's row now draws the closed mark, where the open one stood.
+  const folded = { x: at.x, y: spot(page, "src/ ").y };
+  click(page, folded);
+  click(page, folded);
+
+  expect(page.text()).toContain("app auth.ts             +1");
+});
+
+test("a second click on a Diff line does nothing", () => {
+  const page = diffing();
+  click(page, "extra line");
+  const once = page.text();
+
+  click(page, "extra line");
+
+  expect(page.text()).toBe(once);
+});
+
+/** What may come between two clicks on `other.ts`, each of which leaves the second a first click. */
+const BETWEEN: Record<string, (page: Page) => void> = {
+  "a key": (page) => page.app.press("x"),
+  "a wheel": (page) => page.app.wheel(spot(page, "extra line").x, spot(page, "extra line").y, "down"),
+  "a press elsewhere": (page) => click(page, { x: 2, y: 29 }),
+  "a press of another button": (page) => page.app.input("\x1b[<2;1;1M\x1b[<2;1;1m"),
+  "a press on the divider": (page) => click(page, { x: panesOf(page).divider, y: panesOf(page).titles + 2 }),
+};
+
+for (const [what, between] of Object.entries(BETWEEN)) {
+  test(`${what} between two clicks on a row leaves the second a first click`, () => {
+    const page = diffing();
+    click(page, "    other.ts");
+    between(page);
+    page.screen();
+
+    click(page, "    other.ts");
+
+    expect(holdsKeys(page, "4 Files")).toBe(true);
+  });
+}
+
+test("a click on a row only the keyboard had reached is a first click", () => {
+  const page = diffing();
+  page.app.press("4");
+  page.app.press("j");
+  page.screen();
+
+  click(page, "app auth.ts             +1");
+
+  expect(holdsKeys(page, "4 Files")).toBe(true);
+});
+
+test("rows that changed between two clicks leave the second a first click", () => {
+  const page = diffing();
+  click(page, "    other.ts");
+  const files = [...FILES, changed("zz.ts", context(2))];
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files, commits: [commit(HEAD)] }));
+  expect(page.text()).toContain("zz.ts");
+
+  click(page, "    other.ts");
+
+  expect(holdsKeys(page, "4 Files")).toBe(true);
+});

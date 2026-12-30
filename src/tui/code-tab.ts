@@ -432,7 +432,8 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   function key(input: Key, frame: Frame, showTab: (tab: "prs" | "issues") => boolean): boolean | Intent {
     const plain = !input.ctrl && !input.alt;
     column.settleFocus();
-    if (input.name === "mouse") return column.mouseKey(input, frame);
+    // The Code tab's panes take no click yet, so its column never answers a key to press.
+    if (input.name === "mouse") return column.mouseKey(input, frame) === true;
     // `esc` closes an open file or commit from either pane; with neither open it reaches the app's way back.
     if (input.name === "escape" && (file.isOpen() || commit.isOpen())) return showReadme();
     const answer = chord.feed(input);
