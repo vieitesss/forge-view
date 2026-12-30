@@ -180,7 +180,7 @@ interface DeleteTarget {
 
 /** Where the keys are in one pane: the row the cursor is on, the first row on screen, and how many
  * rows one `d` or `u` moves through, which the draw sets from the pane's height. */
-interface Scroll extends Followed {
+interface Scroll {
   cursor: number;
   top: number;
   page: number;
@@ -205,7 +205,7 @@ export interface DiffView {
   /** Where the keys are in the tree, whose rows are the files under their folders. */
   tree: Scroll;
   /** Where the keys are in the diff, whose lines are the file headers and their patches. */
-  diff: Scroll;
+  diff: Scroll & Followed;
   /** The line each row of the patch pane drew last, and whether the pane drew all of that line: what a
    * click reads. */
   onRows: { line: number; whole: boolean }[];
@@ -550,9 +550,9 @@ function anchoredTop(heightOf: (index: number) => number, cursor: number, height
  * never needs to know how tall the pane is. The heights are asked for only where the answer moves the
  * pane, never for the whole patch: a line is wrapped when it is asked about.
  */
-function settle(scroll: Scroll, heightOf: (index: number) => number, count: number, height: number): void {
+function settle(scroll: Scroll, heightOf: (index: number) => number, count: number, height: number, place = (follow: () => number): number => follow()): void {
   scroll.cursor = clamp(scroll.cursor, Math.max(0, count - 1));
-  scroll.top = followedTop(scroll, count, height, () => cursorTop(scroll, heightOf, count, height), heightOf);
+  scroll.top = place(() => cursorTop(scroll, heightOf, count, height));
   scroll.page = pageOf(height);
 }
 
@@ -943,7 +943,7 @@ function drawPatch(
     if (line.kind === "quote") return wrap ? wrappedRows(line.row, quotes.columns).length : 1;
     return wrap ? wrappedHeight(line, codes) : 1;
   };
-  settle(view.diff, heightOf, lines.length, inner.rows);
+  settle(view.diff, heightOf, lines.length, inner.rows, (follow) => followedTop(view.diff, lines.length, inner.rows, follow, heightOf));
   if (!wrap) view.left = clamp(view.left, leftLimit(lines, heightOf, view.diff.top, inner.rows, codes[0]?.columns ?? 0));
 
   const bottom = inner.y + inner.rows;
@@ -1549,14 +1549,20 @@ function diffOwnKey(view: DiffView, key: Key, plain: boolean): boolean | PaneInt
  * `enter`, the third, has no character of its own. */
 const Z_CHORD: Readonly<Record<string, Anchor>> = { z: "centre", " ": "bottom" };
 
+/** The scroll of the pane with the keys, for a key that moves its cursor: a patch the wheel moved
+ * follows its cursor again. */
+function followAgain(view: DiffView): Scroll {
+  if (view.focus === "tree") return view.tree;
+  release(view.diff);
+  return view.diff;
+}
+
 /**
  * Puts the cursor's row where `anchor` asks on the pane the keys are in: the next draw moves the
  * scroll for it, with the heights only it knows.
  */
 function anchorKey(view: DiffView, anchor: Anchor): boolean {
-  const scroll = view.focus === "tree" ? view.tree : view.diff;
-  release(scroll);
-  scroll.anchor = anchor;
+  followAgain(view).anchor = anchor;
   return true;
 }
 
@@ -1656,8 +1662,7 @@ function moveKey(scroll: Scroll, key: Key, last: number): boolean {
  * tree's first row. The page feeds the chord and calls this, so the Diff owns one key of it here. */
 export function diffTop(view: DiffView): true {
   followSettings(view);
-  const scroll = view.focus === "tree" ? view.tree : view.diff;
-  release(scroll);
+  const scroll = followAgain(view);
   scroll.cursor = 0;
   // The selection names the rows it was started on, and this is another one; so is a question about a
   // box the cursor has just left.

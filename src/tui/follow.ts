@@ -30,7 +30,7 @@ export function release(view: Followed): void {
  * `follow()`, or, while the wheel holds the view, where the wheel left it, kept from the first row to
  * the last page. Answers the first line in view, and leaves in `skip` the rows of it above the pane.
  */
-export function followedTop(view: Followed, count: number, height: number, follow: () => number, rowsOf: (index: number) => number = () => 1): number {
+export function followedTop(view: Followed, count: number, height: number, follow: () => number, rowsOf: (index: number) => number): number {
   if (!view.held) {
     view.skip = 0;
     return follow();

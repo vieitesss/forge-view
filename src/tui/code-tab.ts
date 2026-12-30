@@ -67,8 +67,8 @@ export interface CodeTab {
   footer(columns: number): string | null;
   /** Every key the Code tab answers, for `?`, in the sections the keymap names. */
   help(): readonly HelpSection[];
-  /** Ends a divider drag and forgets the first click a second one would follow: on a key, and when
-   * the Code tab stops drawing the divider. */
+  /** Ends a divider or line drag and forgets the first click a second one would follow: on a key,
+   * and when the Repository view leaves the Code tab. */
   forgetMouse(): void;
   /** Whether the Code tab wants the terminal's mouse reports: not while a File jump is open. */
   wantsMouse(): boolean;
