@@ -56,6 +56,7 @@ const page = (ref: string): Screen => ({
 const spec = (ends: Partial<Pick<ListSpec<Row>, "start" | "end">> = {}): ListSpec<Row> => ({
   height: (row) => (row.kind === "item" ? 2 : 1),
   stop: (row) => row.kind === "item",
+  id: (row) => (row.kind === "item" ? String(row.item.number) : row.label),
   start: ends.start ?? (() => 0),
   end: ends.end ?? ((stops) => Math.max(0, stops.length - 1)),
   draw: (row, frame, box, y, focused) => {

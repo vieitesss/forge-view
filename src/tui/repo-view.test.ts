@@ -7905,3 +7905,21 @@ test("a wheel report neither answers nor cancels the untrack question, and the h
   screen.press("escape");
   expect(banded(screen, "Fix the thing")).toBe(true);
 });
+
+test("a click picks a list tab's Item, a second opens it, and the untrack question ignores both", async () => {
+  const screen = await twoPRs();
+  clickOn(screen, "#8 Second");
+  expect(banded(screen, "#8 Second")).toBe(true);
+
+  screen.press("x");
+  clickOn(screen, "#7 Fix");
+  clickOn(screen, "#7 Fix");
+  expect(screen.text()).toContain("Untrack acme/busy?");
+  expect(banded(screen, "#8 Second")).toBe(true);
+
+  screen.press("n");
+  clickOn(screen, "#8 Second");
+  clickOn(screen, "#8 Second");
+  expect(screen.text()).toContain("Home › acme/busy › #8");
+  expect(screen.text()).not.toContain("Open PRs");
+});

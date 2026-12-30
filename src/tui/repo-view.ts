@@ -154,6 +154,7 @@ const SPEC: Omit<ListSpec<RepoRow>, "beside"> = {
   height: (row, columns) =>
     row.kind === "item" ? ITEM_ROWS : row.kind === "empty" ? wrap(row.message, columns).length : row.kind === "window" ? 2 : 1,
   stop: (row) => row.kind === "item",
+  id: (row) => (row.kind === "item" ? `${row.row.item.repo}#${row.row.item.number}` : ""),
   start: () => 0,
   end: (stops) => Math.max(0, stops.length - 1),
   draw: (row, frame, list, y, focused, now, log) => {
@@ -395,7 +396,11 @@ export function repoScreen(deps: RepoDeps): Screen {
       links.sync(list.item);
       labels.sync(list.item);
       // The page behind a list ignores the mouse.
-      if (input.name === "mouse") return links.isOpen() || labels.isOpen() ? false : pane.mouse(input, list.model.rows);
+      // A second click answers the key `enter` does.
+      if (input.name === "mouse") {
+        const again = links.isOpen() || labels.isOpen() ? false : pane.mouse(input, list.model.rows);
+        return typeof again === "boolean" ? again : key(again, frame);
+      }
       if (links.isOpen() && list.item) return links.key(input, frame, list.item);
       if (labels.isOpen() && list.item) return labels.key(input, frame, list.item);
     }
@@ -489,7 +494,10 @@ export function repoScreen(deps: RepoDeps): Screen {
     breadcrumb: () => [deps.repo],
     draw,
     key,
-    forgetMouse: () => code.forgetMouse(),
+    forgetMouse: () => {
+      code.forgetMouse();
+      pane.forgetMouse();
+    },
     wantsMouse: () => state.tab !== "code" || code.wantsMouse(),
     stop: () => unwatch(),
     // While `x` waits for its answer the footer is the question and nothing else: this screen says

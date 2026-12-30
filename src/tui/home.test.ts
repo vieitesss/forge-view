@@ -19,7 +19,7 @@ import { show as showItem } from "./item-view-testing.ts";
 import { DARK, LIGHT, palette, usePalette } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import { NF } from "./icons.ts";
-import { banded, spot, wheel } from "./mouse-testing.ts";
+import { banded, click, spot, wheel } from "./mouse-testing.ts";
 
 /** Lets the promises a reload leaves behind run to their end: nothing here sleeps on real time. */
 const flush = async (): Promise<void> => {
@@ -1448,9 +1448,9 @@ test("the help overlay draws over Home", async () => {
     │ ┃                                                          o                   open on GitHub                     ┃  │
     │ ┃                                                          y                   copy the link                      ┃  │
     │ ┃                                                          wheel               move the cursor, scroll the Preview┃  │
+    │ ┃                                                          click               pick a row; again: open it         ┃  │
     │ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛  │
     │                                                                                                                      │
-    │                                                               │ │                                                    │
     │                                                               │ │                                                    │
     └───────────────────────────────────────────────────────────────┘ └────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -2454,15 +2454,102 @@ test("the wheel moves the cursor of a list too narrow for a Preview", async () =
   expect(banded(screen, "Second thing")).toBe(true);
 });
 
-test("Home ignores the wheel behind its help and its Labels list", async () => {
+test("Home ignores the mouse behind its help and its Labels list", async () => {
   const screen = await busy(show(), [{ name: "bug", color: "d73a4a" }]);
   screen.draw();
   const title = spot(screen, "Fix the thing");
   for (const opener of ["?", "t"]) {
     screen.press(opener);
     wheel(screen, { x: 4, y: title.y }, "down");
+    click(screen, { x: 4, y: title.y + 2 });
     screen.press("escape");
 
     expect(banded(screen, "Fix the thing")).toBe(true);
   }
+});
+
+test("a click on either row of an Item puts the keys on it, and a second one opens it", async () => {
+  const screen = await long();
+  screen.press("tab");
+  const { x, y } = spot(screen, "Second thing");
+
+  click(screen, { x, y });
+  expect(banded(screen, "Second thing")).toBe(true);
+  expect(screen.text()).toContain("┏ Your PRs and Issues");
+  expect(screen.pushed).toEqual([]);
+
+  click(screen, { x, y: y + 1 });
+  expect(screen.pushed).toEqual(["acme/busy#8"]);
+
+  // Back on Home, one click is a first click again.
+  screen.press("escape");
+  click(screen, { x, y });
+  expect(screen.pushed).toEqual(["acme/busy#8"]);
+});
+
+test("a second click on a repository's header opens the repository, as `enter` does", async () => {
+  const screen = await long();
+
+  click(screen, "acme/busy  ─");
+  click(screen, "acme/busy  ─");
+
+  expect(screen.text()).toContain("Home › acme/busy");
+});
+
+test("a key or the wheel between two clicks makes the second a first one", async () => {
+  const screen = await long();
+
+  for (const between of [(): unknown => screen.press("J"), (): unknown => wheel(screen, inPreview(screen), "down")]) {
+    screen.press("K");
+    screen.press("j");
+    click(screen, "#7 Fix the thing");
+    between();
+    click(screen, "#7 Fix the thing");
+  }
+
+  expect(screen.pushed).toEqual([]);
+});
+
+test("a click on a line that is no stop, or on the Preview, only moves the keys there", async () => {
+  const screen = await long();
+
+  click(screen, inPreview(screen));
+  expect(screen.text()).toContain("┏ Preview");
+  const { x, y } = spot(screen, "Second thing");
+  click(screen, { x, y: y + 5 });
+
+  expect(screen.text()).toContain("┏ Your PRs and Issues");
+  expect(banded(screen, "Fix the thing")).toBe(true);
+  expect(screen.pushed).toEqual([]);
+});
+
+test("a click on a repository's summary leaves the keys in the list", async () => {
+  const screen = await long();
+  screen.press("k");
+
+  click(screen, inPreview(screen));
+
+  expect(screen.text()).toContain("┏ Your PRs and Issues");
+});
+
+test("a refresh that moves the rows between two clicks makes the second a first one", async () => {
+  const screen = await long();
+  const at = spot(screen, "Fix the thing");
+  click(screen, at);
+
+  await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 9, { title: "Newly landed" }), pr("acme/busy", 7, { title: "Fix the thing" })]));
+  screen.draw();
+  click(screen, at);
+
+  expect(banded(screen, "Newly landed")).toBe(true);
+  expect(screen.pushed).toEqual([]);
+});
+
+test("a click opens a list too narrow for a Preview", async () => {
+  const screen = await long({ columns: PREVIEW_MIN_COLUMNS - 1 });
+
+  click(screen, "Second thing");
+  click(screen, "Second thing");
+
+  expect(screen.pushed).toEqual(["acme/busy#8"]);
 });
