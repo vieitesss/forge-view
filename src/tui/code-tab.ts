@@ -458,15 +458,15 @@ export function createCodeTab(deps: CodeDeps): CodeTab {
   function key(input: Key, frame: Frame, showTab: (tab: "prs" | "issues") => boolean): boolean | Intent {
     const plain = !input.ctrl && !input.alt;
     column.settleFocus();
-    if (input.name === "mouse") {
-      // A second click on a row is the key that row takes.
-      const answer = column.mouseKey(input, frame);
-      return typeof answer === "boolean" ? answer : key(answer, frame, showTab);
-    }
     // An open File jump takes the tab's keys; the one it hands back is answered as any other.
     if (jump.isOpen()) {
       const answer = jump.key(input);
       if (answer !== "page") return answer === "taken";
+    }
+    if (input.name === "mouse") {
+      // A second click on a row is the key that row takes.
+      const answer = column.mouseKey(input, frame);
+      return typeof answer === "boolean" ? answer : key(answer, frame, showTab);
     }
     // `esc` closes an open file or commit from either pane; with neither open it reaches the app's way back.
     if (input.name === "escape" && (file.isOpen() || commit.isOpen())) return showReadme();

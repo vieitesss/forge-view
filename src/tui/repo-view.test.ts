@@ -7748,8 +7748,8 @@ const JUMP_PATHS = ["docs/guide.md", "src/app/alpha.ts", "src/app/beta.ts", "src
 const JUMP_SHA = "c".repeat(40);
 
 /** The Code tab over a cached tree, whose folders start closed, and one commit with its files. */
-const jumpCode = async (): Promise<Screen> => {
-  const readme = readmeOf("# Cached README\n\nCached body.", "README.md");
+const jumpCode = async (body = "Cached body."): Promise<Screen> => {
+  const readme = readmeOf(`# Cached README\n\n${body}`, "README.md");
   const store = openStore(":memory:", fakeClock());
   store.track("acme/busy");
   store.putCommitHistory("acme/busy", {
@@ -7818,6 +7818,21 @@ test("; on Code opens the closed folders that hold the match, and enter opens th
   screen.press(";");
   screen.type("al");
   expect(jumpCursor(screen)).toBe("alpha.ts");
+});
+
+test("the Code tab's jump ignores a click, the wheel and a press on the divider", async () => {
+  const screen = await jumpCode(Array.from({ length: 60 }, (_, at) => `para ${at}`).join("\n\n"));
+  screen.press(";");
+  const before = screen.text();
+
+  clickOn(screen, "H History");
+  expect(screen.text()).toBe(before);
+  wheelDown(screen, "para 3");
+  expect(screen.text()).toBe(before);
+  const edge = codeDivider(screen);
+  screen.app.input(`\x1b[<0;${edge};10M`);
+  screen.app.input(`\x1b[<32;${edge + 4};10M`);
+  expect(screen.text()).toBe(before);
 });
 
 test("esc on Code puts the folders back and hides Files again when ; showed it", async () => {
