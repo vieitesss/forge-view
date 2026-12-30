@@ -32,7 +32,7 @@ import type { ClickedRow, RowDrag } from "./wide-page.ts";
 import { CONTINUED, FOLD } from "./icons.ts";
 import { movedTo, pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
-import type { HelpSection, Intent, PaneIntent } from "./screen.ts";
+import type { HelpEntry, HelpSection, Intent, PaneIntent } from "./screen.ts";
 
 /** What a file says when GitHub sent no patch: a binary file, or a diff it will not render. */
 const NO_PATCH = "No diff shown";
@@ -2108,6 +2108,18 @@ function linkAt(view: DiffView): string | null {
  * footer and adds the ones every screen answers, so the last entries are the first to give way. */
 export const DIFF_HINTS =
   "j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · h l scroll · F files · r e d x box · a all changes";
+
+/** `DIFF_SECTIONS` on a page that shows its divider, which is when the mouse can do what `V` does, or
+ * as they stand on a page without one. */
+export const diffSections = (mouse: boolean): readonly HelpSection[] =>
+  mouse
+    ? DIFF_SECTIONS.map((section) => ({
+        ...section,
+        entries: section.entries.flatMap((entry): HelpEntry[] =>
+          entry[0] === "V" ? [entry, ["drag", "select lines with the mouse, as `V` does"]] : [entry],
+        ),
+      }))
+    : DIFF_SECTIONS;
 
 /** Every key the Diff answers, for `?`, in the sections the keymap names: the keys that work
  * wherever the Diff has the focus, and the ones each pane answers on its own. The keys every screen

@@ -26,9 +26,9 @@ import { diffOwns } from "./diff-keys.ts";
 import { ALL_CHANGES, ALL_CHANGES_KEY, UNCOMMITTED_KEY, UNPUSHED_KEY, scopeKey, scopeWords, type DiffScope } from "./diff-scope.ts";
 import {
   DIFF_HINTS,
-  DIFF_SECTIONS,
   createDiffView,
   diffAnswer,
+  diffSections,
   clickPatch,
   clickTree,
   diffTop,
@@ -432,7 +432,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
   const diffHelp = (column = false): readonly HelpSection[] => [
     { name: EVERYWHERE, entries: everywhere("move in the tree, scroll the diff", "first / last row or line", { back: "q esc", reload: "reload the branch's clone" }) },
     pageKeys(column),
-    ...DIFF_SECTIONS,
+    ...diffSections(column),
   ];
 
   const historyHelp = (column = false): readonly HelpSection[] => [

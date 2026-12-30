@@ -292,3 +292,15 @@ test("a drag whose release never came does not go on from a press elsewhere", ()
 
   expect(selected(page)).toEqual([]);
 });
+
+test("the `?` help names the drag beside `V` while the page has the mouse", () => {
+  const page = show({ rows: 80 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files: [changed("a.ts", PATCH)], commits: [commit(HEAD)] }));
+  page.screen();
+  page.app.press("3");
+  page.app.press("?");
+  const lines = page.screen();
+  const at = spot(page, "select the cursor's");
+  expect(lines[at.y + 1]?.slice(at.x)).toStartWith("select lines");
+});
