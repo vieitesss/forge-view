@@ -46,8 +46,9 @@ export interface SearchState {
   query: string;
   /** Where the next letter goes in the query: an index between two characters, as `tui` counts it. */
   caret: number;
-  /** The row the keys are on: an index into `searchRows(groups)`. */
-  cursor: number;
+  /** The row the keys are on, an index into `searchRows(groups)`; null from a key that starts the
+   * results again until the next draw finds where they start. `cursorOf` reads it. */
+  cursor: number | null;
   focus: SearchFocus;
   /** The first result line on screen, which `draw` moves to keep the cursor's row in the box. */
   top: number;
@@ -69,7 +70,7 @@ interface Recall {
 }
 
 /** Search with nothing typed and nothing focused: the state Search opens on. */
-export const EMPTY_SEARCH: SearchState = { query: "", caret: 0, cursor: 0, focus: "query", top: 0, halfG: false, page: 1, recall: null };
+export const EMPTY_SEARCH: SearchState = { query: "", caret: 0, cursor: null, focus: "query", top: 0, halfG: false, page: 1, recall: null };
 
 /** One result row: a hit Search found, the offer to track a repository, or the clone a path query
  * names. The offer and the clone are the row-only states Search itself returns apart from its hits. */
@@ -140,6 +141,11 @@ export function searchRows(groups: SearchGroups): SearchRow[] {
   return searchLines(groups).flatMap((line) => (line.kind === "row" ? [line.row] : []));
 }
 
+/** The row the keys are on. */
+function cursorOf(state: SearchState, rows: readonly SearchRow[]): number {
+  return Math.max(0, Math.min(state.cursor ?? 0, rows.length - 1));
+}
+
 /** How many lines the groups take in the box, headings and the blank line between groups included:
  * what the box sizes itself to, so a box with the room draws every row. */
 export function searchLineCount(groups: SearchGroups): number {
@@ -202,7 +208,7 @@ export function footer(state: SearchState, groups: SearchGroups): string {
   const rows = searchRows(groups);
   const parts = ["Search: type to filter"];
   if (rows.length > 1) parts.push("ctrl-n/ctrl-p move · ctrl-t/ctrl-g ends");
-  const row = rows[state.cursor];
+  const row = rows[cursorOf(state, rows)];
   if (row) parts.push(enterWords(row));
   parts.push(state.focus === "results" ? "tab focus query" : "tab focus results");
   parts.push("esc close");
@@ -218,14 +224,14 @@ const listRows = (box: Rect): number => Math.max(0, box.rows - ROWS_ABOVE_LIST);
 
 /** Where the results start: scrolled so the cursor's row stays in the box, and never past what the
  * box can show. The box reads it to say how many lines lie past it on either side. */
-function settleResults(state: SearchState, lines: readonly SearchLine[], area: number): void {
+function settleResults(state: SearchState, cursor: number, lines: readonly SearchLine[], area: number): void {
   // Half of what shows is one `d` or `u`, at least one row.
   state.page = Math.max(1, Math.floor(area / 2));
   if (!lines.length) {
     state.top = 0;
     return;
   }
-  const at = lines.findIndex((line) => line.kind === "row" && line.index === state.cursor);
+  const at = lines.findIndex((line) => line.kind === "row" && line.index === cursor);
   if (at >= 0) {
     // A group's heading belongs to its first row: scrolling to that row scrolls to the heading, so a
     // heading never goes off screen while the cursor is on the first row under it.
@@ -243,10 +249,11 @@ export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, g
   const muted = styles.style(theme.muted);
 
   const rows = searchRows(groups);
-  state.cursor = Math.max(0, Math.min(state.cursor, Math.max(0, rows.length - 1)));
+  const cursor = cursorOf(state, rows);
+  state.cursor = cursor;
   const lines = searchLines(groups);
   const area = listRows(rect);
-  settleResults(state, lines, area);
+  settleResults(state, cursor, lines, area);
 
   // The box's own title sits on the left of its top border, and the count on the right of it.
   const note = groups.clone
@@ -297,7 +304,7 @@ export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, g
   // floating box itself, border and title included.
   const resultsBox: Rect = { x: inner.x, y: inner.y + 2, columns: inner.columns, rows: area };
   log?.open("results", resultsBox, { in: [0, 0, 0, 2] });
-  const focusedAt = lines.findIndex((line) => line.kind === "row" && line.index === state.cursor);
+  const focusedAt = lines.findIndex((line) => line.kind === "row" && line.index === cursor);
   log?.at({ cur: focusedAt < 0 ? 0 : focusedAt, sc: state.top });
 
   if (groups.clone) {
@@ -308,7 +315,7 @@ export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, g
     drawUntracked(frame, inner, groups.untracked, log);
     return;
   }
-  drawResults(frame, inner, state, lines, area, now, log);
+  drawResults(frame, inner, state, cursor, lines, area, now, log);
 }
 
 /** A line right-aligned against the box's right edge. */
@@ -322,6 +329,7 @@ function drawResults(
   frame: Frame,
   inner: Rect,
   state: SearchState,
+  cursor: number,
   lines: readonly SearchLine[],
   area: number,
   now: number,
@@ -370,7 +378,7 @@ function drawResults(
       continue;
     }
     const { row, index } = line;
-    const focused = index === state.cursor;
+    const focused = index === cursor;
     // Every style takes the focus background, so the band runs unbroken under the row.
     const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: focusBg } : input);
     if (focused) text(frame, inner.x, y, " ".repeat(inner.columns), paint({}), inner);
@@ -553,7 +561,7 @@ export function recallQuery(state: SearchState, history: () => readonly string[]
   const at = recall.at + 1;
   const past = recall.past[at];
   const shown = past === undefined ? { ...recall.typed, recall: null } : { query: past, caret: past.length, recall: { ...recall, at } };
-  return { ...state, ...shown, focus: "query", cursor: 0, top: 0 };
+  return { ...state, ...shown, focus: "query", cursor: null, top: 0 };
 }
 
 /** The keys that delete the word before the caret: the query's in either focus, since the results
@@ -569,7 +577,7 @@ const wordDelete = (input: Key): boolean =>
 export function key(state: SearchState, input: Key, groups: SearchGroups): SearchKeyAnswer {
   const rows = searchRows(groups);
   const last = Math.max(0, rows.length - 1);
-  const cursor = Math.max(0, Math.min(state.cursor, last));
+  const cursor = cursorOf(state, rows);
   const row = rows[cursor];
   const plain = !input.ctrl && !input.alt;
   // A key that is not the chord's second forgets a half `g`; what a `g` itself is, the results ask
@@ -596,8 +604,11 @@ export function key(state: SearchState, input: Key, groups: SearchGroups): Searc
   });
 
   // An edit of the query ends a recall: what stands there is now what was typed.
-  const typed = (query: string, caret = query.length): SearchState => change({ query, caret, cursor: 0, top: 0, recall: null });
-  const move = (to: number): SearchState => change({ cursor: Math.max(0, Math.min(last, to)) });
+  const typed = (query: string, caret = query.length): SearchState => change({ query, caret, cursor: null, top: 0, recall: null });
+  const move = (to: number): SearchState => {
+    const at = Math.max(0, Math.min(last, to));
+    return at === cursor ? base : change({ cursor: at });
+  };
   /** The state an edit of the query leaves: a new value starts the results again, a bare caret move
    * leaves the row where it was. */
   const edited = (edit: Edit): SearchState =>
@@ -616,7 +627,7 @@ export function key(state: SearchState, input: Key, groups: SearchGroups): Searc
   if (base.focus === "query") {
     // The query has the keys: ctrl-u clears it, and every other key edits it the way a shell line
     // is edited, at the caret rather than at its end.
-    if (input.ctrl && input.text === "u") return answer(typed(""));
+    if (input.ctrl && input.text === "u") return answer(base.query === "" ? base : typed(""));
     const edit = editText({ value: base.query, cursor: base.caret }, input);
     if (edit) return answer(edited(edit));
   } else {
