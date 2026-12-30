@@ -1719,3 +1719,29 @@ test("a left-side Note anchors to the scope's old version: merge-base, last push
   expect(uncommitted.store.notesOn(subject)[0]?.anchor).toBe(repo.headSha);
   uncommitted.stop();
 });
+
+test("the wheel scrolls the History, the Files tree and the Diff under the pointer", async () => {
+  const repo = copyRepo();
+  for (let i = 0; i < 12; i++) gitIn(repo.worktree, ["commit", "-q", "--no-verify", "--allow-empty", "-m", `Step ${i}`]);
+  for (let i = 10; i < 50; i++) await Bun.write(`${repo.worktree}/file${i}.txt`, "one\n");
+  const tui = show({ repo, snapshot: branchSnapshot(repo.worktree), store: storeFor() });
+  await tui.waitFor("file10.txt");
+  await tui.waitFor("Step 11");
+
+  // Each pane is named by a row near its top: the History's and the patch's by their words, the tree's
+  // by its place under the title and the totals. The keys are with the Diff throughout.
+  const wheels = async (drawn: string, below: number) => {
+    const before = (await tui.text()).split("\n");
+    const y = before.findIndex((line) => line.includes(drawn)) + below;
+    const x = before[y - below]!.indexOf(drawn);
+    tui.app.wheel(x, y, "down");
+    const after = (await tui.text()).split("\n");
+    expect(after[y]!.slice(x, x + 30), drawn).toBe(before[y + 3]!.slice(x, x + 30));
+  };
+  await wheels("All changes", 0);
+  await wheels("hello", 0);
+  // The Files tree is folded until it has had the keys.
+  tui.app.press("4");
+  tui.app.press("3");
+  await wheels("4 Files", 2);
+});
