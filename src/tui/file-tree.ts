@@ -299,8 +299,8 @@ function holdingRow<T>(rows: readonly TreeRow<T>[], path: string): number | null
 
 /** What a File jump marks in the tree's file names. */
 export interface TreeMarks {
-  /** How many of `name`'s first characters matched, in whole characters; 0 marks nothing. */
-  length: (name: string) => number;
+  /** The stretches of `name` that matched, as start and end in it, in whole characters. */
+  ranges: (name: string) => readonly (readonly [number, number])[];
   /** The path of the current match, whose mark is the stronger one. */
   current: string | null;
 }
@@ -377,15 +377,19 @@ export function drawTreeRows<T>(
     const parts = cutMiddle(node.name, Math.max(0, room - pad - widthOf(mark)));
     const name = parts.map((part) => part.text).join("");
     text(frame, x, at, " ".repeat(pad) + name, tone({ bold: on }), inner);
-    const matched = side.marks?.length(node.name) ?? 0;
-    if (matched > 0) {
+    const matched = side.marks?.ranges(node.name) ?? [];
+    if (matched.length > 0) {
       const current = node.path === side.marks!.current;
       const ink = current && selectCursorInk !== null ? { fg: selectCursorInk } : {};
       const marked = styles.style({ bold: on, bg: current ? selectCursorBg : selectBg, ...ink });
-      // The matched characters are the name's first, drawn over wherever the cut kept them.
+      // Each matched stretch is drawn over wherever the cut kept it.
       let column = x + pad;
       for (const part of parts) {
-        if (part.from !== null && part.from < matched) text(frame, column, at, part.text.slice(0, matched - part.from), marked, inner);
+        for (const [start, end] of part.from === null ? [] : matched) {
+          const from = Math.max(0, start - part.from!);
+          const to = Math.min(part.text.length, end - part.from!);
+          if (from < to) text(frame, column + widthOf(part.text.slice(0, from)), at, part.text.slice(from, to), marked, inner);
+        }
         column += widthOf(part.text);
       }
     }

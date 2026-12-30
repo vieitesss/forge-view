@@ -265,8 +265,8 @@ names that start with it come first, then the rest, each in the tree's order. Th
 match, and only the closed folders that hold it are open. With no text, the cursor and the folders
 are as they were before the jump.
 
-In every file row that matches, the matched part of the name is marked yellow, the current match more
-strongly. Folders are never marked.
+In every file row that matches, every occurrence of the text in the name is marked yellow, those of the
+current match more strongly. Folders are never marked.
 
 | Key | Action |
 |---|---|

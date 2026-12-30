@@ -91,14 +91,26 @@ const matchesOf = ({ tree }: JumpFiles, text: string): string[] => {
   return starts.concat(rest);
 };
 
-/** How much of `name` a match on `text` covers, in whole characters, so an accent or a joined emoji
- * is never split; 0 when `name` does not start with `text`. */
-const matchedLength = (name: string, text: string): number => {
-  const start = text.toLowerCase();
-  if (!name.toLowerCase().startsWith(start)) return 0;
+/** The stretches of `name` that `text` covers, every occurrence from the left without overlaps, each
+ * in whole characters, so an accent or a joined emoji is never split. */
+const matchedRanges = (name: string, text: string): [number, number][] => {
+  const typed = text.toLowerCase();
+  const lower = name.toLowerCase();
+  const ranges: [number, number][] = [];
+  // `at` walks the name and `low` the same place in its lower case, where a letter may be longer.
   let at = 0;
-  while (name.slice(0, at).toLowerCase().length < start.length) at = clusterEnd(clusterAt(name, at));
-  return at;
+  let low = 0;
+  for (let found = typed === "" ? -1 : lower.indexOf(typed); found >= 0; found = lower.indexOf(typed, low)) {
+    let start: number | null = null;
+    while (low < found + typed.length) {
+      const next = clusterEnd(clusterAt(name, at));
+      low += name.slice(at, next).toLowerCase().length;
+      if (low > found) start ??= at;
+      at = next;
+    }
+    ranges.push([start!, at]);
+  }
+  return ranges;
 };
 
 /** The footer's keys, the first to go on a narrow terminal first. */
@@ -197,7 +209,7 @@ export const createFileJump = (page: FileJumpPage) => {
     marks(): TreeMarks | null {
       if (jump === null) return null;
       const { text, match } = jump;
-      return { length: (name) => matchedLength(name, text), current: match };
+      return { ranges: (name) => matchedRanges(name, text), current: match };
     },
 
     /** `;`: what `gf` does, then the jump. A page with no Files does nothing. */
