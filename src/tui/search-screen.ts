@@ -19,6 +19,7 @@ import {
   draw as drawOverlay,
   footer as searchFooter,
   key as searchKey,
+  recallQuery,
   searchLineCount,
   type SearchIntent,
   type SearchRef,
@@ -69,6 +70,7 @@ const HELP: readonly HelpSection[] = [
       ["o", "open on GitHub"],
       ["y", "copy the link"],
       ["ctrl-u ctrl-w, alt-backspace", "clear the query / delete the word before the caret"],
+      ["ctrl-r", "recall past queries, the latest first"],
     ],
   },
 ];
@@ -227,6 +229,10 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     }
     if ("browse" in intent) {
       deps.open(urlOf(intent.browse));
+      return true;
+    }
+    if ("recall" in intent) {
+      state = recallQuery(state, () => deps.store.queryHistory());
       return true;
     }
     const url = urlOf(intent.copy);

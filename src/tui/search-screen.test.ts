@@ -1295,3 +1295,95 @@ test("Search at 80x24 and 200x50 writes panes inside the term and JSON shorter t
     expectCommentFits(comment, { columns, rows, frame: was, text, rowsIn: ["query", "results"] });
   }
 });
+
+/** What the query row holds; the caret's block is there only while the query has the keys. */
+const queryRow = (screen: string): string => /┃\s+\/ (.*?)\s*┃/.exec(screen)?.[1] ?? "";
+
+/** A busy TUI whose history is `one`, then `two`, the latest. */
+const remembering = async (): Promise<Tui> => {
+  const tui = await busy();
+  tui.store.rememberQuery("one", "acme/busy");
+  tui.store.rememberQuery("two", "acme/busy");
+  return tui;
+};
+
+test("`ctrl-r` goes a query older each press, then back to what was typed with its caret, then round again", async () => {
+  const tui = await remembering();
+  await tui.press("/");
+  await tui.type("zz");
+  await tui.press("left");
+  const press = async (): Promise<string> => queryRow(await tui.press("ctrl+r"));
+  expect([await press(), await press(), await press()]).toEqual(["two▉", "one▉", "zz"]);
+  expect([await press(), await press(), await press()]).toEqual(["two▉", "one▉", "zz"]);
+  expect(queryRow(await tui.type("X"))).toBe("zXz");
+});
+
+test("`ctrl-r` skips a past query equal to what was typed", async () => {
+  const tui = await remembering();
+  await tui.press("/");
+  await tui.type("two");
+  const press = async (): Promise<string> => queryRow(await tui.press("ctrl+r"));
+  expect([await press(), await press(), await press()]).toEqual(["one▉", "two▉", "one▉"]);
+});
+
+test("an edit of the query ends the recall: what stands there is what was typed", async () => {
+  const tui = await remembering();
+  await tui.press("/");
+  await tui.press("ctrl+r");
+  await tui.type("x");
+  const press = async (): Promise<string> => queryRow(await tui.press("ctrl+r"));
+  expect([await press(), await press(), await press()]).toEqual(["two▉", "one▉", "twox▉"]);
+});
+
+test("`ctrl-r` from the results takes the keys to the query and the results to their first row", async () => {
+  const tui = await releasing({ rows: 30 });
+  tui.store.rememberQuery("older", "acme/busy");
+  tui.store.rememberQuery("rele", "acme/busy");
+  await tui.press("/");
+  await tui.type("release");
+  await tui.press("tab");
+  await tui.press("j");
+  expect((await tui.press("j")).split("\n").at(-1)).toContain("enter open busy#103");
+
+  const first = await tui.press("ctrl+r");
+  expect(queryRow(first)).toBe("rele▉");
+  expect(first.split("\n").at(-1)).toContain("enter open busy#101");
+
+  // Moving in the results does not end the recall: the next press goes on to the older one.
+  await tui.press("down");
+  await tui.press("tab");
+  expect(queryRow(await tui.press("ctrl+r"))).toBe("older▉");
+});
+
+test("`ctrl-r` with nothing to recall changes nothing", async () => {
+  const tui = await busy();
+  await tui.press("/");
+  await tui.type("acme/busy");
+  const before = await tui.press("tab");
+  expect(await tui.press("ctrl+r")).toBe(before);
+
+  const { app, took } = onlySearch();
+  app.press("ctrl+r");
+  expect(took(), "ctrl-r is Search's").toBe(true);
+});
+
+test("`ctrl-r` cancels the untrack question and recalls nothing", async () => {
+  const tui = await remembering();
+  await tui.press("/");
+  await tui.type("acme/busy");
+  await tui.press("tab");
+  await tui.press("x");
+
+  const text = await tui.press("ctrl+r");
+
+  expect(text).not.toContain("Untrack acme/busy?");
+  expect(queryRow(text)).toBe("acme/busy");
+  expect(tui.store.trackedRepositories()).toEqual(["acme/busy"]);
+});
+
+test("a recall reads the store when it starts, so a query added after Search opened is there", async () => {
+  const tui = await remembering();
+  await tui.press("/");
+  tui.store.rememberQuery("three", "acme/busy");
+  expect(queryRow(await tui.press("ctrl+r"))).toBe("three▉");
+});

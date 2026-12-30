@@ -56,6 +56,10 @@ _Avoid_: Tag
 A picker, opened from any Screen, that finds Items by number, title or GitHub link and Tracked Repositories by name, among what Forge View already holds. Pull requests come first, then issues, then repositories. Older closed Items it does not hold are not found by title or bare number. A reference that names one repository, written as `repo#123` or pasted as a GitHub link, always offers its Item when that repository is a Tracked Repository, and otherwise says the repository is not tracked and offers to track it.
 _Avoid_: Command palette (it runs no commands), quick open, finder
 
+**Query history**:
+The last 50 queries the owner opened a repository, an Item or a Local branch from in Search, each kept once, at its latest use. `ctrl-r` in Search brings them back, the latest first. Untracking a repository forgets every query that opened something in it.
+_Avoid_: Recent searches, search log
+
 **Preview**:
 A summary of the Item focused in a list, shown beside that list: its state, title, flags, Link count, Labels and its body. Moving the focus changes the Preview; opening the Item leaves the list. On Home and the Repository view `tab` moves the keys into the Preview, so the list keys scroll its body.
 _Avoid_: Detail pane, peek, inspector, quick look

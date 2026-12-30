@@ -410,6 +410,9 @@ The query edits like a shell line: letters land at the caret, and `backspace`, `
 `alt-d`, `ctrl-k` and a paste edit around it. A change of text starts the results again; moving the
 caret leaves the results' cursor where it was.
 
+`ctrl-r` works from the query
+and from the results, and puts the keys back on the query. Editing the query ends the recall.
+
 | Key | Action |
 |---|---|
 | `letters` | type at the caret |
@@ -428,4 +431,5 @@ caret leaves the results' cursor where it was.
 | `x` | untrack the repository or the clone |
 | `o`/`y` | open or copy the link |
 | `ctrl-u` / `ctrl-w`, `alt-backspace` | clear the query or delete the word before the caret |
+| `ctrl-r` | recall past queries, the latest first; after the oldest, back to what was typed |
 | `esc`, `ctrl-c` | close Search and return to the screen it was opened from |

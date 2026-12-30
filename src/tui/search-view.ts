@@ -56,10 +56,20 @@ export interface SearchState {
   halfG: boolean;
   /** How many rows `d` and `u` move through: half of the results, which `draw` counts. */
   page: number;
+  /** The `ctrl-r` walk through past queries, until an edit of the query ends it. */
+  recall: Recall | null;
+}
+
+/** A walk through past queries: what stood in the query row when it started, the queries it goes
+ * through, latest first, and which of them is in the row now. */
+interface Recall {
+  typed: { query: string; caret: number };
+  past: readonly string[];
+  at: number;
 }
 
 /** Search with nothing typed and nothing focused: the state Search opens on. */
-export const EMPTY_SEARCH: SearchState = { query: "", caret: 0, cursor: 0, focus: "query", top: 0, halfG: false, page: 1 };
+export const EMPTY_SEARCH: SearchState = { query: "", caret: 0, cursor: 0, focus: "query", top: 0, halfG: false, page: 1, recall: null };
 
 /** One result row: a hit Search found, the offer to track a repository, or the clone a path query
  * names. The offer and the clone are the row-only states Search itself returns apart from its hits. */
@@ -87,6 +97,7 @@ export type SearchIntent =
   | { untrackClone: string }
   | { browse: SearchRef }
   | { copy: SearchRef }
+  | { recall: true }
   | { close: true };
 
 /** What a key leaves behind: the state it hands the screen, whether the overlay used the key at all,
@@ -527,6 +538,24 @@ function firstShown(query: string, caret: number, room: number): number {
   return start;
 }
 
+/**
+ * The state one `ctrl-r` leaves: the next older of `history`'s queries, and after the oldest what was
+ * typed, from where the next press starts again. `history` is read when a walk starts. With nothing
+ * to recall it is the state it was given.
+ */
+export function recallQuery(state: SearchState, history: () => readonly string[]): SearchState {
+  const recall = state.recall ?? {
+    typed: { query: state.query, caret: state.caret },
+    past: history().filter((query) => query !== state.query),
+    at: -1,
+  };
+  if (recall.past.length === 0) return state;
+  const at = recall.at + 1;
+  const past = recall.past[at];
+  const shown = past === undefined ? { ...recall.typed, recall: null } : { query: past, caret: past.length, recall: { ...recall, at } };
+  return { ...state, ...shown, focus: "query", cursor: 0, top: 0 };
+}
+
 /** The keys that delete the word before the caret: the query's in either focus, since the results
  * have no key of their own for them. */
 const wordDelete = (input: Key): boolean =>
@@ -566,7 +595,8 @@ export function key(state: SearchState, input: Key, groups: SearchGroups): Searc
     intent,
   });
 
-  const typed = (query: string, caret = query.length): SearchState => change({ query, caret, cursor: 0, top: 0 });
+  // An edit of the query ends a recall: what stands there is now what was typed.
+  const typed = (query: string, caret = query.length): SearchState => change({ query, caret, cursor: 0, top: 0, recall: null });
   const move = (to: number): SearchState => change({ cursor: Math.max(0, Math.min(last, to)) });
   /** The state an edit of the query leaves: a new value starts the results again, a bare caret move
    * leaves the row where it was. */
@@ -574,6 +604,7 @@ export function key(state: SearchState, input: Key, groups: SearchGroups): Searc
     edit.reason === "input-change" ? typed(edit.value, edit.cursor) : change({ caret: edit.cursor });
 
   if (input.name === "escape" || (input.ctrl && input.text === "c")) return answer(base, { close: true });
+  if (input.ctrl && input.text === "r") return answer(base, { recall: true });
   if (input.name === "tab") return answer(change({ focus: base.focus === "query" ? "results" : "query" }));
   if (input.name === "down" || (input.ctrl && input.text === "n")) return answer(move(cursor + 1));
   if (input.name === "up" || (input.ctrl && input.text === "p")) return answer(move(cursor - 1));
