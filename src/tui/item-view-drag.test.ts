@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { fullPR } from "../fixtures.ts";
 import { pullRequestSubject } from "../repo-id.ts";
 import { commit, HEAD } from "./history-testing.ts";
-import { changed, detail, show, type Page } from "./item-view-testing.ts";
+import { changed, context, detail, LONG, show, type Page } from "./item-view-testing.ts";
 import { drag, move, release, selected, spot } from "./mouse-testing.ts";
 
 const PATCH = "@@ -1,5 +1,5 @@\n alpha\n bravo\n charlie\n delta\n echo";
@@ -128,4 +128,105 @@ test("a drag in the split view selects the lines it crosses", () => {
   drag(page, "bravo", "delta");
 
   expect(selected(page)).toEqual([expect.stringContaining("bravo"), expect.stringContaining("charlie"), expect.stringContaining("delta")]);
+});
+
+const HUNKS = "@@ -1,3 +1,3 @@\n alpha\n bravo\n charlie\n@@ -20,3 +20,3 @@\n delta\n echo\n foxtrot";
+
+test("a drag past a hunk's last line stops there", () => {
+  const page = diffing(HUNKS);
+
+  drag(page, "bravo", "echo");
+
+  expect(selected(page)).toEqual(["bravo", "charlie"]);
+});
+
+test("a drag past a hunk's first line stops there", () => {
+  const page = diffing(HUNKS);
+
+  drag(page, "echo", "bravo");
+
+  expect(selected(page)).toEqual(["delta", "echo"]);
+});
+
+/** The lines `from` to `to` of `context`. */
+const lines = (from: number, to: number): string[] => Array.from({ length: to - from + 1 }, (_, i) => `line ${from + i}`);
+
+/** The first and last numbers of `context`'s lines in view. */
+const inView = (page: Page): [number, number] => {
+  const drawn = page.screen().flatMap((row) => [...row.matchAll(/line (\d+)/gu)].map((match) => Number(match[1])));
+  return [Math.min(...drawn), Math.max(...drawn)];
+};
+
+test("with the pointer above, below or beside the pane, the end is the nearest line in view", () => {
+  const page = diffing(context(60));
+  const top = spot(page, "line 5");
+  page.app.wheel(top.x, top.y, "down");
+  page.app.wheel(top.x, top.y, "down");
+  const [first, last] = inView(page);
+  const from = spot(page, `line ${first + 5}`);
+  move(page, "press", from);
+
+  move(page, "drag", { x: from.x, y: 29 });
+  expect(selected(page)).toEqual(lines(first + 5, last));
+  move(page, "drag", { x: from.x, y: 0 });
+  expect(selected(page)).toEqual(lines(first, first + 5));
+  move(page, "drag", { x: 2, y: from.y + 2 });
+  expect(selected(page)).toEqual(lines(first + 5, first + 7));
+  expect(inView(page)).toEqual([first, last]);
+});
+
+test("a press moved within its line's wrapped rows selects nothing, and a drag over them takes whole lines", () => {
+  const page = diffing(`@@ -1,2 +1,2 @@\n ${LONG}\n omega`);
+  page.app.press("w");
+  const first = spot(page, "word0 ");
+  const second = spot(page, "word19");
+  expect(second.y).toBeGreaterThan(first.y);
+
+  drag(page, first, second);
+  expect(selected(page)).toEqual([]);
+
+  drag(page, second, "omega");
+  expect(selected(page)).toEqual([expect.stringContaining("word0 "), expect.stringContaining("word19"), "omega"]);
+});
+
+/** A PR with a Note under `bravo`, written through the page. */
+const noted = (): Page => {
+  const page = diffing();
+  drag(page, "alpha", "bravo");
+  page.app.press("c");
+  page.app.type("Why twice?");
+  page.app.press("ctrl+s");
+  page.screen();
+  return page;
+};
+
+test("over a Note box the end stays at the nearest code line towards the start", () => {
+  const page = noted();
+
+  drag(page, "alpha", "Why twice?");
+  expect(selected(page)).toEqual(["alpha", "bravo"]);
+
+  drag(page, "delta", "Why twice?");
+  expect(selected(page)).toEqual(["charlie", "delta"]);
+});
+
+test("a drag from a Note box selects nothing", () => {
+  const page = noted();
+
+  drag(page, "Why twice?", "delta");
+
+  expect(selected(page)).toEqual([]);
+});
+
+test("a drag onto a line the pane cuts selects it without moving the view", () => {
+  const page = diffing(`@@ -1,30 +1,31 @@\n+${LONG}\n${context(30).split("\n").slice(1).join("\n")}`);
+  page.app.press("w");
+  const at = spot(page, "line 5");
+  page.app.wheel(at.x, at.y, "down");
+  const from = spot(page, "line 2");
+
+  drag(page, from, "word19");
+
+  expect(selected(page)).toEqual([expect.stringContaining("word19"), "line 1", "line 2"]);
+  expect(page.text()).not.toContain("word0 ");
 });

@@ -669,7 +669,7 @@ function lineDrag(from: number, pressedLine: Line): RowDrag {
   const words = JSON.stringify(lineWords(pressedLine));
   let selecting = false;
   return (view, row, released) => {
-    const under = view.onRows[row]?.line;
+    const under = view.onRows[clamp(row, view.onRows.length - 1)]?.line;
     if (under === undefined) return null;
     if (!selecting) {
       if (under === from) return "click";
@@ -1803,16 +1803,20 @@ function extendSelection(view: DiffView, step: 1 | -1): boolean {
   return true;
 }
 
-/** Takes the free end of the selection to the code line `under` the pointer, in the hunk it started
- * in. The cursor goes with it. */
+/**
+ * Takes the free end of the selection to the line `under` the pointer, kept inside the hunk it
+ * started in and, over a line that holds no code, at the nearest code line towards the start. The
+ * cursor goes with it and the view stays where it is.
+ */
 function selectTo(view: DiffView, under: number): void {
   const selection = view.selection!;
   const lines = diffLines(view);
   const [first, last] = hunkBounds(lines, selection.anchor);
-  if (under < first || under > last || !isCode(lines[under]!)) return;
-  release(view.diff);
-  selection.at = under;
-  view.diff.cursor = under;
+  let at = Math.min(Math.max(under, first), last);
+  while (!isCode(lines[at]!)) at += Math.sign(selection.anchor - at);
+  view.diff.held = true;
+  selection.at = at;
+  view.diff.cursor = at;
 }
 
 /**
