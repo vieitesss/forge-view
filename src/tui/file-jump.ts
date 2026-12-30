@@ -6,7 +6,6 @@ import { widthOf, type Key } from "tui";
 
 import { tailOf } from "./cells.ts";
 import { SEPARATOR } from "./chrome.ts";
-
 import { clamp, treeRows, type TreeNode, type TreeScroll } from "./file-tree.ts";
 import { release } from "./follow.ts";
 import type { WideColumn, WidePane } from "./wide-page.ts";
