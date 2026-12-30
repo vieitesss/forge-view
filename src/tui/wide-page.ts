@@ -5,7 +5,7 @@ import type { Frame, Key, Rect } from "tui";
 
 import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, forgetDiff, treeColumnsFor, treeShownIn, treeWidthIn, type DiffView } from "./diff-view.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerEdge } from "./divider.ts";
-import { holds, keyOf, wheelTicks, type Mouse } from "./mouse.ts";
+import { holds, keyOf, secondClicks, wheelTicks, type Mouse } from "./mouse.ts";
 import type { HelpEntry } from "./screen.ts";
 
 /** The panes Tab walks, in the order it visits them forward. */
@@ -370,8 +370,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     return true;
   };
 
-  /** The row the mouse's previous press was on, while nothing has come between. */
-  let pressed: string | null = null;
+  const clicks = secondClicks();
 
   /** The drag a press on a Diff line started, and the row it was pressed on. */
   let rowDrag: { move: RowDrag; row: string } | null = null;
@@ -393,7 +392,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
 
   /** A left press on a pane: the keys go there, and the cursor to the row under it. On the row of
    * the press before, it answers the key that row takes. */
-  const clickKey = (mouse: Mouse, before: string | null): boolean | Key => {
+  const clickKey = (mouse: Mouse): boolean | Key => {
     const under = paneAt(mouse, 0);
     if (under === undefined) return false;
     forgetDiff(options.diffView());
@@ -403,9 +402,12 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     if (view !== null) view.selection = null;
     const clicked = paneAt(mouse, 1) === under ? under.click?.(mouse.y - under.rect.y - 1) : null;
     if (!clicked) return true;
-    pressed = `${under.to} ${clicked.row}`;
-    if (clicked.drag !== undefined) rowDrag = { move: clicked.drag, row: pressed };
-    return pressed === before ? keyOf(clicked.again) : true;
+    const row = `${under.to} ${clicked.row}`;
+    if (clicked.drag !== undefined) rowDrag = { move: clicked.drag, row };
+    if (!clicks.press(row)) return true;
+    // On this page a third click answers too, as the second did.
+    clicks.hold(row);
+    return keyOf(clicked.again);
   };
 
   /** A drag or release of the left button after a press on a Diff line. Once the drag has selected
@@ -416,15 +418,14 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     if (rowDrag === null || view === null || pane === undefined) return false;
     const released = mouse.action === "release";
     const held = rowDrag.move(view, mouse.y - pane.rect.y - 1, released);
-    pressed = held === "click" ? rowDrag.row : null;
+    clicks.hold(held === "click" ? rowDrag.row : null);
     if (held === null || released) rowDrag = null;
     return true;
   };
 
   const mouseKey = (input: Key, frame: Frame): boolean | Key => {
-    const before = pressed;
     const action = input.mouse?.action;
-    if (action !== "drag" && action !== "release") pressed = null;
+    if (input.mouse !== undefined) clicks.report(input.mouse);
     if (action === "press") rowDrag = null;
     if (input.mouse?.action.startsWith("scroll-")) return wheelKey(input.mouse);
     const held: Divider = { width: widthNow(), dragging };
@@ -438,7 +439,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
       }
     }
     if (input.mouse?.button !== "left") return false;
-    return action === "press" ? clickKey(input.mouse, before) : followDrag(input.mouse);
+    return action === "press" ? clickKey(input.mouse) : followDrag(input.mouse);
   };
 
   const paneKey = (input: Key, frame: Frame): boolean => {
@@ -473,7 +474,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
   const forgetMouse = (): void => {
     dragging = false;
     rowDrag = null;
-    pressed = null;
+    clicks.hold(null);
   };
 
   return {

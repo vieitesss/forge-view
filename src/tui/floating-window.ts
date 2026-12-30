@@ -9,7 +9,7 @@ import { inset, widthOf, type Frame, type Key, type Rect } from "tui";
 import type { Item } from "../github/index.ts";
 import { coverPanes } from "./chrome.ts";
 import type { PaneSink } from "./encode.ts";
-import { holds, keyOf, wheelTicks, type Mouse } from "./mouse.ts";
+import { holds, keyOf, secondClicks, wheelTicks, type Mouse } from "./mouse.ts";
 import type { HelpSection, Intent } from "./screen.ts";
 
 /** What a floating window over a Screen takes from the list that owns it. */
@@ -89,16 +89,11 @@ export function createFloatingWindow<Boxed extends { box: Rect }>(spec: Floating
   };
   /** The box the last draw put up, which is what the owner points at. */
   let drawn: Boxed | null = null;
-  /** The row the mouse's previous press was on, while nothing has come between. */
-  let pressed: string | null = null;
-  const forgetMouse = (): void => {
-    pressed = null;
-  };
+  const clicks = secondClicks();
+  const forgetMouse = (): void => clicks.hold(null);
   /** One mouse report: one outside the box does nothing, to it or to the page behind. */
   const mouse = (report: Mouse, frame: Frame, item: Item): boolean | Intent => {
-    const before = pressed;
-    // A release, or a drag that wobbled, is part of the click before it.
-    if (report.action !== "drag" && report.action !== "release") forgetMouse();
+    clicks.report(report);
     if (drawn === null || !holds(drawn.box, report, 1)) return false;
     const ticks = wheelTicks(report);
     if (ticks !== 0) {
@@ -108,9 +103,7 @@ export function createFloatingWindow<Boxed extends { box: Rect }>(spec: Floating
     if (report.action !== "press" || report.button !== "left") return false;
     const row = spec.click?.(drawn, report.y - drawn.box.y - 1) ?? null;
     if (row === null) return false;
-    if (row === before) return spec.key(keyOf("enter"), frame, item, close);
-    pressed = row;
-    return true;
+    return clicks.press(row) ? spec.key(keyOf("enter"), frame, item, close) : true;
   };
   return {
     isOpen: () => open,

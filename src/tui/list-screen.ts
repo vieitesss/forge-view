@@ -12,7 +12,7 @@ import { gChord } from "./chord.ts";
 import type { PaneSink } from "./encode.ts";
 import { WHEEL_ROWS } from "./follow.ts";
 import { clampListTop, type ItemRow } from "./item-list.ts";
-import { holds, keyOf, wheelTicks, type Mouse } from "./mouse.ts";
+import { holds, keyOf, secondClicks, wheelTicks, type Mouse } from "./mouse.ts";
 import { movedTo, pageOf } from "./page.ts";
 import { PREVIEW_MIN_COLUMNS, keyPreview, type PreviewView } from "./preview.ts";
 import type { HelpEntry, Intent, ItemOpener } from "./screen.ts";
@@ -159,9 +159,8 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
   let drawnAt: ListColumns | null = null;
   /** The screen lines of the stops the last draw put in the list, by what each stop is. */
   let lines: { y: number; height: number; id: string }[] = [];
-  /** The stop the previous click was on, among where every stop was, while nothing has come
-   * between. */
-  let pressed: string | null = null;
+  /** The clicks on stops: a second one answers only while every stop is where it was. */
+  const clicks = secondClicks();
   /** Whether the Preview the last draw put beside the list takes the keys. */
   let besideTakesKeys = false;
   /** The pane the keys are in: the list's rows until a screen that opts in presses `tab`. */
@@ -321,7 +320,7 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
 
   /** A left press: on the Preview that takes keys, they move there; in the list's box they move to
    * it, and the cursor to the stop on that line, if there is one. */
-  function click(report: Mouse, rows: readonly T[], before: string | null): boolean | Key {
+  function click(report: Mouse, rows: readonly T[]): boolean | Key {
     if (drawnAt === null) return false;
     const onPreview = drawnAt.preview !== null && besideTakesKeys && holds(drawnAt.preview, report, 0);
     if (!onPreview && !holds(drawnAt.list, report, 0)) return false;
@@ -336,21 +335,16 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
     const index = line === undefined ? -1 : ids.indexOf(line.id);
     if (index === -1) return true;
     if (index !== indexOf(stopsOf(rows))) move(index);
-    const clicked = JSON.stringify([index, ids]);
-    if (clicked === before) return keyOf("enter");
-    pressed = clicked;
-    return true;
+    return clicks.press(JSON.stringify([index, ids])) ? keyOf("enter") : true;
   }
 
   function mouse(input: Key, rows: readonly T[]): boolean | Key {
     const report = input.mouse;
     if (report === undefined) return false;
-    const before = pressed;
-    // A release, or a drag that wobbled, is part of the click before it.
-    if (report.action !== "drag" && report.action !== "release") pressed = null;
+    clicks.report(report);
     const ticks = wheelTicks(report);
     if (ticks !== 0) return wheel(report, ticks, rows);
-    return report.action === "press" && report.button === "left" ? click(report, rows, before) : false;
+    return report.action === "press" && report.button === "left" ? click(report, rows) : false;
   }
 
   function focusedStop(rows: readonly T[]): ListFocus<T> {
@@ -380,7 +374,7 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
     draw,
     key,
     mouse,
-    forgetMouse: () => void (pressed = null),
+    forgetMouse: () => clicks.hold(null),
     mouseHelp: () => [
       ["wheel", besideDrawn ? "move the cursor, scroll the Preview" : "move the cursor"],
       ["click", "pick a row; again: open it"],
