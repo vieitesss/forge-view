@@ -410,7 +410,7 @@ The query edits like a shell line: letters land at the caret, and `backspace`, `
 `alt-d`, `ctrl-k` and a paste edit around it. A change of text starts the results again; moving the
 caret leaves the results' cursor where it was.
 
-`ctrl-r` works from the query
+A query is remembered when `enter` or `l` opens a page from its results. `ctrl-r` works from the query
 and from the results, and puts the keys back on the query. Editing the query ends the recall.
 
 | Key | Action |

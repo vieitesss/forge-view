@@ -1299,6 +1299,127 @@ test("Search at 80x24 and 200x50 writes panes inside the term and JSON shorter t
 /** What the query row holds; the caret's block is there only while the query has the keys. */
 const queryRow = (screen: string): string => /┃\s+\/ (.*?)\s*┃/.exec(screen)?.[1] ?? "";
 
+/** What a later Search on the same store recalls first, from the screen under it and back. */
+const recalled = async (tui: Tui): Promise<string> => {
+  await tui.press("/");
+  const query = queryRow(await tui.press("ctrl+r"));
+  await tui.press("escape");
+  return query;
+};
+
+test("a query is remembered, without the spaces around it, when `enter` or `l` opens an Item or a repository", async () => {
+  const tui = await busy();
+  await tui.press("/");
+  await tui.type("  Epic ");
+  await tui.press("enter");
+  await tui.press("escape");
+  expect(await recalled(tui)).toBe("Epic▉");
+
+  await tui.press("/");
+  await tui.type("acme/busy");
+  await tui.press("tab");
+  await tui.press("l");
+  await tui.press("escape");
+  expect(await recalled(tui)).toBe("acme/busy▉");
+});
+
+/** The whole app with one Local branch, `9623535` of `acme/busy`, its worktree prunable or not. */
+const oneBranch = (prunable: boolean): Tui => {
+  const branch: LocalBranch = {
+    repository: "acme/busy",
+    branch: "9623535",
+    worktreePath: join("/", "forge-view-no-such-worktree", String(process.pid)),
+    worktreeFolder: "fs-cli-330",
+    head: "a".repeat(40),
+    baseSha: null,
+    lastPushed: null,
+    lastPushedFallback: false,
+    prHeadMissing: false,
+    unpushedCount: 0,
+    dirty: false,
+    prNumber: null,
+    prunable,
+  };
+  const tui = build({ local: () => [{ repo: "acme/busy", branches: [branch], lastError: null }] });
+  tui.store.track("acme/busy");
+  return tui;
+};
+
+test("a query is remembered when it opens a Local branch page, and not when a prunable one does not open", async () => {
+  const tui = oneBranch(false);
+  await tui.press("/");
+  await tui.type("96235");
+  await tui.press("enter");
+  await tui.press("escape");
+  expect(await recalled(tui)).toBe("96235▉");
+
+  const prunable = oneBranch(true);
+  prunable.store.rememberQuery("older", "acme/busy");
+  await prunable.press("/");
+  await prunable.type("96235");
+  await prunable.press("enter");
+  await prunable.press("escape");
+  expect(await recalled(prunable)).toBe("older▉");
+});
+
+test("a query is remembered when its offer to track lands and opens the view, not when GitHub refuses it", async () => {
+  const tui = await busy();
+  await tui.press("/");
+  await tui.type("acme/new");
+  await tui.press("enter");
+  await tui.press("escape");
+  expect(await recalled(tui)).toBe("acme/new▉");
+
+  const refused = await busy({ githubTransport: refusing() });
+  refused.store.rememberQuery("older", "acme/busy");
+  await refused.press("/");
+  await refused.type("acme/nope");
+  await refused.press("enter");
+  await refused.press("escape");
+  expect(await recalled(refused)).toBe("older▉");
+});
+
+test("a Track that lands after Search closed opens nothing, so its query is not remembered", async () => {
+  let land!: () => void;
+  const landed = new Promise<void>((resolve) => {
+    land = resolve;
+  });
+  const tui = await busy({
+    githubTransport: async (request) => {
+      await landed;
+      return checking()(request);
+    },
+  });
+  tui.store.rememberQuery("older", "acme/busy");
+  await tui.press("/");
+  await tui.type("acme/new");
+  await tui.press("enter");
+  await tui.press("escape");
+  land();
+  await until(() => tui.refreshed.includes("acme/new"));
+  expect(await recalled(tui)).toBe("older▉");
+});
+
+test("`o`, `y`, `p`, `x` and a tracked clone open no page, so their query is not remembered", async () => {
+  const repo = tempRepo();
+  const tui = await busy();
+  tui.store.track(repo.remote);
+  tui.store.trackClone(repo.remote, repo.main);
+  tui.store.rememberQuery("older", "acme/busy");
+  await tui.press("/");
+  await tui.type("Epic");
+  await tui.press("tab");
+  for (const key of ["o", "y", "p", "x", "n"]) await tui.press(key);
+  await tui.press("escape");
+  expect(await recalled(tui)).toBe("older▉");
+
+  await tui.press("/");
+  await tui.type(repo.main);
+  await tui.press("enter");
+  await tui.press("escape");
+  expect(await recalled(tui)).toBe("older▉");
+});
+
 /** A busy TUI whose history is `one`, then `two`, the latest. */
 const remembering = async (): Promise<Tui> => {
   const tui = await busy();
