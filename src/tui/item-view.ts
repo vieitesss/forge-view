@@ -663,6 +663,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     };
     if (item === null) {
       closeComposer();
+      jump.end();
       // An Item the page knows will not arrive says so, instead of waiting for one that never comes.
       const word = state.missing ?? (isTracked() ? LOADING : NOT_TRACKED);
       if (rect.rows > 0) text(frame, rect.x, rect.y, word, muted, rect);
@@ -676,6 +677,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // right pane beside them. Two rows are all the page needs before its body.
     if (y + 1 >= bottom) {
       closeComposer();
+      jump.end();
       return corner;
     }
 
@@ -815,6 +817,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
 
     if (item.kind !== "pr" && state.right === "diff") state.right = "overview";
     column.settleFocus(item.kind === "pr");
+    jump.sync();
 
     // The box stands inside the page's body, as the Preview's box stands inside its own: on the row
     // under the title its top border carries, which is the first row it may clear. The overlay insets

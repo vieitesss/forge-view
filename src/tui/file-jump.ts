@@ -95,11 +95,15 @@ export const createFileJump = (page: FileJumpPage) => {
   /** The open jump: what is typed, and the match the cursor is on. */
   let jump: { text: string; match: string | null; was: Before } | null = null;
 
-  /** Puts the tree where what is typed says. With no match, the cursor stays where the last one left it. */
+  /** Puts the tree where what is typed says, finding the match again by its path: a match a fresh read
+   * took away gives way to the first one. With no match, the cursor stays where the last one left it. */
   const show = (): void => {
     const files = page.files();
     if (jump === null || files === null) return;
-    const { match, was } = jump;
+    const { was, text } = jump;
+    const matches = matchesOf(files, text);
+    if (jump.match !== null && !matches.includes(jump.match)) jump.match = matches[0] ?? jump.match;
+    const { match } = jump;
     if (match === null) return restore(files, was);
     fold(files, was, match);
     const row = treeRows(files.tree, files.closed).findIndex((each) => each.node.path === match);
@@ -131,7 +135,16 @@ export const createFileJump = (page: FileJumpPage) => {
     jump = null;
   };
 
+  /** Brings the jump up to the page as it is now: a page with no Files left to show ends it. */
+  const sync = (): void => {
+    if (jump !== null && !page.column.filesShown()) close();
+    show();
+  };
+
   return {
+    sync,
+    /** Ends the jump where it stands, for a page that draws no Files at all. */
+    end: close,
     isOpen: (): boolean => jump !== null,
 
     /** `;`: what `gf` does, then the jump. A page with no Files does nothing. */
@@ -144,6 +157,7 @@ export const createFileJump = (page: FileJumpPage) => {
     },
 
     key(input: Key): JumpAnswer {
+      sync();
       if (jump === null) return "page";
       if (input.ctrl && input.text === "c") return "app";
       if (input.name === "escape") {

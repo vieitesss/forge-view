@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { fullIssue, fullPR } from "../fixtures.ts";
+import { DIFF_TREE_SETTING } from "./diff-view.ts";
 import { move, release } from "./mouse-testing.ts";
 import { commit, HEAD } from "./history-testing.ts";
 import { changed, context, detail, holdsKeys, show, type Page } from "./item-view-testing.ts";
@@ -177,4 +178,45 @@ test("the footer gives up its keys, then the start of the text, and keeps the co
   expect(typed(20, "al")).toBe("Jump: al · 1 of 2");
   expect(typed(30, "abcdefghijklmnopqrstuvwxyz")).toBe("Jump: …opqrstuvwxyz · no match");
   expect(typed(16, "abcdefghij")).toBe("…ghij · no match");
+});
+
+test("a refresh keeps the text and finds the match, and what esc puts back, by their paths", () => {
+  const page = jumpPage();
+  // The cursor on `readme.md`, with `src/lib/` closed.
+  fold(page, 6);
+  page.app.press("G");
+  page.app.press(";");
+  page.app.type("alt");
+  expect(cursorOn(page)).toBe("alto.ts");
+  // Two files arrive above it, one of them a match of `al` but not of `alt`.
+  put(page, ["docs/a.md", "src/app/albatross.ts", ...PATHS]);
+  expect(cursorOn(page)).toBe("alto.ts");
+  expect(footer(page)).toStartWith("Jump: alt · 1 of 1");
+  page.app.press("escape");
+  expect(cursorOn(page)).toBe("readme.md");
+  expect(files(page).join("\n")).toContain("▸ lib/");
+  expect(files(page).join("\n")).toContain("▾ app/");
+});
+
+test("a match a refresh takes away gives way to the first one left", () => {
+  const page = jumpPage();
+  page.app.press(";");
+  page.app.type("al");
+  put(page, PATHS.filter((path) => path !== "src/app/alpha.ts"));
+  expect(cursorOn(page)).toBe("alto.ts");
+  expect(footer(page)).toStartWith("Jump: al · 1 of 1");
+});
+
+test("the jump ends when Files goes away", () => {
+  const hidden = jumpPage();
+  hidden.app.press(";");
+  hidden.store.putSetting(DIFF_TREE_SETTING, "hidden");
+  expect(footer(hidden)).not.toContain("Jump:");
+  // A page too short to draw any pane.
+  const short = jumpPage();
+  short.app.press(";");
+  short.app.resize(120, 5);
+  expect(footer(short)).not.toContain("Jump:");
+  short.app.resize(120, 30);
+  expect(footer(short)).not.toContain("Jump:");
 });
