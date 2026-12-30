@@ -218,7 +218,7 @@ export function createCodeHistory(deps: CommitReadDeps): CodeHistory {
   /** Puts the cursor on a commit, and reads the next page once it is near the end of this one. */
   function moveTo(at: LoadedHistory, cursor: number): void {
     const last = at.commits.length - 1;
-    if (cursor !== at.cursor) release(at);
+    release(at);
     at.cursor = cursor;
     if (at.nextCursor !== null && nextReading === null) {
       const failure = hasNextFailure(at);

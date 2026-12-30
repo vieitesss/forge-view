@@ -209,7 +209,9 @@ export const flip = (set: Set<string>, name: string): boolean => {
  * What the tree's keys do to its cursor and folded folders: the motion keys, `space` toggling a
  * folder's fold, `l` unfolding it, and `h` closing an open folder or climbing to the one that holds
  * the row, folding as it goes. A file's `space` toggles its own fold and `enter`/`l` opens it,
- * through the caller's callbacks. True when the key was the tree's.
+ * through the caller's callbacks. One that asks to move the cursor, even past an end, or that moves
+ * it or folds a folder, brings a view the wheel moved back to the cursor. True when the key was the
+ * tree's.
  */
 export function treeKey<T>(
   rows: readonly TreeRow<T>[],
@@ -217,6 +219,21 @@ export function treeKey<T>(
   closed: Set<string>,
   key: Key,
   file: TreeFileKeys<T> = {},
+): boolean {
+  const { cursor } = scroll;
+  const folded = closed.size;
+  const asks = movedTo(cursor, scroll.page, key, 0) !== null;
+  const handled = applyTreeKey(rows, scroll, closed, key, file);
+  if (asks || scroll.cursor !== cursor || closed.size !== folded) release(scroll);
+  return handled;
+}
+
+function applyTreeKey<T>(
+  rows: readonly TreeRow<T>[],
+  scroll: TreeScroll,
+  closed: Set<string>,
+  key: Key,
+  file: TreeFileKeys<T>,
 ): boolean {
   const last = rows.length - 1;
   const moved = movedTo(scroll.cursor, scroll.page, key, last);

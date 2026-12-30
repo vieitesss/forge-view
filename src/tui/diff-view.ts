@@ -1957,12 +1957,9 @@ function openComposer(view: DiffView, title: ComposeTitle, save: ComposeSave, bo
   return true;
 }
 
-/** A key on the tree. One that asks to move its cursor, even past an end, or that moves it or folds a
- * folder, brings a view the wheel moved back to the cursor. */
+/** A key on the tree: a file's `space` folds its patch, and `enter` or `l` takes the keys to it. */
 function treeKey(view: DiffView, key: Key): boolean {
-  const was = [view.tree.cursor, view.closed.size];
-  const asks = movedTo(view.tree.cursor, view.tree.page, key, 0) !== null;
-  const answer = keyTree(treeRows(view), view.tree, view.closed, key, {
+  return keyTree(treeRows(view), view.tree, view.closed, key, {
     fold: (node) => flip(view.folded, node.path),
     open: (node) => {
       const entry = node.entry;
@@ -1974,8 +1971,6 @@ function treeKey(view: DiffView, key: Key): boolean {
       release(view.diff);
     },
   });
-  if (asks || view.tree.cursor !== was[0] || view.closed.size !== was[1]) release(view.tree);
-  return answer;
 }
 
 function patchKey(view: DiffView, key: Key, plain: boolean): boolean {

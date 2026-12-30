@@ -7685,3 +7685,51 @@ test("a second click in Code's Files opens a file, and folds or unfolds a folder
   press(screen, "j");
   expect(screen.text()).not.toContain("line 01");
 });
+
+test("a key at an end of Code's History brings a wheeled view back to the cursor", async () => {
+  const screen = await busyCode();
+  press(screen, "g", "h");
+  wheelDown(screen, "subject 02");
+  expect(screen.text()).not.toContain("subject 01");
+  press(screen, "k");
+  expect(screen.text()).toContain("subject 01");
+  press(screen, "G");
+  screen.app.wheel(spotOf(screen, "subject 39").x, spotOf(screen, "subject 39").y, "up");
+  expect(screen.text()).not.toContain("subject 40");
+  press(screen, "j");
+  expect(screen.text()).toContain("subject 40");
+
+});
+
+test("a key at an end of Code's Files brings a wheeled view back to the cursor", async () => {
+  const screen = await busyCode();
+  press(screen, "g", "f");
+  wheelDown(screen, "f02.ts");
+  expect(screen.text()).not.toContain("f01.ts");
+  press(screen, "k");
+  expect(screen.text()).toContain("f01.ts");
+  press(screen, "G");
+  screen.app.wheel(spotOf(screen, "f39.ts").x, spotOf(screen, "f39.ts").y, "up");
+  expect(screen.text()).not.toContain("f40.ts");
+  press(screen, "j");
+  expect(screen.text()).toContain("f40.ts");
+});
+
+// The row is in sight where the wheel left it, so only a shorter pane shows the view follows again.
+test("a click on the row Code's History cursor is on makes its view follow the cursor again", async () => {
+  const screen = await busyCode();
+  press(screen, "g", "h", "j", "j", "j", "j", "j", "j", "j");
+  wheelDown(screen, "subject 02");
+  clickOn(screen, "subject 08");
+  screen.app.resize(150, 14);
+  expect(screen.text()).toContain("subject 08");
+});
+
+test("a click on the row Code's Files cursor is on makes its view follow the cursor again", async () => {
+  const screen = await busyCode();
+  press(screen, "g", "f", "j", "j", "j", "j", "j", "j", "j");
+  wheelDown(screen, "f02.ts");
+  clickOn(screen, "f08.ts");
+  screen.app.resize(150, 14);
+  expect(screen.text()).toContain("f08.ts");
+});

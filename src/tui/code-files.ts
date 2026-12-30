@@ -194,12 +194,10 @@ export function createCodeFiles(deps: CommitReadDeps): CodeFiles {
   function key(input: Key, open?: (entry: TreeEntry, path: string) => void): boolean {
     if (loaded === null) return false;
     const folded = loaded.closed.size;
-    const cursor = loaded.scroll.cursor;
     const handled = treeKey(loaded.rows, loaded.scroll, loaded.closed, input, {
       open: (node) => open?.(node.entry, node.path),
     });
     if (handled && loaded.closed.size !== folded) loaded.rows = treeRows(loaded.tree, loaded.closed);
-    if (loaded.scroll.cursor !== cursor || loaded.closed.size !== folded) release(loaded.scroll);
     return handled;
   }
 
