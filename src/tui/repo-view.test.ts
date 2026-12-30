@@ -32,7 +32,7 @@ import { NO_COMMITS } from "./github-testing.ts";
 import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
 import { ITEM_HISTORY_SETTING } from "./item-view.ts";
-import { LIGHT } from "./palette.ts";
+import { LIGHT, palette } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import { repoScreen } from "./repo-view.ts";
 import { searchScreen } from "./search-screen.ts";
@@ -7542,3 +7542,194 @@ test("the Code tab draws the whole screen", async () => {
   `);
 });
 
+
+const numbered = (count: number, word: (at: string) => string): string[] =>
+  Array.from({ length: count }, (_, at) => word(String(at + 1).padStart(2, "0")));
+const BUSY_PATHS = numbered(40, (at) => `f${at}.ts`);
+const BUSY_README = readmeOf(numbered(60, (at) => `- readme ${at}`).join("\n"), "README.md");
+const BUSY_COMMIT = "b".repeat(40);
+
+/** A Code tab whose every pane has more rows than it can draw: history, tree, README, one file and
+ * one commit, all cached. */
+const busyCode = async (paths: readonly string[] = BUSY_PATHS): Promise<Screen> => {
+  const store = openStore(":memory:", fakeClock());
+  store.track("acme/busy");
+  const oids = numbered(40, (at) => (at === "01" ? BUSY_COMMIT : at.padStart(40, "c")));
+  const commits = oids.map((oid, at) => ({
+    oid,
+    abbreviatedOid: oid.slice(0, 7),
+    headline: `subject ${String(at + 1).padStart(2, "0")}`,
+    author: "grace",
+    committedDate: "2026-11-30T23:58:00.000Z",
+    url: `https://github.com/acme/busy/commit/${oid}`,
+    message: `subject ${String(at + 1).padStart(2, "0")}`,
+    pullRequest: null,
+  }));
+  store.putCommitHistory("acme/busy", { sha: CODE_SHA, commits, nextCursor: null });
+  const patch = `@@ -0,0 +1,60 @@\n${numbered(60, (at) => `+patch ${at}`).join("\n")}`;
+  const changed = numbered(40, (at) => `c${at}.ts`).map((path) => ({ path, additions: 60, deletions: 0, patch }));
+  store.putCommitFiles("acme/busy", BUSY_COMMIT, { files: changed, parent: null });
+  store.putBlobContents("acme/busy", "f01.ts-sha", { kind: "text", text: numbered(60, (at) => `line ${at}`).join("\n") });
+  return openCode(branchTransport({ requests: [], head: BRANCH_HEAD, readmes: { [CODE_SHA]: BUSY_README }, trees: { [CODE_SHA]: rawTree(paths) } }), {
+    columns: 150,
+    rows: 30,
+    store,
+    cached: { head: BRANCH_HEAD, readme: BUSY_README, trees: { [CODE_SHA]: treeOf(paths) } },
+  });
+};
+
+const press = (screen: Screen, ...keys: string[]): void => {
+  for (const key of keys) screen.app.press(key);
+};
+
+/** Where `words` are first drawn. */
+const spotOf = (screen: Screen, words: string): { x: number; y: number } => {
+  const lines = screen.screen();
+  const y = lines.findIndex((line) => line.includes(words));
+  expect(y).toBeGreaterThanOrEqual(0);
+  return { x: lines[y]!.indexOf(words), y };
+};
+const wheelDown = (screen: Screen, over: string): void => {
+  const { x, y } = spotOf(screen, over);
+  screen.app.wheel(x, y, "down");
+};
+
+test("Code's wheel scrolls History, Files, the README and an open file, each under the pointer", async () => {
+  const screen = await busyCode();
+  wheelDown(screen, "subject 02");
+  expect(screen.text()).not.toContain("subject 03");
+  expect(screen.text()).toContain("subject 04");
+  expect(screen.text()).toContain("f01.ts");
+  wheelDown(screen, "f02.ts");
+  expect(screen.text()).not.toContain("f03.ts");
+  expect(screen.text()).toContain("f04.ts");
+  expect(screen.text()).toContain("subject 04");
+  wheelDown(screen, "readme 02");
+  expect(screen.text()).not.toContain("readme 03");
+  expect(screen.text()).toContain("readme 04");
+
+  press(screen, "?");
+  expect(screen.text()).toContain("scroll the pane under the pointer");
+  expect(screen.text()).toContain("focus the pane and pick the row");
+  press(screen, "escape");
+
+  // A key takes the cursor's view back to it.
+  press(screen, "g", "f", "j");
+  expect(screen.text()).toContain("f02.ts");
+  press(screen, "g", "g", "enter");
+  wheelDown(screen, "line 02");
+  expect(screen.text()).not.toContain("line 03");
+  expect(screen.text()).toContain("line 04");
+});
+
+test("Code's wheel scrolls an open commit's tree and patch", async () => {
+  const screen = await busyCode();
+  press(screen, "g", "h", "enter");
+  wheelDown(screen, "c02.ts");
+  expect(screen.text()).not.toContain("c03.ts");
+  expect(screen.text()).toContain("c04.ts");
+  const before = spotOf(screen, "patch 05").y;
+  wheelDown(screen, "patch 05");
+  expect(spotOf(screen, "patch 05").y).toBe(before - 3);
+});
+
+const clickOn = (screen: Screen, words: string): void => {
+  const { x, y } = spotOf(screen, words);
+  screen.app.click(x, y);
+};
+const banded = (screen: Screen, words: string): boolean => {
+  const { x, y } = spotOf(screen, words);
+  return screen.app.cell(x, y).bg === palette().focusBg;
+};
+
+test("a click on Code's History moves its cursor there, and a second one opens the commit", async () => {
+  const screen = await busyCode();
+  clickOn(screen, "subject 02");
+  expect(banded(screen, "subject 02")).toBe(true);
+  clickOn(screen, "subject 01");
+  expect(screen.text()).toContain("readme 01");
+  clickOn(screen, "subject 01");
+  expect(screen.text()).toContain("c01.ts");
+
+  // The open commit takes a click in its tree and in its patch.
+  clickOn(screen, "c02.ts");
+  expect(banded(screen, "c02.ts")).toBe(true);
+  clickOn(screen, "patch 03");
+  expect(banded(screen, "patch 03")).toBe(true);
+});
+
+test("a second click in Code's Files opens a file, and folds or unfolds a folder", async () => {
+  const screen = await busyCode(["dir/", "dir/in.ts", "f01.ts"]);
+  clickOn(screen, "dir/");
+  expect(screen.text()).not.toContain("in.ts");
+  clickOn(screen, "dir/");
+  expect(screen.text()).toContain("in.ts");
+  clickOn(screen, "dir/");
+  clickOn(screen, "dir/");
+  expect(screen.text()).not.toContain("in.ts");
+
+  clickOn(screen, "f01.ts");
+  expect(banded(screen, "f01.ts")).toBe(true);
+  expect(screen.text()).not.toContain("line 01");
+  // A key between two clicks starts again.
+  press(screen, "w");
+  clickOn(screen, "f01.ts");
+  expect(screen.text()).not.toContain("line 01");
+  clickOn(screen, "f01.ts");
+  expect(screen.text()).toContain("line 01");
+
+  // The open file has no cursor: a click only takes the keys to it.
+  press(screen, "g", "f");
+  clickOn(screen, "line 05");
+  clickOn(screen, "line 05");
+  press(screen, "j");
+  expect(screen.text()).not.toContain("line 01");
+});
+
+test("a key at an end of Code's History brings a wheeled view back to the cursor", async () => {
+  const screen = await busyCode();
+  press(screen, "g", "h");
+  wheelDown(screen, "subject 02");
+  expect(screen.text()).not.toContain("subject 01");
+  press(screen, "k");
+  expect(screen.text()).toContain("subject 01");
+  press(screen, "G");
+  screen.app.wheel(spotOf(screen, "subject 39").x, spotOf(screen, "subject 39").y, "up");
+  expect(screen.text()).not.toContain("subject 40");
+  press(screen, "j");
+  expect(screen.text()).toContain("subject 40");
+
+});
+
+test("a key at an end of Code's Files brings a wheeled view back to the cursor", async () => {
+  const screen = await busyCode();
+  press(screen, "g", "f");
+  wheelDown(screen, "f02.ts");
+  expect(screen.text()).not.toContain("f01.ts");
+  press(screen, "k");
+  expect(screen.text()).toContain("f01.ts");
+  press(screen, "G");
+  screen.app.wheel(spotOf(screen, "f39.ts").x, spotOf(screen, "f39.ts").y, "up");
+  expect(screen.text()).not.toContain("f40.ts");
+  press(screen, "j");
+  expect(screen.text()).toContain("f40.ts");
+});
+
+// The row is in sight where the wheel left it, so only a shorter pane shows the view follows again.
+test("a click on the row Code's History cursor is on makes its view follow the cursor again", async () => {
+  const screen = await busyCode();
+  press(screen, "g", "h", "j", "j", "j", "j", "j", "j", "j");
+  wheelDown(screen, "subject 02");
+  clickOn(screen, "subject 08");
+  screen.app.resize(150, 14);
+  expect(screen.text()).toContain("subject 08");
+});
+
+test("a click on the row Code's Files cursor is on makes its view follow the cursor again", async () => {
+  const screen = await busyCode();
+  press(screen, "g", "f", "j", "j", "j", "j", "j", "j", "j");
+  wheelDown(screen, "f02.ts");
+  clickOn(screen, "f08.ts");
+  screen.app.resize(150, 14);
+  expect(screen.text()).toContain("f08.ts");
+});

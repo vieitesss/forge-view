@@ -164,10 +164,14 @@ export function drawBox(
   }
   const who = truncate(rows.who, content.columns);
   const rest = truncate(rows.rest, Math.max(0, content.columns - widthOf(who)));
-  text(frame, content.x, content.y, who, tone({ bold: true }), content);
-  text(frame, content.x + widthOf(who), content.y, rest, muted, content);
+  // The wheel can leave a box's first rows above the pane: `drawLines` takes no clip of its own.
+  if (content.y >= inner.y) {
+    text(frame, content.x, content.y, who, tone({ bold: true }), inner);
+    text(frame, content.x + widthOf(who), content.y, rest, muted, inner);
+  }
   if (bodyRows > 0) {
-    drawLines(frame, { ...content, y: content.y + 1, rows: bodyRows }, rows.body, 0);
+    const above = Math.max(0, inner.y - content.y - 1);
+    if (above < bodyRows) drawLines(frame, { ...content, y: content.y + 1 + above, rows: bodyRows - above }, rows.body, above);
   }
   if (rows.closes) drawRule(frame, inner, content.y + 1 + bodyRows, ["╰", "╯"], muted);
 }

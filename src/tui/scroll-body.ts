@@ -6,6 +6,7 @@ import { text, truncate, type Frame, type Key, type Rect } from "tui";
 
 import { cutLeft } from "./cells.ts";
 import type { PaneSink } from "./encode.ts";
+import { WHEEL_ROWS } from "./follow.ts";
 import { rowText, type Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
 import { keyWrap } from "./wrap.ts";
@@ -63,6 +64,11 @@ export function drawMarkdownBody(
     log.line("empty");
   }
   log.at({ sc: scroll.top, wrap: scroll.wrap });
+}
+
+/** The wheel over a body, which has no cursor to follow: it only moves. */
+export function wheelScrollBody(body: ScrollBody, ticks: number): void {
+  body.top = Math.max(0, Math.min(body.max, body.top + ticks * WHEEL_ROWS));
 }
 
 /**

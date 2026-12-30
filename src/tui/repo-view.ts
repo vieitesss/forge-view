@@ -365,7 +365,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     if (tab !== "code") {
       pane.reset();
       // The divider is not drawn on a list tab, so a drag it held ends when the tab changes.
-      code.endDrag();
+      code.forgetMouse();
     }
     return true;
   }
@@ -484,7 +484,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     breadcrumb: () => [deps.repo],
     draw,
     key,
-    endDrag: () => code.endDrag(),
+    forgetMouse: () => code.forgetMouse(),
     wantsMouse: () => state.tab === "code" && code.wantsMouse(),
     stop: () => unwatch(),
     // While `x` waits for its answer the footer is the question and nothing else: this screen says

@@ -45,6 +45,8 @@ import { diffOwns } from "./diff-keys.ts";
 import {
   DIFF_HINTS,
   DIFF_SECTIONS,
+  clickPatch,
+  clickTree,
   createDiffView,
   diffAnswer,
   diffTop,
@@ -66,11 +68,13 @@ import {
   drawHistory,
   historyCount,
   historyFooter,
+  clickHistory,
   historyToTop,
   keyHistory,
   refreshHistory,
   type HistoryTab,
 } from "./history-tab.ts";
+import { wheelView } from "./follow.ts";
 import { NF, stateAndFlags } from "./icons.ts";
 import { drawLabelRow } from "./label-row.ts";
 import { noteActions } from "./note-actions.ts";
@@ -78,10 +82,10 @@ import { createLabelsOverlay, type LabelsBox } from "./labels-list.ts";
 import { createLinksOverlay, type LinksOverlay } from "./links-tab.ts";
 import { markdownLines, type Lay } from "./markdown.ts";
 import { palette, type Palette } from "./palette.ts";
-import { drawMarkdownBody, keyScrollBody } from "./scroll-body.ts";
+import { drawMarkdownBody, keyScrollBody, wheelScrollBody } from "./scroll-body.ts";
 import type { HelpEntry, HelpSection, Intent, PaneIntent, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE, everywhere } from "./screen.ts";
-import { createWideColumn, pageRect } from "./wide-page.ts";
+import { createWideColumn, MOUSE_HELP, pageRect } from "./wide-page.ts";
 import { keepWrap, wrapOf } from "./wrap.ts";
 
 /** What the footer says while `U`'s question waits: it holds the page, so it says the whole footer
@@ -150,7 +154,7 @@ const pageKeys = (issue: boolean, column: boolean, rest: readonly HelpEntry[]): 
   tabPanes(issue),
   HISTORY_PANE,
   ...(issue ? [] : [FILES_PANE]),
-  ...(column ? [COLUMN_WIDTH] : []),
+  ...(column ? [COLUMN_WIDTH, ...MOUSE_HELP] : []),
   ...rest,
 ];
 
@@ -632,7 +636,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // Mouse reporting follows the panes, so a drag the page left mid-air — a hidden column — never
     // gets the release it waits for: the drag ends with the panes, and a later drag with no press
     // since moves nothing.
-    if (!column.columnShown()) column.endDrag();
+    if (!column.columnShown()) column.forgetMouse();
     const rect: Rect = pageRect(frame, body);
     // An Item the page has said is not there has no age to report: the corner ages data, and there is none.
     const corner = state.missing ? null : cornerText(deps.poller.status(), cached?.fetchedAt ?? null, state.reloading, now);
@@ -723,10 +727,12 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
         const diffTitle = diff.title;
         if (detail === null) {
           openWordPane("diff", box, diffTitle, LOADING, focused, titleOf("diff").number);
+          column.mousePane(box, { to: "diff" });
         } else if (box.rows > 0) {
           const files = scopeFilesOf(detail);
           if (files === null) {
             openWordPane("diff", box, diffTitle, diffUnready(), focused, titleOf("diff").number);
+            column.mousePane(box, { to: "diff" });
             return;
           }
           const view = diffFor(detail, files);
@@ -740,6 +746,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
           if (view.composer !== null && writing === null) view.composer = null;
           if (writing) coverPanes(frame);
           drawDiffPanes(frame, { area: diff.area, tree: diff.tree, patch: box }, view, theme, now, diffTitle, log, focused);
+          column.mousePane(box, { to: "diff", wheel: (ticks) => wheelView(view.diff, ticks), click: (row) => clickPatch(view, row) });
+          if (diff.tree !== null) column.mousePane(diff.tree, { to: "files", wheel: (ticks) => wheelView(view.tree, ticks), click: (row) => clickTree(view, row) });
           if (writing !== null && view.composer !== null) drawComposer(frame, writing, view.composer, "", log);
         }
         return;
@@ -754,26 +762,32 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       const inner = roomy ? drawPane(frame, box, { title, hint: titleOf(tab).number, focused }) : box;
       if (tab === "overview") {
         drawMarkdownBody(state, frame, inner, item.body, lay, log);
+        column.mousePane(box, { to: "diff", wheel: (ticks) => wheelScrollBody(state, ticks) });
         if (roomy) drawPaneMarks(frame, box, { title: border, above: state.top, below: state.max - state.top });
         return;
       }
       // The History draws in the whole pane: its ages and its bands reach the pane's edge, and its
       // prose keeps the readable measure `drawHistory` caps it to. Only the pane with the keys bands
       // its cursor: the Overview may be open beside it, and only one row may look selected.
-      if (detail === null) loading(inner);
-      else {
-        const marks = drawHistory(historyFor(detail), frame, inner, focused, now, panelLay(), log);
+      if (detail === null) {
+        loading(inner);
+        column.mousePane(box, { to: "history" });
+      } else {
+        const tab = historyFor(detail);
+        const marks = drawHistory(tab, frame, inner, focused, now, panelLay(), log);
+        column.mousePane(box, { to: "history", wheel: (ticks) => wheelView(tab, ticks), click: (row) => clickHistory(tab, row) });
         if (roomy) drawPaneMarks(frame, box, { title: border, ...marks });
       }
     };
     /** Draws the Files pane alone, beside an Overview: the tree when the detail has files, or the
      * word a loading or failed read leaves in its place. */
     const openFiles = (box: Rect, title: TabTitle, focused: boolean): void => {
+      const files = detail === null ? null : scopeFilesOf(detail);
+      if (detail === null || files === null) column.mousePane(box, { to: "files" });
       if (detail === null) {
         openWordPane("tree", box, title, LOADING, focused, titleOf("files").number);
         return;
       }
-      const files = scopeFilesOf(detail);
       if (files === null) {
         openWordPane("tree", box, title, diffUnready(), focused, titleOf("files").number);
         return;
@@ -781,6 +795,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       const view = diffFor(detail, files);
       if (focused) view.focus = "tree";
       drawDiffTree(frame, box, view, log, focused);
+      column.mousePane(box, { to: "files", wheel: (ticks) => wheelView(view.tree, ticks), click: (row) => clickTree(view, row) });
     };
 
     if (item.kind !== "pr" && state.right === "diff") state.right = "overview";
@@ -797,6 +812,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // The left column holds History and Files, the right pane holds the Overview or the Diff. A hidden
     // pane folds to its title line in its own place, and both hidden become the rail. The right pane
     // names both of its tabs and shows the one it draws.
+    column.forgetPanes();
     const layout = column.columnOf(content);
     const { historyFolded, filesFolded } = layout;
     const rightTitle: TabTitle | TabbedTitle =
@@ -928,7 +944,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // only the Item, so it holds the page before the detail lands too.
     if (links.isOpen() && detail) return links.key(input, frame, detail.item);
     if (labels.isOpen() && item) return labels.key(input, frame, item);
-    if (input.name === "mouse") return column.mouseKey(input, frame);
+    if (input.name === "mouse") {
+      const answer = column.mouseKey(input, frame);
+      return typeof answer === "boolean" ? answer : key(answer, frame);
+    }
     column.settleFocus(detail?.item.kind === "pr");
     /** Switches the page's right pane and puts the keys there. */
     const rightTo = (to: "overview" | "diff"): true => {
@@ -1034,7 +1053,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     breadcrumb: () => [`${repo}#${number}`],
     draw,
     key,
-    endDrag: () => column.endDrag(),
+    forgetMouse: () => column.forgetMouse(),
     hints: () => keysLine(),
     // What a Debug comment writes of this page: the repository and the Item it is, the right pane
     // on screen when it is not the Overview it opens on, the left column's focus, and the panes the

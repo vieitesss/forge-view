@@ -210,10 +210,10 @@ test("the wide column's mouse and width keys do nothing on a rail", () => {
   const narrow = frameOf(149);
   // No width gate: the divider takes the mouse at every width the column shows.
   expect(column.mouseKey(mouse("press", 41), narrow)).toBe(true);
-  column.endDrag();
+  column.forgetMouse();
   // A drag the column loses ends, so a later drag with no press moves nothing.
   expect(column.mouseKey(mouse("press", 41), frame)).toBe(true);
-  column.endDrag();
+  column.forgetMouse();
   expect(column.mouseKey(mouse("drag", 50), frame)).toBe(false);
 });
 

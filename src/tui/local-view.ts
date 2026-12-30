@@ -29,6 +29,8 @@ import {
   DIFF_SECTIONS,
   createDiffView,
   diffAnswer,
+  clickPatch,
+  clickTree,
   diffTop,
   drawDiffPanes,
   forgetDiff,
@@ -41,16 +43,18 @@ import { paneLog } from "./encode.ts";
 import {
   createHistoryTab,
   drawHistory,
+  clickHistory,
   historyToTop,
   keyHistory,
   refreshLocalHistory,
   type HistoryTab,
   type LocalHistoryScope,
 } from "./history-tab.ts";
+import { wheelView } from "./follow.ts";
 import { markdownLines, type Lay } from "./markdown.ts";
 import { noteActions } from "./note-actions.ts";
 import { EVERYWHERE, everywhere, type HelpEntry, type HelpSection, type Intent, type PaneIntent, type Screen, type ScreenDeps } from "./screen.ts";
-import { createWideColumn, pageRect, type WidePane } from "./wide-page.ts";
+import { createWideColumn, MOUSE_HELP, pageRect, type WidePane } from "./wide-page.ts";
 
 /** What the Local branch page says while the branch's snapshot or its files are being read. */
 const LOADING = "loading…";
@@ -421,7 +425,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       ["F", "show or hide the Files pane (remembered)"],
       ["a", "show All changes in the Diff"],
     ];
-    if (column) entries.splice(5, 0, ["< > =", "resize the left column / reset its share (remembered)"]);
+    if (column) entries.splice(5, 0, ["< > =", "resize the left column / reset its share (remembered)"], ...MOUSE_HELP);
     return { name: "Local branch page", entries };
   };
 
@@ -458,7 +462,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     }
     const muted = styles.style(theme.muted);
     const rect = pageRect(frame, body);
-    if (!column.columnShown()) column.endDrag();
+    if (!column.columnShown()) column.forgetMouse();
 
     const loading = (pane: Rect): void => {
       if (pane.rows <= 0) return;
@@ -493,6 +497,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       const roomy = box.columns >= 3 && box.rows >= 3;
       log.open("hist", box, roomy ? { bd: "s", t: border } : {});
       const inner = roomy ? drawPane(frame, box, { title: border, hint: title.number, focused }) : box;
+      column.mousePane(box, { to: "history", wheel: (ticks) => wheelView(historyTab, ticks), click: (row) => clickHistory(historyTab, row) });
       if (branch === null) {
         loading(inner);
         return;
@@ -505,6 +510,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       const title = titleOf("diff", branch);
       if (branch === null || files === null) {
         wordPane("diff", box, title, LOADING, column.focus === "diff", title.number);
+        column.mousePane(box, { to: "diff" });
         return;
       }
       if (box.rows <= 0) return;
@@ -518,11 +524,14 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       if (view.composer !== null && writing === null) view.composer = null;
       if (writing) coverPanes(frame);
       drawDiffPanes(frame, { area: box, tree: treeBox, patch: box }, view, theme, now, title, log, focused);
+      column.mousePane(box, { to: "diff", wheel: (ticks) => wheelView(view.diff, ticks), click: (row) => clickPatch(view, row) });
+      if (view.treeShown && treeBox !== null) column.mousePane(treeBox, { to: "files", wheel: (ticks) => wheelView(view.tree, ticks), click: (row) => clickTree(view, row) });
       if (writing !== null && view.composer !== null) drawComposer(frame, writing, view.composer, "", log);
     };
 
     column.settleFocus();
     const hasFiles = branch !== null;
+    column.forgetPanes();
     const layout = column.columnOf(rect);
     const { historyFolded, filesFolded } = layout;
     // The composer covers every pane on the left too, so mark them covered before any is drawn.
@@ -540,7 +549,10 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     let treeRect: Rect | null = null;
     if (layout.files !== null) {
       if (filesFolded) folded(layout.files, "files");
-      else if (files === null) wordPane("tree", layout.files, titleOf("files", branch), LOADING, column.focus === "files", "4");
+      else if (files === null) {
+        wordPane("tree", layout.files, titleOf("files", branch), LOADING, column.focus === "files", "4");
+        column.mousePane(layout.files, { to: "files" });
+      }
       else treeRect = layout.files;
     }
     openDiffTab(layout.right, column.focus === "diff" || column.focus === "files", treeRect);
@@ -571,7 +583,10 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       return answerDiff(branch !== null && files !== null ? diffFor(branch, files) : diffView, input, frame);
     }
 
-    if (input.name === "mouse") return column.mouseKey(input, frame);
+    if (input.name === "mouse") {
+      const answer = column.mouseKey(input, frame);
+      return typeof answer === "boolean" ? answer : key(answer, frame);
+    }
 
     const answer = chord.feed(input);
     if (answer === "held") {
@@ -645,7 +660,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     breadcrumb: () => [repo, branchName],
     draw,
     key,
-    endDrag: () => column.endDrag(),
+    forgetMouse: () => column.forgetMouse(),
     hints: () =>
       column.focus === "history" ? LOCAL_HISTORY_HINTS : DIFF_HINTS,
     encode: () => {

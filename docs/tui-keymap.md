@@ -186,6 +186,8 @@ commit as it was. The tree's width is the one the Item page and the Diff remembe
 | `L` | on an open commit that names a pull request, open that pull request's Item page; offered only when there is one |
 | `enter`, `l` | in the Files tree, open a file or focus it when already open; on a History commit `enter` opens its Diff beside its files, and in the commit's Files `enter`/`l` jump to the file's patch |
 | mouse drag on the divider | while the left column shows, press the left button on the blank column between the left column and the README and drag to resize the left column (remembered) |
+| mouse wheel | scroll the view of the pane under the pointer by 3 rows, wherever the keys are; the cursor stays on its row until a key moves it |
+| mouse click | while the left column shows, a left click focuses the pane under the pointer and moves its cursor to the row; a click on the README, an open file, a border or an empty part only focuses; a second click on the same row, with nothing in between, does what `enter` does there, and folds or unfolds a folder |
 
 ### Code, Files focused
 
@@ -237,6 +239,8 @@ column. `enter` or `l` in Files opens that file in the right Diff.
 | `w` | wrap the Overview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, remembered between runs; on by default) |
 | `←` / `→` | step the Overview's code sideways by 4 columns while wrapping is off; the prose around it stays put |
 | mouse drag on the divider | press the left button on the blank column between the left column and the right pane and drag to resize the left column (remembered; only while the left column shows) |
+| mouse wheel | scroll the view of the pane under the pointer by 3 rows, wherever the keys are; the cursor stays on its row until a key moves it |
+| mouse click | while the left column shows, a left click focuses the pane under the pointer and moves its cursor to the row; a click on the Overview's text, a border or an empty part only focuses; a second click on the same row, with nothing in between, does what `enter` does there, and folds or unfolds a folder |
 | `L` | open the Links list (every Item tab, Diff included) |
 | `t` | open the Labels list (every Item tab, Diff included) |
 | `U` | update the branch when behind its base, after `Update branch? y/n` |
@@ -304,6 +308,8 @@ The keys that work whichever pane has the focus.
 | `F` | show or hide the Files pane in the left column (remembered) |
 | `<` / `>` / `=` | narrow the left column by 4 columns, widen it by 4 columns, or reset it to its share (remembered; only while the left column shows, not on the rail; see Item page and Local branch page) |
 | mouse drag on the divider | press the left button on the divider — the blank column between the left column and the right pane — and drag to resize the left column (remembered; only while the left column shows; see Item page and Local branch page) |
+| mouse wheel | scroll the view of the pane under the pointer by 3 rows, wherever the keys are; the cursor stays on its row until a key moves it |
+| mouse click | while the left column shows, a left click focuses the pane under the pointer and moves its cursor to the row; a click on the Overview's text, a border or an empty part only focuses; a second click on the same row, with nothing in between, does what `enter` does there, and folds or unfolds a folder |
 | `s` | switch between Split and Stacked (remembered) |
 | `w` | turn line wrapping on or off (remembered) |
 | `V` | start selecting the cursor's line, to write a Note on more than one |
@@ -386,6 +392,8 @@ nothing is written to the settings until there is room.
 | `F` | hide or show the Files pane in the left column (remembered) |
 | `<` / `>` / `=` | narrow the left column by 4 columns, widen it by 4 columns, or reset it to its share (remembered; only while the left column shows, not on the rail) |
 | mouse drag on the divider | press the left button on the blank column between the left column and the Diff and drag to resize the left column (remembered; only while the left column shows) |
+| mouse wheel | scroll the view of the pane under the pointer by 3 rows, wherever the keys are; the cursor stays on its row until a key moves it |
+| mouse click | while the left column shows, a left click focuses the pane under the pointer and moves its cursor to the row; a click on a border or an empty part only focuses; a second click on the same row, with nothing in between, does what `enter` does there, and folds or unfolds a folder |
 | `a` | show All changes in the Diff |
 | `R` | reload the branch's clone now |
 
