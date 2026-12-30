@@ -448,8 +448,11 @@ A query is remembered when `enter` or `l` opens a page from its results. `ctrl-r
 and from the results, and puts the keys back on the query. Editing the query ends the recall.
 
 A `Past queries` group stands above the results: the latest five while nothing is typed, else the latest
-five holding every typed word, without the one typed. The cursor starts on the first result below it.
-`enter` or `l` there puts the query in the query row, and `p`, `x`, `o` and `y` do nothing.
+five holding every typed word, without the one typed. After any edit of the query, and when Search
+opens, the cursor starts on the first of them, or on the first result when none shows. `enter` or `l`
+there puts the query in the query row, and `p`, `x`, `o` and `y` do nothing. After that, and after
+`ctrl-r`, the cursor starts on the first result, or on the first past query when there is no result,
+until the next edit. When the past queries shown change, the cursor starts again the same way.
 
 | Key | Action |
 |---|---|

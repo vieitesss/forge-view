@@ -50,6 +50,9 @@ export interface SearchState {
   /** The row the keys are on, an index into `searchRows(groups)`; null from a key that starts the
    * results again until the next draw finds where they start. `cursorOf` reads it. */
   cursor: number | null;
+  /** Whether the results start below the past queries: from a key that put one in the query row, so
+   * the next `enter` opens a result, until the next edit of the query. */
+  skipPast: boolean;
   focus: SearchFocus;
   /** The first result line on screen, which `draw` moves to keep the cursor's row in the box. */
   top: number;
@@ -71,7 +74,7 @@ interface Recall {
 }
 
 /** Search with nothing typed and nothing focused: the state Search opens on. */
-export const EMPTY_SEARCH: SearchState = { query: "", caret: 0, cursor: null, focus: "query", top: 0, halfG: false, page: 1, recall: null };
+export const EMPTY_SEARCH: SearchState = { query: "", caret: 0, cursor: null, skipPast: false, focus: "query", top: 0, halfG: false, page: 1, recall: null };
 
 /** One row: a past query, a hit Search found, the offer to track a repository, or the clone a path query
  * names. The offer and the clone are the row-only states Search itself returns apart from its hits. */
@@ -151,10 +154,10 @@ export function searchRows(groups: SearchGroups): SearchRow[] {
   return searchLines(groups).flatMap((line) => (line.kind === "row" ? [line.row] : []));
 }
 
-/** The row the keys are on: the one a key moved to, else the first result under the past queries, or
- * the first past query when there are no results. */
+/** The row the keys are on: the one a key moved to, else the first row, which is a past query when
+ * any shows. Past a recalled query it is the first result, or the first row when there is none. */
 function cursorOf(state: SearchState, rows: readonly SearchRow[]): number {
-  const first = rows.findIndex((row) => row.kind !== "past");
+  const first = state.skipPast ? rows.findIndex((row) => row.kind !== "past") : 0;
   return Math.max(0, Math.min(state.cursor ?? first, rows.length - 1));
 }
 
@@ -627,7 +630,7 @@ export function recallQuery(state: SearchState, history: () => readonly string[]
   const at = recall.at + 1;
   const past = recall.past[at];
   const shown = past === undefined ? { ...recall.typed, recall: null } : { query: past, caret: past.length, recall: { ...recall, at } };
-  return { ...state, ...shown, focus: "query", cursor: null, top: 0 };
+  return { ...state, ...shown, focus: "query", cursor: null, skipPast: true, top: 0 };
 }
 
 /** The keys that delete the word before the caret: the query's in either focus, since the results
@@ -670,7 +673,7 @@ export function key(state: SearchState, input: Key, groups: SearchGroups): Searc
   });
 
   // An edit of the query ends a recall: what stands there is now what was typed.
-  const typed = (query: string, caret = query.length): SearchState => change({ query, caret, cursor: null, top: 0, recall: null });
+  const typed = (query: string, caret = query.length): SearchState => change({ query, caret, cursor: null, skipPast: false, top: 0, recall: null });
   const move = (to: number): SearchState => {
     const at = Math.max(0, Math.min(last, to));
     return at === cursor ? base : change({ cursor: at });
@@ -682,7 +685,7 @@ export function key(state: SearchState, input: Key, groups: SearchGroups): Searc
 
   /** `enter` on the row: a past query goes into the query row, as if typed, and opens nothing. */
   const enter = (): SearchKeyAnswer => {
-    if (row?.kind === "past") return answer({ ...typed(row.query), focus: "query" });
+    if (row?.kind === "past") return answer({ ...typed(row.query), skipPast: true, focus: "query" });
     return answer(base, row ? enterIntent(row) : null);
   };
 
