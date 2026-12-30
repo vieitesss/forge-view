@@ -232,6 +232,7 @@ column. `enter` or `l` in Files opens that file in the right Diff.
 | Key | Action |
 |---|---|
 | `1`/`2`/`3`/`4`, `go`/`gh`/`gd`/`gf` | on the right pane, Overview or Diff (`1`/`go` or `3`/`gd`; Issues have no Diff); in the left column, History or Files (`2`/`gh` or `4`/`gf`, showing the pane when hidden); `3`/`gd` focus the patch and `4`/`gf` the Files tree, revealing it when hidden; Issues have no Diff or Files panes |
+| `;` | on a PR, start the File jump: put the keys on Files as `gf` does, then type the start of a file's name (see File jump) |
 | `tab` / `shift+tab` | cycle the drawn panes History, Files and the right pane, skipping hidden ones; `shift+tab` walks a cycle backwards |
 | `H` | hide or show the History pane in the left column (remembered) |
 | `F` | on a PR, hide or show the Files pane in the left column (remembered) |
@@ -247,6 +248,22 @@ column. `enter` or `l` in Files opens that file in the right Diff.
 | `p` | pin or unpin the Issue |
 | `o` | open on GitHub |
 | `y` | copy the link |
+
+### File jump
+
+What `;` opens over Files, from any pane: the footer shows the text typed and which match the cursor is on.
+It holds every printable key, `?`, `/`, `q` and `;` included, and the page ignores the mouse; any other key
+does nothing, except `ctrl-c` and Debug's `ctrl-o`.
+
+The text matches the start of a file's own name, ignoring case. The cursor goes to the first match in the
+tree's order.
+
+| Key | Action |
+|---|---|
+| letters | type the start of a file's name |
+| `backspace` | delete a character |
+| `enter` | end the jump and do what `enter` does on that file in Files; with no match, nothing |
+| `esc` | end the jump |
 
 ### History
 

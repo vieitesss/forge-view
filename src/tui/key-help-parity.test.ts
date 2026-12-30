@@ -489,6 +489,8 @@ const STATES: readonly State[] = [
   },
   // `c` over the Diff's patch opens the Note composer, which holds every key while it is open.
   { name: "the Note composer", reach: ["enter", "3", "j", "j", "c"], headings: ["Note composer"] },
+  // `;` puts the keys on Files and takes every printable key, `?` included, so it has no help of its own.
+  { name: "the File jump", reach: ["enter", ";", { typed: "o" }], headings: ["File jump"] },
 ];
 
 /** The keys that leave a screen by design: the doc's own words keep them out of what a screen
@@ -606,8 +608,8 @@ test("a key the footer lists is in the `?` too", async () => {
   const problems: string[] = [];
   for (const columns of [PREVIEW_MIN_COLUMNS - 1, 149, 150, 160]) {
     for (const state of STATES) {
-      // The composer takes `?` as text, so it has no help of its own.
-      if (state.headings.includes("Note composer")) continue;
+      // The composer and the File jump take `?` as text, so they have no help of their own.
+      if (state.headings.some((heading) => heading === "Note composer" || heading === "File jump")) continue;
       const tui = await reach(columns, state);
       const help = new Set((state.help ?? tui.top().help()).flatMap(({ entries }) => entries.flatMap(([shortcut]) => keys(shortcut))));
       for (const key of footerKeys(tui.screen().at(-1) ?? "")) {

@@ -46,6 +46,7 @@ import {
   DIFF_HINTS,
   clickPatch,
   clickTree,
+  jumpFiles,
   createDiffView,
   diffAnswer,
   diffSections,
@@ -79,6 +80,7 @@ import { NF, stateAndFlags } from "./icons.ts";
 import { drawLabelRow } from "./label-row.ts";
 import { noteActions } from "./note-actions.ts";
 import { createLabelsOverlay, type LabelsBox } from "./labels-list.ts";
+import { createFileJump } from "./file-jump.ts";
 import { createLinksOverlay, type LinksOverlay } from "./links-tab.ts";
 import { markdownLines, type Lay } from "./markdown.ts";
 import { palette, type Palette } from "./palette.ts";
@@ -127,6 +129,7 @@ const tabKeys = (issue: boolean): readonly HelpEntry[] => [
     issue ? "right pane 1, left pane 2" : "right pane 1/3, left pane 2/4",
   ],
   ["go gh gd gf", "the same panes"],
+  ...(issue ? [] : ([[";", "as gf, then type a file name's start to jump to it"]] as const)),
   ["L t", "the Links and Labels lists"],
   ["U", "update the branch when it is behind its base"],
 ];
@@ -365,6 +368,18 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   });
 
   const diffNotes = noteActions(deps.store, pullRequestSubject(repo, number), isTracked);
+
+  /** `;` over Files: the tree it searches is the one the Diff draws. */
+  const jump = createFileJump({
+    column,
+    files: () => {
+      const detail = detailNow();
+      if (detail?.item.kind !== "pr") return null;
+      const files = scopeFilesOf(detail);
+      const view = files === null ? diffView : diffFor(detail, files);
+      return view === null ? null : jumpFiles(view);
+    },
+  });
 
   /**
    * The Diff's view of the scope's files, on the store's settings: a refresh that rebuilds it opens
@@ -920,6 +935,12 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // notice.
     state.notice = null;
 
+    // An open File jump takes the page's keys; the one it hands back is answered as any other.
+    if (jump.isOpen()) {
+      const answer = jump.key(input);
+      if (answer !== "page") return answer === "taken";
+    }
+
     // The composer over the Diff holds every key while it is open, the page's `g` chord and its tab
     // numbers included, so nothing typed into a Note's body moves the page under it. It is held here
     // rather than in the Diff's tab below because those keys are the page's — and because the box
@@ -994,6 +1015,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     if (plain && input.text === "2") return column.focusLeft("history");
     if (plain && input.text === "3") return hasDiff() ? rightTo("diff") : true;
     if (plain && input.text === "4") return column.focusLeft("files");
+    if (plain && alone && input.text === ";") return jump.start();
     if (column.paneKey(input, frame)) return true;
 
     // `a` comes back to the whole pull request from a commit's Diff, whichever pane has the keys.
@@ -1076,6 +1098,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // is not there says its own; otherwise the page's keys are `hints()` and the app adds the keys
     // every screen answers.
     footer: () =>
+      jump.footer() ??
       heldNoticeWords(state.notice) ??
       (state.confirming ? CONFIRM_LINE : composing() ? COMPOSER_LINE : (labels.footer() ?? links.footer() ?? (state.missing ? MISSING_KEYS : null))),
     helpTitle: () => `Keys on the ${TAB_LABEL[activeTab()]}`,
@@ -1095,7 +1118,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // Only a screen with an edge to drag takes the mouse: the left column whenever it shows a pane or
     // a fold (never the rail, and not under the composer).
     wantsMouse: () => {
-      if (!column.columnShown()) return false;
+      if (!column.columnShown() || jump.isOpen()) return false;
       if (state.right === "diff" && diffView !== null && diffView.composer !== null) return false;
       return true;
     },
