@@ -470,4 +470,5 @@ five holding every typed word, without the one typed. The cursor starts on the f
 | `ctrl-u` / `ctrl-w`, `alt-backspace` | clear the query or delete the word before the caret |
 | `ctrl-r` | recall past queries, the latest first; after the oldest, back to what was typed |
 | mouse wheel | over the results, move the cursor one row a report, stopping at the ends; the focus stays where it is. Elsewhere it does nothing. Search takes the mouse while it is open, so selecting text needs the terminal's bypass modifier (shift or option), and a report never answers or cancels the untrack question |
+| mouse click | a left click on a result puts the keys in the results and the cursor on it; a second click on it, with nothing in between, does what `enter` does. A click on the query row puts the keys on the query; one on a heading, a blank line or outside the box does nothing |
 | `esc`, `ctrl-c` | close Search and return to the screen it was opened from |

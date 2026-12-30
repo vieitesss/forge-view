@@ -11,7 +11,7 @@ import { searchIndex } from "../search-index.ts";
 import { togglePin, track, trackClone, untrack, untrackClone, untrackPrompt } from "../track.ts";
 import { coverPanes, errorNotice, heldNotice, heldNoticeWords, noticeOf, type Notice } from "./chrome.ts";
 import { paneLog } from "./encode.ts";
-import type { Mouse } from "./mouse.ts";
+import { keyOf, type Mouse } from "./mouse.ts";
 import { repoScreen } from "./repo-view.ts";
 import type { HelpSection, HomePoller, Intent, ItemOpener, LocalBranchOpener, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE } from "./screen.ts";
@@ -75,6 +75,7 @@ const HELP: readonly HelpSection[] = [
       ["ctrl-u ctrl-w, alt-backspace", "clear the query / delete the word before the caret"],
       ["ctrl-r", "recall past queries, the latest first"],
       ["wheel", "move in the results"],
+      ["click", "pick a result, or the query; a result again: open it"],
     ],
   },
 ];
@@ -118,6 +119,8 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
   const log = paneLog();
   /** What the last draw put up, which is what the owner points at. */
   let drawn: SearchDrawn | null = null;
+  /** The result the mouse's previous press was on, while nothing has come between. */
+  let pressed: string | null = null;
   /** Whether Search left the stack, after which a Track that lands opens nothing. */
   let gone = false;
   /** Keeps a query a page opened from, without the spaces around it, for `ctrl-r`. */
@@ -264,18 +267,25 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     return { kind: "copied", url };
   }
 
-  /** One mouse report. None answers or cancels the question `x` asked. */
-  function mouse(report: Mouse): boolean {
+  /** One mouse report: a second click on a result is `enter` there. None answers or cancels the
+   * question `x` asked. */
+  function mouse(report: Mouse, frame: Frame): boolean | Intent | Promise<Intent | boolean> {
+    const before = pressed;
+    // A release, or a drag that wobbled, is part of the click before it.
+    if (report.action !== "drag" && report.action !== "release") pressed = null;
     if (asking !== null || drawn === null) return false;
     const next = searchMouse(state, report, drawn, groups());
     if (next === null) return false;
-    state = next;
+    state = next.state;
+    if (next.row !== null && next.row === before) return key(keyOf("enter"), frame);
+    if (next.row !== null) pressed = next.row;
     return true;
   }
 
   /** Applies one key: the overlay's, and what it asks of the store, the browser or the app. */
   function key(input: Key, frame: Frame): boolean | Intent | Promise<Intent | boolean> {
-    if (input.mouse !== undefined) return mouse(input.mouse);
+    if (input.mouse !== undefined) return mouse(input.mouse, frame);
+    pressed = null;
     // The held line says a Track is still in flight, and the next key puts it away; the app clears
     // its timed notice.
     held = null;
@@ -343,6 +353,9 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
       },
       panes: log.panes(),
     }),
+    forgetMouse: () => {
+      pressed = null;
+    },
     wantsMouse: () => true,
     stop: () => {
       gone = true;
