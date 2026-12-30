@@ -13,7 +13,7 @@ import { createNoticeSlot, screenStack } from "./app.ts";
 import { COMPOSER_LINE } from "./composer.ts";
 import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, DIFF_VIEW_SETTING } from "./diff-view.ts";
 import { LOCAL_HISTORY_SETTING, openLocalBranch } from "./local-view.ts";
-import { drag, selected } from "./mouse-testing.ts";
+import { click, drag, selected, wheel } from "./mouse-testing.ts";
 import { LIGHT, palette, usePalette } from "./palette.ts";
 import { searchScreen } from "./search-screen.ts";
 import type { ItemOpener, Screen } from "./screen.ts";
@@ -1854,4 +1854,24 @@ test("; jumps to a file by name on the Local branch page, esc puts the page back
   const lines = opened.split("\n");
   const y = lines.findIndex((line) => line.includes("▾ three.txt"));
   expect(tui.app.cell(lines[y]!.indexOf("▾ three.txt"), y).bg).toBe(palette().focusBg);
+});
+
+test("no mouse report answers or cancels the delete question on the Local branch page", async () => {
+  const store = storeFor();
+  const tui = show({ store });
+  await tui.waitFor("README.md");
+  tui.app.press("3");
+  await writeAt(tui, 3, "goes away");
+  tui.app.press("n");
+  tui.app.press("d");
+  await tui.waitFor("Delete the Note? y/n");
+
+  const page = { app: tui.app, screen: () => tui.app.screen() };
+  wheel(page, "README.md", "down");
+  click(page, "README.md");
+  expect(await tui.text()).toContain("Delete the Note? y/n");
+
+  tui.app.press("y");
+  await tui.waitGone("goes away");
+  expect(store.notesOn(localBranchSubject("acme/widgets", "feature"))).toEqual([]);
 });

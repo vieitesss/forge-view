@@ -300,7 +300,9 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
     // when the screen says the key did nothing.
     const answering = top();
     // A key the screen sees puts the last timed notice away; a key that earns a new one hands it
-    // back through the emitter before it answers.
+    // back through the emitter before it answers. A mouse report the screen leaves alone keeps it:
+    // it can be the words of a question that is still up.
+    const shown = input.name === "mouse" ? notices.current() : null;
     notices.clear();
     // A key that throws — a screen reading the store that just failed under it — answered
     // nothing: the frame says what happened, and the app still answers the keys below.
@@ -311,6 +313,7 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       failure = wordsOf(error);
       deps.redraw?.();
     }
+    if (step === false && shown !== null) notices.emit(shown);
     // A screen may answer once the work the key started lands: it says which screen to open after
     // the Track it asked GitHub for, not before.
     if (step instanceof Promise) {

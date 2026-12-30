@@ -603,6 +603,8 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     // A pending Note delete holds the patch: the page's keys and chords cancel the question through
     // the Diff instead of leaving it behind.
     if (diffView !== null && diffView.deleting !== null) {
+      // No mouse report answers or cancels the question.
+      if (input.name === "mouse") return false;
       return answerDiff(branch !== null && files !== null ? diffFor(branch, files) : diffView, input, frame);
     }
 

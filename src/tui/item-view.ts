@@ -950,6 +950,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // refusal it earns closes the box and says why.
     if (composing() && diffView !== null) return answerDiff(diffView, input, frame);
 
+    // No mouse report answers or cancels a question that is up.
+    if (input.name === "mouse" && (state.confirming || diffView?.deleting)) return false;
+
     // `U`'s question holds every key: `y` writes the branch, and anything else cancels.
     if (state.confirming) {
       state.confirming = false;
